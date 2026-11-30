@@ -5,6 +5,7 @@ import {
 } from "@/data/serviceBookingData";
 import { ASSIGNABLE_STAFF_OPTIONS } from "@/components/shared/operations/bookings/bookingsTypesAndData";
 import { computeBookingEstimatedPriceSafe } from "./billingOps";
+import { isExpertOnApprovedLeave } from "./posOps";
 import {
   createAuditLogEntry,
   type ReceptionistAuditLogEntry,
@@ -140,6 +141,7 @@ export function delayBookingBy30Minutes(params: {
 
   // ver1.4.1 (🟠5): Giới hạn Dời 30 phút tối đa 1 lần mỗi đơn để tránh dời dây chuyền cả buổi
   const alreadyDelayed30m =
+    (booking.delayed30mCount ?? 0) >= 1 ||
     (booking.internalNote || "").includes("dời 30 phút") ||
     (booking.rescheduledFrom || []).some((r) => {
       if (r.fromDate !== r.toDate || !r.fromTimeSlot || !r.toTimeSlot) return false;
@@ -200,6 +202,7 @@ export function delayBookingBy30Minutes(params: {
   );
 
   const isStaffBusyInInterval = (staffId: string, staffName: string): boolean => {
+    if (isExpertOnApprovedLeave(staffId, booking.date)) return true;
     return sameDayActive.some((b) => {
       if (!matchesStaffRecord(b, staffId, staffName)) return false;
       const bStart = parseHHMMToMinutes(b.startTime || b.timeSlot || "09:00");
@@ -264,6 +267,7 @@ export function delayBookingBy30Minutes(params: {
     endTime: newEndStr,
     doctorId: targetStaff.id,
     doctorName: targetStaff.name,
+    delayed30mCount: (booking.delayed30mCount ?? 0) + 1,
     rescheduledFrom: [
       ...(booking.rescheduledFrom || []),
       {
@@ -408,6 +412,7 @@ export function undoBookingNoShow(params: {
     ASSIGNABLE_STAFF_OPTIONS[0];
 
   const isDoctorOccupied = (docId: string, docName: string) =>
+    isExpertOnApprovedLeave(docId, booking.date) ||
     sameDayActive.some((b) => {
       if (!matchesStaffRecord(b, docId, docName)) return false;
       const bStart = parseHHMMToMinutes(b.startTime || b.timeSlot || "09:00");

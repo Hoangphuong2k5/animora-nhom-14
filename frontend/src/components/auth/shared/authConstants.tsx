@@ -29,19 +29,31 @@ export const GMAIL_QUICK_ACCOUNTS: GmailQuickAccount[] = [
   },
 ];
 
-export const PET_SLIDES = [
+export interface PetAuthSlide {
+  id: string;
+  image: string;
+  tagVi: string;
+  tagEn: string;
+  captionVi: string;
+  captionEn: string;
+  subVi: string;
+  subEn: string;
+  objectPosition: string;
+}
+
+export const PET_SLIDES: PetAuthSlide[] = [
   {
-    id: 'corgi-smile',
-    image: '/assets/aistudio/auth_corgi_centered.jpg',
-    tagVi: 'Bé Corgi siêu đáng yêu',
-    tagEn: 'Happy Corgi companion',
+    id: 'ragdoll-cat',
+    image: '/assets/images/auth_login_ragdoll.jpg',
+    tagVi: 'Bé mèo Ragdoll mắt xanh',
+    tagEn: 'Blue-eyed Ragdoll kitten',
     captionVi:
       'Chăm sóc toàn diện cho hàng ngàn thú cưng cùng đội ngũ bác sĩ & chuyên gia tận tâm.',
     captionEn:
       'Comprehensive care for thousands of pets with trusted veterinary & spa specialists.',
     subVi: 'Đồng hành cùng bé cưng trên mọi hành trình sức khỏe và niềm vui.',
     subEn: 'Partnering with your furry family on every step of health and joy.',
-    objectPosition: '50% 55%',
+    objectPosition: '50% 45%',
   },
   {
     id: 'golden-bow',

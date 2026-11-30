@@ -4,7 +4,8 @@ export type ShopOrderStatus =
   | 'shipping'
   | 'delivered'
   | 'received'
-  | 'returned';
+  | 'returned'
+  | 'cancelled';
 
 export interface ShopOrderItemSummary {
   productId?: string;
@@ -30,9 +31,19 @@ export interface CustomerOrder {
   couponCode?: string;
   totalAmount: number;
   paymentMethod: 'COD' | 'Banking';
+  fulfillmentMethod?: 'delivery' | 'pickup';
+  /** Cờ chống trừ đúp / cộng giả tồn kho (v1.5: chỉ trừ kho khi chuyển sang 'packing') */
+  stockDeducted?: boolean;
   note?: string;
   status: ShopOrderStatus;
   createdAt: string;
+  packingAt?: string;
+  shippingAt?: string;
+  deliveredAt?: string;
+  receivedAt?: string;
+  returnedAt?: string;
+  cancelledAt?: string;
+  cancelReason?: string;
 }
 
 export type ReturnRefundStatus = 'pending' | 'approved' | 'rejected';
@@ -57,6 +68,8 @@ export interface ReturnRefundRequest {
   refundAmount: number;
   status: ReturnRefundStatus;
   adminNote?: string;
+  /** Lý do ngoại lệ bắt buộc nếu QL duyệt đổi trả đã quá hạn 7 ngày (EC-SHP-04) */
+  exceptionReason?: string;
   createdAt: string;
   updatedAt?: string;
 }

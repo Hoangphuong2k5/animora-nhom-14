@@ -1,388 +1,417 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
-  AlertTriangle,
   ArrowLeft,
-  Check,
-  CheckCircle2,
+  ArrowRight,
+  ChevronDown,
+  ChevronUp,
   CreditCard,
+  MessageSquarePlus,
   RefreshCw,
   ShieldCheck,
-  Tag,
+  Sparkles,
   Truck,
 } from 'lucide-react';
-import { Language } from '@/types';
+import { Language, UserAccount } from '@/types';
 import { calculateCartSummary, formatVnd } from '@/utils/cartLogic';
 import { STANDARD_SHIPPING_FEE } from '@/constants/cart.constant';
-import { handleSpaLinkClick } from '@/utils/spaNavigation';
 import { Textarea } from '@/components/ui/textarea';
+import { ShopVoucherPicker } from '../shared/ShopVoucherPicker';
 
 interface CartOrderSummarySidebarProps {
   lang: Language;
+  darkMode?: boolean;
   summary: ReturnType<typeof calculateCartSummary>;
+  selectedItemCount?: number;
+  productSavings?: number;
+  currentUser: UserAccount | null;
   isCheckoutValid: boolean;
-  couponInput: string;
-  couponError: string | null;
-  couponSuccess: string | null;
   orderNote: string;
   errorTextColor: string;
-  onChangeCouponInput: (value: string) => void;
-  onSubmitCoupon: (e: React.FormEvent) => void;
+  onApplyCoupon: (code: string) => void;
   onRemoveCoupon: () => void;
   onChangeOrderNote: (note: string) => void;
+  onProceedToCheckout?: () => void;
   onNavigateUrl: (path: string) => void;
 }
 
 export const CartOrderSummarySidebar = ({
   lang,
+  darkMode = false,
   summary,
+  selectedItemCount,
+  productSavings = 0,
+  currentUser,
   isCheckoutValid,
-  couponInput,
-  couponError,
-  couponSuccess,
   orderNote,
   errorTextColor,
-  onChangeCouponInput,
-  onSubmitCoupon,
+  onApplyCoupon,
   onRemoveCoupon,
   onChangeOrderNote,
+  onProceedToCheckout,
   onNavigateUrl,
 }: CartOrderSummarySidebarProps) => {
+  const [noteExpanded, setNoteExpanded] = useState(
+    () => orderNote.trim().length > 0
+  );
+  const isNoteOpen = noteExpanded || orderNote.trim().length > 0;
+
+  const effectiveSelectedCount = selectedItemCount ?? summary.totalQuantity;
+  const canCheckout = isCheckoutValid && effectiveSelectedCount > 0;
+  const totalSavings = productSavings + summary.discountAmount;
+
+  const successTextColor = darkMode ? '#6EE7B7' : '#047857';
+  const successBgColor = darkMode
+    ? 'rgba(16, 185, 129, 0.16)'
+    : 'rgba(16, 185, 129, 0.1)';
+
   return (
     <aside
       aria-label={lang === 'vi' ? 'Tóm tắt đơn hàng' : 'Order summary'}
-      className="w-full lg:w-[38%] lg:sticky lg:top-[calc(var(--nav-h)+24px)] space-y-4"
+      className="w-full lg:w-[38%] lg:sticky lg:top-[calc(var(--nav-h)+24px)]"
     >
       <div
         data-testid="cart-summary-card"
-        className="rounded-[24px] border p-5 sm:p-7 space-y-5"
+        className="rounded-[24px] border overflow-hidden"
         style={{
           backgroundColor: 'var(--surface)',
           borderColor: 'var(--border)',
           boxShadow: 'var(--shadow)',
         }}
       >
-        <h2
-          className="font-heading text-xl sm:text-2xl font-extrabold"
-          style={{ color: 'var(--primary)' }}
-        >
-          {lang === 'vi' ? 'Tóm tắt đơn hàng' : 'Order summary'}
-        </h2>
-
-        {/* Free-shipping progress bar */}
+        {/* Signature Top Accent Bar */}
         <div
-          data-testid="cart-free-shipping-box"
-          className="p-3.5 rounded-2xl border space-y-2"
+          aria-hidden="true"
+          className="h-1.5 w-full"
           style={{
-            backgroundColor: 'var(--bg)',
-            borderColor: 'var(--border)',
+            background:
+              'linear-gradient(90deg, var(--primary) 0%, var(--coral) 100%)',
           }}
-        >
+        />
+
+        <div className="p-5 sm:p-6 space-y-5">
+          {/* Header with Selected Count Pill */}
+          <div className="flex items-center justify-between gap-2">
+            <h2
+              className="font-heading text-xl font-extrabold"
+              style={{ color: 'var(--primary)' }}
+            >
+              {lang === 'vi' ? 'Tóm tắt đơn hàng' : 'Order summary'}
+            </h2>
+            <span
+              className="px-2.5 py-1 rounded-full text-[11px] font-extrabold border shrink-0"
+              style={{
+                backgroundColor:
+                  'color-mix(in srgb, var(--primary) 10%, var(--surface))',
+                borderColor:
+                  'color-mix(in srgb, var(--primary) 22%, var(--border))',
+                color: 'var(--primary)',
+              }}
+            >
+              {lang === 'vi'
+                ? `${summary.totalQuantity} sản phẩm`
+                : `${summary.totalQuantity} ${summary.totalQuantity === 1 ? 'item' : 'items'}`}
+            </span>
+          </div>
+
+          {/* Live 1-Click SSOT Voucher Picker */}
+          <ShopVoucherPicker
+            lang={lang}
+            subtotal={summary.subtotal}
+            appliedCouponCode={summary.appliedCouponCode}
+            discountAmount={summary.discountAmount}
+            currentUser={currentUser}
+            errorTextColor={errorTextColor}
+            onApplyCoupon={onApplyCoupon}
+            onRemoveCoupon={onRemoveCoupon}
+          />
+
+          {/* Price Breakdown */}
           <div
-            className="flex items-center gap-2 text-xs sm:text-sm font-bold"
-            style={{ color: 'var(--text)' }}
+            className="space-y-2.5 pt-4 border-t text-sm"
+            style={{ borderColor: 'var(--border)' }}
           >
-            {summary.remainingForFreeShip > 0 ? (
-              <>
-                <Truck
-                  className="w-4 h-4 shrink-0"
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-medium" style={{ color: 'var(--text-muted)' }}>
+                {lang === 'vi' ? 'Tạm tính' : 'Subtotal'}
+              </span>
+              <span
+                data-testid="cart-summary-subtotal"
+                className="font-bold tabular-nums"
+                style={{ color: 'var(--text)' }}
+              >
+                {formatVnd(summary.subtotal)}
+              </span>
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-medium" style={{ color: 'var(--text-muted)' }}>
+                {lang === 'vi' ? 'Phí vận chuyển' : 'Shipping'}
+              </span>
+              <span
+                data-testid="cart-summary-shipping"
+                className="font-bold tabular-nums"
+                style={{
+                  color:
+                    summary.shippingFee === 0 && effectiveSelectedCount > 0
+                      ? successTextColor
+                      : 'var(--text)',
+                }}
+              >
+                {summary.shippingFee === 0 ? (
+                  effectiveSelectedCount > 0 ? (
+                    <span
+                      className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-extrabold"
+                      style={{
+                        backgroundColor: successBgColor,
+                        color: successTextColor,
+                      }}
+                    >
+                      {lang === 'vi' ? 'Miễn phí' : 'Free'}
+                    </span>
+                  ) : (
+                    '0đ'
+                  )
+                ) : (
+                  formatVnd(STANDARD_SHIPPING_FEE)
+                )}
+              </span>
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-medium" style={{ color: 'var(--text-muted)' }}>
+                {lang === 'vi' ? 'Giảm giá Voucher' : 'Voucher discount'}
+              </span>
+              <span
+                data-testid="cart-summary-discount"
+                className="font-bold tabular-nums"
+                style={{
+                  color:
+                    summary.discountAmount > 0
+                      ? 'var(--coral)'
+                      : 'var(--text-muted)',
+                }}
+              >
+                {summary.discountAmount > 0
+                  ? `-${formatVnd(summary.discountAmount)}`
+                  : '0đ'}
+              </span>
+            </div>
+
+            {/* Grand Total */}
+            <div
+              className="pt-3.5 mt-1 border-t border-dashed flex items-baseline justify-between gap-2"
+              style={{ borderColor: 'var(--border)' }}
+            >
+              <div>
+                <span
+                  className="text-base font-extrabold block"
+                  style={{ color: 'var(--text)' }}
+                >
+                  {lang === 'vi' ? 'Tổng thanh toán' : 'Total'}
+                </span>
+                <span
+                  className="text-[11px] font-medium"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  {lang === 'vi' ? 'Đã bao gồm VAT' : 'VAT included'}
+                </span>
+              </div>
+              <span
+                data-testid="cart-summary-total"
+                className="font-heading text-2xl sm:text-[28px] font-extrabold tabular-nums leading-none"
+                style={{ color: 'var(--primary)' }}
+              >
+                {formatVnd(summary.total)}
+              </span>
+            </div>
+
+            {totalSavings > 0 && (
+              <div
+                className="flex items-center justify-between px-3 py-2 rounded-xl text-xs font-bold"
+                style={{
+                  backgroundColor: successBgColor,
+                  color: successTextColor,
+                }}
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {lang === 'vi' ? 'Bạn tiết kiệm được' : 'You save'}
+                  </span>
+                </span>
+                <span className="font-extrabold tabular-nums">
+                  {formatVnd(totalSavings)}
+                </span>
+              </div>
+            )}
+          </div>
+
+          {/* Collapsible Optional Order Note */}
+          <div
+            className="pt-3 border-t"
+            style={{ borderColor: 'var(--border)' }}
+          >
+            <button
+              type="button"
+              data-testid="cart-order-note-toggle"
+              aria-expanded={isNoteOpen}
+              onClick={() => setNoteExpanded((prev) => !prev)}
+              className="w-full flex items-center justify-between gap-2 py-1 text-xs font-bold transition-opacity hover:opacity-80 focus-visible:outline-2 focus-visible:outline-[#FF7F6B] rounded-lg cursor-pointer"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <MessageSquarePlus
+                  className="w-3.5 h-3.5"
                   style={{ color: 'var(--primary)' }}
                 />
                 <span>
                   {lang === 'vi'
-                    ? `Mua thêm ${formatVnd(summary.remainingForFreeShip)} để được miễn phí vận chuyển`
-                    : `Add ${formatVnd(summary.remainingForFreeShip)} more for free shipping`}
+                    ? 'Thêm ghi chú giao hàng'
+                    : 'Add delivery note'}
                 </span>
-              </>
-            ) : (
-              <>
-                <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
-                <span style={{ color: 'var(--primary)' }}>
-                  {lang === 'vi'
-                    ? 'Bạn được miễn phí vận chuyển!'
-                    : 'You unlocked free shipping!'}
-                </span>
-              </>
+              </span>
+              {isNoteOpen ? (
+                <ChevronUp className="w-3.5 h-3.5" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5" />
+              )}
+            </button>
+
+            {isNoteOpen && (
+              <div className="pt-2">
+                <Textarea
+                  id="cart-order-note"
+                  data-testid="cart-order-note"
+                  rows={2}
+                  value={orderNote}
+                  onChange={(e) => onChangeOrderNote(e.target.value)}
+                  placeholder={
+                    lang === 'vi'
+                      ? 'Ví dụ: Giao giờ hành chính, gọi trước khi giao...'
+                      : 'E.g., Deliver during business hours, call before arrival...'
+                  }
+                  className="w-full rounded-xl border p-2.5 text-xs sm:text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF7F6B]"
+                  style={{
+                    backgroundColor: 'var(--bg)',
+                    borderColor: 'var(--border)',
+                    color: 'var(--text)',
+                  }}
+                />
+              </div>
             )}
           </div>
-          <div
-            className="w-full h-2.5 rounded-full overflow-hidden"
-            style={{ backgroundColor: 'var(--surface-2)' }}
-          >
-            <div
-              data-testid="cart-free-shipping-progress"
-              className="h-full rounded-full transition-all duration-300"
-              style={{
-                width: `${summary.freeShipProgressPercent}%`,
-                backgroundColor: 'var(--primary)',
-              }}
-            />
-          </div>
-        </div>
 
-        {/* Coupon Field */}
-        <div className="space-y-2">
-          <label
-            htmlFor="cart-coupon-input"
-            className="block text-xs sm:text-sm font-bold"
-            style={{ color: 'var(--text)' }}
-          >
-            {lang === 'vi' ? 'Mã giảm giá' : 'Coupon code'}
-          </label>
-          <form onSubmit={onSubmitCoupon} className="flex gap-2" noValidate>
-            <div className="relative flex-1">
-              <Tag
-                className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                style={{ color: 'var(--text-muted)' }}
-              />
-              <input
-                id="cart-coupon-input"
-                data-testid="cart-coupon-input"
-                type="text"
-                value={couponInput}
-                onChange={(e) => onChangeCouponInput(e.target.value)}
-                placeholder={
-                  lang === 'vi'
-                    ? 'Nhập mã (VD: ANIMORA10)'
-                    : 'Enter code (e.g. ANIMORA10)'
-                }
-                className="form-input w-full pl-9 pr-3 uppercase font-bold text-sm"
-              />
-            </div>
-            <button
-              type="submit"
-              data-testid="cart-coupon-apply-btn"
-              className="btn-secondary min-h-[48px] px-4 rounded-2xl text-sm font-bold shrink-0 focus-visible:outline-2 focus-visible:outline-[#FF7F6B] cursor-pointer"
-            >
-              {lang === 'vi' ? 'Áp dụng' : 'Apply'}
-            </button>
-          </form>
+          {/* Primary CTA */}
+          <div className="space-y-2.5">
+            {effectiveSelectedCount === 0 && (
+              <p
+                data-testid="cart-no-selection-hint"
+                className="text-xs font-semibold text-center px-3 py-2 rounded-xl border"
+                style={{
+                  backgroundColor: 'var(--bg)',
+                  borderColor: 'var(--border)',
+                  color: 'var(--text-muted)',
+                }}
+              >
+                {lang === 'vi'
+                  ? 'Hãy tích chọn ít nhất 1 sản phẩm để tiến hành thanh toán.'
+                  : 'Pick at least 1 item to proceed to checkout.'}
+              </p>
+            )}
 
-          {couponError && (
-            <p
-              role="alert"
-              data-testid="cart-coupon-error"
-              className="text-xs sm:text-[13px] font-bold flex items-center gap-1.5 pt-0.5"
-              style={{ color: errorTextColor }}
-            >
-              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-              <span>{couponError}</span>
-            </p>
-          )}
-
-          {summary.appliedCouponCode && (
-            <div
-              data-testid="cart-applied-coupon-tag"
-              className="flex items-center justify-between px-3 py-2 rounded-xl border text-xs font-bold"
-              style={{
-                backgroundColor: 'var(--surface-2)',
-                borderColor: 'var(--border)',
-                color: 'var(--primary)',
-              }}
-            >
-              <span className="flex items-center gap-1.5">
-                <Check className="w-3.5 h-3.5 shrink-0" />
-                <span>
-                  {lang === 'vi'
-                    ? `Mã ${summary.appliedCouponCode}: -${formatVnd(summary.discountAmount)}`
-                    : `Code ${summary.appliedCouponCode}: -${formatVnd(summary.discountAmount)}`}
-                </span>
-              </span>
+            {canCheckout ? (
               <button
                 type="button"
-                data-testid="cart-remove-coupon-btn"
-                onClick={onRemoveCoupon}
-                className="underline font-extrabold ml-2 focus-visible:outline-2 focus-visible:outline-[#FF7F6B] cursor-pointer"
+                data-testid="cart-proceed-checkout-btn"
+                onClick={() => {
+                  if (onProceedToCheckout) {
+                    onProceedToCheckout();
+                  } else {
+                    onNavigateUrl('/thanh-toan');
+                  }
+                }}
+                className="btn-primary w-full h-[52px] rounded-full text-[15px] font-extrabold flex items-center justify-center gap-2 shadow-lg transition-transform active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-[#FF7F6B] cursor-pointer"
               >
-                {lang === 'vi' ? 'Gỡ' : 'Remove'}
+                <span>
+                  {lang === 'vi'
+                    ? `Tiến hành thanh toán (${summary.totalQuantity})`
+                    : `Proceed to checkout (${summary.totalQuantity})`}
+                </span>
+                <ArrowRight className="w-4 h-4 shrink-0" />
               </button>
-            </div>
-          )}
+            ) : (
+              <button
+                type="button"
+                disabled
+                data-testid="cart-proceed-checkout-btn"
+                aria-disabled="true"
+                className="btn-primary w-full h-[52px] rounded-full text-[15px] font-extrabold flex items-center justify-center gap-2 opacity-50 cursor-not-allowed"
+              >
+                <span>
+                  {lang === 'vi'
+                    ? `Tiến hành thanh toán (${summary.totalQuantity})`
+                    : `Proceed to checkout (${summary.totalQuantity})`}
+                </span>
+                <ArrowRight className="w-4 h-4 shrink-0" />
+              </button>
+            )}
 
-          {couponSuccess && !couponError && !summary.appliedCouponCode && (
-            <p className="text-xs font-bold" style={{ color: 'var(--primary)' }}>
-              {couponSuccess}
-            </p>
-          )}
-        </div>
-
-        {/* Price breakdown */}
-        <div
-          className="space-y-3 pt-3 border-t text-sm"
-          style={{ borderColor: 'var(--border)' }}
-        >
-          <div className="flex items-center justify-between">
-            <span className="font-semibold" style={{ color: 'var(--text-muted)' }}>
-              {lang === 'vi' ? 'Tạm tính' : 'Subtotal'}
-            </span>
-            <span
-              data-testid="cart-summary-subtotal"
-              className="font-bold"
-              style={{ color: 'var(--text)' }}
-            >
-              {formatVnd(summary.subtotal)}
-            </span>
-          </div>
-
-          <div className="flex items-center justify-between">
-            <span className="font-semibold" style={{ color: 'var(--text-muted)' }}>
-              {lang === 'vi' ? 'Phí vận chuyển tạm tính' : 'Estimated shipping'}
-            </span>
-            <span
-              data-testid="cart-summary-shipping"
-              className="font-bold"
-              style={{ color: 'var(--text)' }}
-            >
-              {summary.shippingFee === 0
-                ? lang === 'vi'
-                  ? 'Miễn phí (0đ)'
-                  : 'Free (0đ)'
-                : formatVnd(STANDARD_SHIPPING_FEE)}
-            </span>
-          </div>
-
-          <div className="flex items-center justify-between">
-            <span className="font-semibold" style={{ color: 'var(--text-muted)' }}>
-              {lang === 'vi' ? 'Giảm giá' : 'Discount'}
-            </span>
-            <span
-              data-testid="cart-summary-discount"
-              className="font-bold"
-              style={{
-                color:
-                  summary.discountAmount > 0 ? 'var(--primary)' : 'var(--text)',
-              }}
-            >
-              {summary.discountAmount > 0
-                ? `-${formatVnd(summary.discountAmount)}`
-                : '0đ'}
-            </span>
-          </div>
-
-          <div
-            className="pt-3 border-t flex items-baseline justify-between"
-            style={{ borderColor: 'var(--border)' }}
-          >
-            <span
-              className="text-base font-extrabold"
-              style={{ color: 'var(--text)' }}
-            >
-              {lang === 'vi' ? 'Tổng cộng' : 'Total'}
-            </span>
-            <span
-              data-testid="cart-summary-total"
-              className="font-heading text-2xl sm:text-3xl font-extrabold"
-              style={{ color: 'var(--primary)' }}
-            >
-              {formatVnd(summary.total)}
-            </span>
-          </div>
-        </div>
-
-        {/* Optional Order Note */}
-        <div className="space-y-1.5">
-          <label
-            htmlFor="cart-order-note"
-            className="block text-xs sm:text-sm font-bold"
-            style={{ color: 'var(--text)' }}
-          >
-            {lang === 'vi'
-              ? 'Ghi chú đơn hàng (không bắt buộc)'
-              : 'Order note (optional)'}
-          </label>
-          <Textarea
-            id="cart-order-note"
-            data-testid="cart-order-note"
-            rows={2}
-            value={orderNote}
-            onChange={(e) => onChangeOrderNote(e.target.value)}
-            placeholder={
-              lang === 'vi'
-                ? 'Ví dụ: Giao giờ hành chính, gọi trước khi giao...'
-                : 'E.g., Deliver during business hours, call before arrival...'
-            }
-            className="w-full rounded-2xl border p-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF7F6B]"
-            style={{
-              backgroundColor: 'var(--bg)',
-              borderColor: 'var(--border)',
-              color: 'var(--text)',
-            }}
-          />
-        </div>
-
-        {/* Primary CTA */}
-        <div className="space-y-3 pt-1">
-          {isCheckoutValid ? (
-            <a
-              href="/thanh-toan"
-              data-testid="cart-proceed-checkout-btn"
-              onClick={(e) => handleSpaLinkClick(e, '/thanh-toan', onNavigateUrl)}
-              className="btn-primary w-full h-[52px] rounded-full text-base font-extrabold flex items-center justify-center gap-2 shadow-lg focus-visible:outline-2 focus-visible:outline-[#FF7F6B] cursor-pointer"
-            >
-              <span>
-                {lang === 'vi'
-                  ? 'Tiến hành thanh toán'
-                  : 'Proceed to checkout'}
-              </span>
-            </a>
-          ) : (
             <button
               type="button"
-              disabled
-              data-testid="cart-proceed-checkout-btn"
-              aria-disabled="true"
-              className="btn-primary w-full h-[52px] rounded-full text-base font-extrabold flex items-center justify-center gap-2 opacity-50 cursor-not-allowed"
-            >
-              <span>
-                {lang === 'vi'
-                  ? 'Tiến hành thanh toán'
-                  : 'Proceed to checkout'}
-              </span>
-            </button>
-          )}
-
-          <div className="text-center">
-            <a
-              href="/cua-hang"
               data-testid="cart-continue-shopping-link"
-              onClick={(e) => handleSpaLinkClick(e, '/cua-hang', onNavigateUrl)}
-              className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 text-sm font-bold hover:underline focus-visible:outline-2 focus-visible:outline-[#FF7F6B] rounded-full cursor-pointer"
+              onClick={() => onNavigateUrl('/cua-hang')}
+              className="w-full h-10 inline-flex items-center justify-center gap-1.5 text-xs sm:text-sm font-bold rounded-full transition-colors hover:bg-[var(--surface-2)] focus-visible:outline-2 focus-visible:outline-[#FF7F6B] cursor-pointer"
               style={{ color: 'var(--primary)' }}
             >
-              <ArrowLeft className="w-4 h-4" />
+              <ArrowLeft className="w-3.5 h-3.5" />
               <span>
                 {lang === 'vi' ? 'Tiếp tục mua sắm' : 'Continue shopping'}
               </span>
-            </a>
+            </button>
           </div>
-        </div>
 
-        {/* Trust Row */}
-        <div
-          className="pt-4 border-t grid grid-cols-2 gap-2.5 text-xs font-bold"
-          style={{
-            borderColor: 'var(--border)',
-            color: 'var(--text-muted)',
-          }}
-        >
-          <div className="flex items-center gap-2">
-            <Truck className="w-4 h-4 shrink-0" style={{ color: 'var(--primary)' }} />
-            <span>{lang === 'vi' ? 'Giao nhanh' : 'Fast delivery'}</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <RefreshCw className="w-4 h-4 shrink-0" style={{ color: 'var(--primary)' }} />
-            <span>{lang === 'vi' ? 'Đổi trả 7 ngày' : '7-day returns'}</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <ShieldCheck className="w-4 h-4 shrink-0" style={{ color: 'var(--primary)' }} />
-            <span>{lang === 'vi' ? 'Hàng chính hãng' : '100% authentic'}</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <CreditCard className="w-4 h-4 shrink-0" style={{ color: 'var(--primary)' }} />
-            <span>{lang === 'vi' ? 'COD' : 'Cash on delivery'}</span>
+          {/* 2x2 Refined Trust Chips */}
+          <div
+            className="pt-4 border-t grid grid-cols-2 gap-2"
+            style={{ borderColor: 'var(--border)' }}
+          >
+            {[
+              {
+                icon: Truck,
+                label: lang === 'vi' ? 'Giao nhanh 2h' : '2h fast delivery',
+              },
+              {
+                icon: RefreshCw,
+                label: lang === 'vi' ? 'Đổi trả 7 ngày' : '7-day returns',
+              },
+              {
+                icon: ShieldCheck,
+                label: lang === 'vi' ? '100% chính hãng' : '100% authentic',
+              },
+              {
+                icon: CreditCard,
+                label: lang === 'vi' ? 'COD / Chuyển khoản' : 'COD / Bank pay',
+              },
+            ].map(({ icon: Icon, label }) => (
+              <div
+                key={label}
+                className="flex items-center gap-2 px-2.5 py-2 rounded-xl border text-[11px] font-bold"
+                style={{
+                  backgroundColor: 'var(--bg)',
+                  borderColor: 'var(--border)',
+                  color: 'var(--text-muted)',
+                }}
+              >
+                <Icon
+                  className="w-3.5 h-3.5 shrink-0"
+                  style={{ color: 'var(--primary)' }}
+                />
+                <span className="truncate">{label}</span>
+              </div>
+            ))}
           </div>
         </div>
       </div>
     </aside>
   );
 };
-

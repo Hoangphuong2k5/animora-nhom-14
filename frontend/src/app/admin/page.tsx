@@ -1,146 +1,111 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import Link from "next/link";
 import {
   CalendarCheck,
-  ShoppingBag,
-  Users,
-  TrendingUp,
-  TrendingDown,
-  AlertCircle,
-  ArrowRight,
+  Eye,
+  FileSearch,
   ShieldAlert,
-  Package,
-  DollarSign,
+  TrendingUp,
+  Users,
 } from "lucide-react";
 import { ROUTES } from "@/constants/config.constant";
+import { useLiveDashboardSnapshot } from "@/hooks/portal/useLiveDashboardSnapshot";
+import type { DashboardPeriodKey } from "@/utils/dashboardPolicy";
 import {
+  AdminGovernanceSection,
+  AdminSystemAuditDrawer,
   PortalKpiStatCard,
-  PortalLeaderboardsSection,
-  PortalRevenueAnalyticsSection,
+  PortalLiveRevenueCharts,
   PortalWelcomeHero,
   type PortalKpiCardConfig,
 } from "@/components/shared/portal/dashboard";
 
-interface AttentionAlertCard {
-  href: string;
-  tag: string;
-  title: string;
-  description: string;
-  cta: string;
-  Icon: typeof Package;
-  containerClass: string;
-  iconBgClass: string;
-  tagClass: string;
-  ctaClass: string;
-}
-
-const ATTENTION_ALERTS: AttentionAlertCard[] = [
-  {
-    href: `${ROUTES.ADMIN_SHOP}?tab=inventory`,
-    tag: "Kho hàng",
-    title: "3 sản phẩm sắp hết hàng",
-    description:
-      "Tồn kho dưới ngưỡng an toàn (dưới 5 đơn vị). Quản lý kho sẽ lập phiếu nhập hàng.",
-    cta: "Kiểm tra kho",
-    Icon: Package,
-    containerClass:
-      "border-rose-200/80 dark:border-rose-950/60 bg-rose-50/40 dark:bg-rose-950/20 hover:border-rose-400",
-    iconBgClass: "bg-rose-500/10 text-rose-600 dark:text-rose-400",
-    tagClass: "text-rose-600 dark:text-rose-400 bg-rose-500/10",
-    ctaClass: "text-rose-600 dark:text-rose-400",
-  },
-  {
-    href: `${ROUTES.ADMIN_SHOP}?tab=returns`,
-    tag: "Chờ duyệt",
-    title: "2 yêu cầu hoàn tiền / trả hàng",
-    description:
-      "Khách hàng yêu cầu đổi trả thức ăn thú cưng do bao bì bị móp méo vận chuyển.",
-    cta: "Xem yêu cầu hoàn tiền",
-    Icon: DollarSign,
-    containerClass:
-      "border-amber-200/80 dark:border-amber-950/60 bg-amber-50/40 dark:bg-amber-950/20 hover:border-amber-400",
-    iconBgClass: "bg-amber-500/10 text-amber-600 dark:text-amber-400",
-    tagClass: "text-amber-600 dark:text-amber-400 bg-amber-500/10",
-    ctaClass: "text-amber-600 dark:text-amber-400",
-  },
-  {
-    href: ROUTES.ADMIN_BOOKINGS,
-    tag: "Quy tắc 50%",
-    title: "1 đơn hủy lịch bị tính phí 50%",
-    description:
-      "Khách hủy ca Spa dưới 3 tiếng so với giờ hẹn. Áp dụng khấu trừ 50% theo quy chế.",
-    cta: "Tra cứu lịch hẹn",
-    Icon: AlertCircle,
-    containerClass:
-      "border-[#6B1F2E]/20 dark:border-[#6B1F2E]/40 bg-[#6B1F2E]/5 dark:bg-[#6B1F2E]/15 hover:border-[#6B1F2E]",
-    iconBgClass: "bg-[#6B1F2E]/10 text-[#6B1F2E] dark:text-[#FF7F6B]",
-    tagClass: "text-[#6B1F2E] dark:text-[#FF7F6B] bg-[#6B1F2E]/10",
-    ctaClass: "text-[#6B1F2E] dark:text-[#FF7F6B]",
-  },
+const PERIOD_TABS: ReadonlyArray<{ id: DashboardPeriodKey; label: string }> = [
+  { id: "7d", label: "7 ngày" },
+  { id: "30d", label: "30 ngày" },
+  { id: "month", label: "Tháng này" },
 ];
 
 export default function AdminDashboardPage() {
+  const [period, setPeriod] = useState<DashboardPeriodKey>("30d");
+  const [isAuditDrawerOpen, setIsAuditDrawerOpen] = useState(false);
+  const { snapshot } = useLiveDashboardSnapshot(period);
+
+  const summary = snapshot?.adminSummary;
+
   const kpiCards: PortalKpiCardConfig[] = [
     {
-      title: "Lịch hẹn hôm nay",
-      value: 14,
-      unit: "lịch",
-      Icon: CalendarCheck,
-      iconBg: "bg-[#6B1F2E]/10 text-[#6B1F2E] dark:bg-[#6B1F2E]/20 dark:text-[#FF7F6B]",
-      trend: {
-        Icon: TrendingUp,
-        value: "+12.0%",
-        label: "so với hôm qua",
-        colorClass: "text-emerald-600 dark:text-emerald-400",
-      },
-    },
-    {
-      title: "Doanh thu tháng",
-      value: "48.650.000₫",
-      Icon: TrendingUp,
-      iconBg: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
-      trend: {
-        Icon: TrendingUp,
-        value: "+18.4%",
-        label: "so với tháng trước",
-        colorClass: "text-emerald-600 dark:text-emerald-400",
-      },
-    },
-    {
-      title: "Khách hàng mới",
-      value: 128,
-      unit: "khách",
+      href: ROUTES.ADMIN_USERS,
+      title: "Tài khoản 7 phân quyền",
+      value: summary?.totalAccounts ?? 0,
+      unit: "tài khoản",
+      badgeText: `${summary?.activeAccounts ?? 0} hoạt động · ${
+        summary?.lockedAccounts ?? 0
+      } đang khóa`,
       Icon: Users,
-      iconBg: "bg-blue-500/10 text-blue-600 dark:text-blue-400",
-      trend: {
-        Icon: TrendingUp,
-        value: "+24.5%",
-        label: "so với tháng trước",
-        colorClass: "text-emerald-600 dark:text-emerald-400",
-      },
+      accentBar: "from-indigo-600 to-sky-400",
+      iconBg: "bg-indigo-500/10 text-indigo-600 dark:text-indigo-400",
+      badgeStyle:
+        "bg-indigo-50 text-indigo-700 border-indigo-200/70 dark:bg-indigo-500/10 dark:text-indigo-400 dark:border-indigo-500/20",
+      dotColor: "bg-indigo-500",
+      hoverBorder: "hover:border-indigo-300 dark:hover:border-indigo-500/30",
     },
     {
-      title: "Đơn hàng chờ xử lý",
-      value: 9,
-      unit: "đơn",
-      Icon: ShoppingBag,
-      iconBg: "bg-amber-500/10 text-amber-600 dark:text-amber-400",
-      trend: {
-        Icon: TrendingDown,
-        value: "-5.2%",
-        label: "so với tuần trước",
-        colorClass: "text-rose-500",
-      },
+      href: ROUTES.ADMIN_FINANCE,
+      title: `Thực thu toàn hệ thống (${snapshot?.periodLabel ?? "30 ngày"})`,
+      value: `${(summary?.totalRevenueInPeriod ?? 0).toLocaleString("vi-VN")}₫`,
+      badgeText: `Ròng: ${(summary?.netCashflowInPeriod ?? 0) >= 0 ? "+" : ""}${(
+        summary?.netCashflowInPeriod ?? 0
+      ).toLocaleString("vi-VN")}₫`,
+      Icon: TrendingUp,
+      accentBar: "from-emerald-500 to-teal-400",
+      iconBg: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
+      badgeStyle:
+        "bg-emerald-50 text-emerald-700 border-emerald-200/70 dark:bg-emerald-500/10 dark:text-emerald-400 dark:border-emerald-500/20",
+      dotColor: "bg-emerald-500",
+      hoverBorder: "hover:border-emerald-300 dark:hover:border-emerald-500/30",
+    },
+    {
+      href: ROUTES.ADMIN_CUSTOMERS,
+      title: "Lịch hẹn & Vi phạm 90N",
+      value: summary?.bookingsInPeriodCount ?? 0,
+      unit: "lịch",
+      badgeText: `${summary?.lockedPostpaidCustomerCount ?? 0} khóa Trả sau · ${
+        summary?.lateCancel30PctCount ?? 0
+      } hủy 30%`,
+      Icon: CalendarCheck,
+      accentBar: "from-[#6B1F2E] to-[#FF7F6B]",
+      iconBg:
+        "bg-[#6B1F2E]/10 text-[#6B1F2E] dark:bg-[#6B1F2E]/25 dark:text-[#FF7F6B]",
+      badgeStyle:
+        "bg-amber-50 text-amber-700 border-amber-200/70 dark:bg-amber-500/10 dark:text-amber-400 dark:border-amber-500/20",
+      dotColor: "bg-amber-500",
+      hoverBorder: "hover:border-[#6B1F2E]/30 dark:hover:border-[#FF7F6B]/30",
+    },
+    {
+      onClick: () => setIsAuditDrawerOpen(true),
+      title: "Audit Log & Sự vụ",
+      value: summary?.totalAuditLogsCount ?? 0,
+      unit: "bản ghi",
+      badgeText: `${summary?.openSystemIssuesCount ?? 0} sự vụ theo dõi · Mở Drawer CSV`,
+      Icon: FileSearch,
+      accentBar: "from-rose-600 to-amber-500",
+      iconBg: "bg-rose-500/10 text-rose-600 dark:text-rose-400",
+      badgeStyle:
+        "bg-rose-50 text-rose-700 border-rose-200/70 dark:bg-rose-500/10 dark:text-rose-400 dark:border-rose-500/20",
+      dotColor: "bg-rose-500",
+      hoverBorder: "hover:border-rose-300 dark:hover:border-rose-500/30",
     },
   ];
 
   return (
     <div className="space-y-8 animate-fade-in pb-12">
       <PortalWelcomeHero
+        badgeText="Admin · Giám Sát Hệ Sinh Thái & Phân Quyền"
         title="Xin chào, Animora Administrator!"
-        subtitle="Bảng điều khiển quản trị trung tâm: Tra cứu dữ liệu hoạt động toàn hệ sinh thái và quản trị tài khoản 7 phân quyền (Admin, Manager, Bác sĩ, NVCS, Lễ tân, Khách hàng, Nhà cung cấp)."
+        subtitle="Bảng điều khiển quản trị trung tâm: Quản trị tài khoản 7 vai trò (KH, BS, NVCS, LT, QL, AD, SUP), tra cứu dữ liệu vận hành ở chế độ chỉ xem và kiểm toán Audit Log toàn hệ thống."
         actions={
           <>
             <Link
@@ -150,76 +115,92 @@ export default function AdminDashboardPage() {
               <Users className="w-4 h-4 text-[#FF7F6B]" />
               <span>Quản lý Người dùng</span>
             </Link>
+            <button
+              type="button"
+              onClick={() => setIsAuditDrawerOpen(true)}
+              className="px-4 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white font-bold text-xs transition-all border border-white/20 flex items-center gap-2 cursor-pointer backdrop-blur-sm"
+            >
+              <FileSearch className="w-4 h-4 text-[#A7F3D0]" />
+              <span>Audit Log &amp; CSV</span>
+            </button>
             <Link
               href={ROUTES.ADMIN_SETTINGS}
               className="px-4 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white font-bold text-xs transition-all border border-white/20 flex items-center gap-2 cursor-pointer backdrop-blur-sm"
             >
               <ShieldAlert className="w-4 h-4 text-[#FFD166]" />
-              <span>Cài đặt & Bảo mật</span>
+              <span>Cài đặt Hệ thống</span>
             </Link>
           </>
         }
       />
 
+      {/* Bộ lọc kỳ + Role Badge Admin Chỉ Xem */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border border-indigo-500/20">
+            <Eye className="w-3.5 h-3.5" />
+            <span>Admin · Chỉ xem dữ liệu vận hành</span>
+          </span>
+          <span className="text-xs text-zinc-500 dark:text-muted-foreground">
+            Độc quyền quản trị Tài khoản, Phân quyền &amp; Kiểm toán Audit Log
+          </span>
+        </div>
+
+        <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-white dark:bg-card border border-zinc-200/80 dark:border-border shadow-xs">
+          {PERIOD_TABS.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setPeriod(tab.id)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                period === tab.id
+                  ? "bg-[#6B1F2E] text-white dark:bg-primary dark:text-primary-foreground shadow-xs"
+                  : "text-zinc-500 dark:text-muted-foreground hover:text-zinc-900 dark:hover:text-foreground"
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* 4 KPI Quản trị 1 hàng ngang (lg:grid-cols-4) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {kpiCards.map((kpi) => (
           <PortalKpiStatCard key={kpi.title} {...kpi} />
         ))}
       </div>
 
-      <PortalRevenueAnalyticsSection />
+      {/* Biểu đồ Thực thu 3 nguồn + Donut Cơ cấu v1.5 (khớp 100% SSOT) */}
+      {snapshot && (
+        <PortalLiveRevenueCharts
+          periodLabel={snapshot.periodLabel}
+          financeHref={ROUTES.ADMIN_FINANCE}
+          financeKpis={snapshot.financeKpis}
+          chartBuckets={snapshot.chartBuckets}
+          donutBreakdown={snapshot.donutBreakdown}
+        />
+      )}
 
-      <PortalLeaderboardsSection staffLinkHref={ROUTES.ADMIN_STAFF} />
+      {/* Phân bổ 7 Role + 4 Sự vụ live chỉ xem + Hiệu suất & Audit Log mới nhất */}
+      {snapshot && (
+        <AdminGovernanceSection
+          roleAccountSummary={snapshot.roleAccountSummary}
+          adminSystemAlerts={snapshot.adminSystemAlerts}
+          topServices={snapshot.topServices}
+          staffRoster={snapshot.staffTodayRoster}
+          recentAuditLogs={snapshot.unifiedAuditLogs}
+          totalAuditLogsCount={snapshot.unifiedAuditLogs.length}
+          onOpenAuditDrawer={() => setIsAuditDrawerOpen(true)}
+        />
+      )}
 
-      <div>
-        <div className="flex items-center gap-2 mb-4">
-          <ShieldAlert className="w-5 h-5 text-rose-500" />
-          <h2 className="text-base font-bold text-zinc-900 dark:text-foreground">
-            Sự Vụ Cần Chú Ý (Tra Cứu & Theo Dõi)
-          </h2>
-          <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20">
-            4 sự vụ
-          </span>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {ATTENTION_ALERTS.map((alert) => {
-            const Icon = alert.Icon;
-            return (
-              <Link
-                key={alert.title}
-                href={alert.href}
-                className={`p-5 rounded-2xl border transition-all group flex flex-col justify-between space-y-3 cursor-pointer ${alert.containerClass}`}
-              >
-                <div className="flex items-center justify-between">
-                  <span className={`p-2 rounded-xl ${alert.iconBgClass}`}>
-                    <Icon className="w-4 h-4" />
-                  </span>
-                  <span
-                    className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full ${alert.tagClass}`}
-                  >
-                    {alert.tag}
-                  </span>
-                </div>
-                <div>
-                  <div className="text-lg font-bold text-zinc-900 dark:text-foreground">
-                    {alert.title}
-                  </div>
-                  <p className="text-xs text-zinc-500 dark:text-muted-foreground mt-1">
-                    {alert.description}
-                  </p>
-                </div>
-                <div
-                  className={`text-xs font-bold flex items-center gap-1 group-hover:translate-x-1 transition-transform ${alert.ctaClass}`}
-                >
-                  <span>{alert.cta}</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </div>
-              </Link>
-            );
-          })}
-        </div>
-      </div>
+      {/* Drawer Nhật ký Audit Log Toàn Hệ Thống + Xuất CSV UTF-8 BOM */}
+      <AdminSystemAuditDrawer
+        open={isAuditDrawerOpen}
+        onOpenChange={setIsAuditDrawerOpen}
+        logs={snapshot?.unifiedAuditLogs ?? []}
+      />
     </div>
   );
 }

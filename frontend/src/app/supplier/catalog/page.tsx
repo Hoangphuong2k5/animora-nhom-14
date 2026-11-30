@@ -1,11 +1,11 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
-import { Edit3, Package, Plus, Search, X } from "lucide-react";
+import { Edit3, Package, Plus, Search, ShieldAlert, X } from "lucide-react";
 import { toast } from "sonner";
 import { TablePagination } from "@/components/ui/table-pagination";
 import { ExtendedProduct } from "@/components/manager/shop/shopTypesAndData";
-import { SUPPLIER_OPTIONS, formatVnd } from "@/data/managerOpsData";
+import { formatVnd } from "@/data/managerOpsData";
 import {
   SUPPLIER_SYNC_EVENT,
   SupplierCatalogMeta,
@@ -63,9 +63,19 @@ const STATUS_BADGE: Record<
   },
 };
 
+const CATEGORY_LABEL: Record<string, string> = {
+  food: "Thức ăn & Dinh dưỡng",
+  care: "Chăm sóc & Vệ sinh",
+  accessories: "Phụ kiện & Trang bị",
+  toys: "Đồ chơi thú cưng",
+  medicine: "Thuốc & Vắc-xin",
+  vaccine: "Thuốc & Vắc-xin",
+};
+
 type UnifiedCatalogRow = {
   id: string;
   name: string;
+  category: string;
   requiresPrescription: boolean;
   supplierName: string;
   costPrice: number;
@@ -93,7 +103,6 @@ export default function SupplierCatalogPage() {
   // Add new supplier offering modal
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [newName, setNewName] = useState("");
-  const [newSupplier, setNewSupplier] = useState<string>(SUPPLIER_OPTIONS[0]);
   const [newCategory, setNewCategory] =
     useState<SupplierOfferingItem["category"]>("food");
   const [newCostPrice, setNewCostPrice] = useState(200000);
@@ -126,6 +135,7 @@ export default function SupplierCatalogPage() {
       .map((o) => ({
         id: o.id,
         name: o.name,
+        category: o.category,
         requiresPrescription: o.requiresPrescription,
         supplierName: o.supplierName,
         costPrice: o.costPrice,
@@ -139,6 +149,7 @@ export default function SupplierCatalogPage() {
       return {
         id: p.id,
         name: p.name,
+        category: p.category || "accessories",
         requiresPrescription: Boolean(p.requiresPrescription),
         supplierName:
           meta?.supplierName || "Công ty TNHH Royal Canin Việt Nam",
@@ -241,8 +252,7 @@ export default function SupplierCatalogPage() {
       costPrice: Math.max(1000, newCostPrice),
       suggestedRetailPrice: Math.max(1000, newRetailPrice),
       requiresPrescription: newRx,
-      supplierName:
-        activeSupplier !== "all" ? activeSupplier : newSupplier,
+      supplierName: activeSupplier,
       supplierStock: Math.max(0, newStock),
       supplyStatus: "available",
     };
@@ -255,7 +265,7 @@ export default function SupplierCatalogPage() {
     setNewRx(false);
     setCurrentPage(1);
     toast.success(
-      `Đã thêm "${cleanName}" vào danh mục NCC! Manager có thể chọn sản phẩm này khi tạo đơn PO mới.`
+      `Đã thêm "${cleanName}" vào danh mục NCC! Manager có thể chọn sản phẩm này khi tạo đơn nhập mới.`
     );
   };
 
@@ -268,16 +278,13 @@ export default function SupplierCatalogPage() {
             Danh Mục Hàng Hóa &amp; Giá Nhập Cung Ứng
           </h1>
           <p className="text-xs text-zinc-500 mt-1">
-            Quản lý giá nhập niêm yết, tồn kho tại NCC và đăng mặt hàng mới để Manager đặt đơn PO
+            Quản lý giá nhập niêm yết, số lượng sẵn có tại NCC và đăng mặt hàng mới để Manager đặt đơn hàng
           </p>
         </div>
 
         <button
           type="button"
-          onClick={() => {
-            if (activeSupplier !== "all") setNewSupplier(activeSupplier);
-            setIsAddModalOpen(true);
-          }}
+          onClick={() => setIsAddModalOpen(true)}
           className="px-4 py-2.5 rounded-2xl bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs flex items-center gap-2 cursor-pointer shadow-sm self-start sm:self-auto"
         >
           <Plus className="w-4 h-4" />
@@ -296,7 +303,7 @@ export default function SupplierCatalogPage() {
               setSearchQuery(e.target.value);
               setCurrentPage(1);
             }}
-            placeholder="Tìm tên sản phẩm, mã SKU, nhà cung cấp..."
+            placeholder="Tìm tên sản phẩm, mã SKU..."
             className="w-full h-10 pl-9 pr-9 rounded-xl text-xs border border-zinc-200 dark:border-border bg-zinc-50 dark:bg-muted text-zinc-900 dark:text-foreground"
           />
           {searchQuery && (
@@ -326,14 +333,17 @@ export default function SupplierCatalogPage() {
               <TableHead className="py-3 px-3 text-zinc-500 dark:text-muted-foreground uppercase tracking-wider font-semibold text-[11px]">
                 Sản phẩm / Thuốc
               </TableHead>
-              <TableHead className="py-3 px-3 text-zinc-500 dark:text-muted-foreground uppercase tracking-wider font-semibold text-[11px]">
-                Đơn vị cung ứng
-              </TableHead>
-              <TableHead className="py-3 px-3 text-right text-zinc-500 dark:text-muted-foreground uppercase tracking-wider font-semibold text-[11px]">
-                Đơn giá nhập (NCC)
+              <TableHead className="py-3 px-3 text-center text-zinc-500 dark:text-muted-foreground uppercase tracking-wider font-semibold text-[11px]">
+                Danh mục
               </TableHead>
               <TableHead className="py-3 px-3 text-center text-zinc-500 dark:text-muted-foreground uppercase tracking-wider font-semibold text-[11px]">
-                Tồn kho tại NCC
+                Đơn giá nhập
+              </TableHead>
+              <TableHead className="py-3 px-3 text-center text-zinc-500 dark:text-muted-foreground uppercase tracking-wider font-semibold text-[11px]">
+                Trong kho
+              </TableHead>
+              <TableHead className="py-3 px-3 text-center text-zinc-500 dark:text-muted-foreground uppercase tracking-wider font-semibold text-[11px]">
+                Cần đơn BS
               </TableHead>
               <TableHead className="py-3 px-3 text-center text-zinc-500 dark:text-muted-foreground uppercase tracking-wider font-semibold text-[11px]">
                 Tình trạng
@@ -362,33 +372,56 @@ export default function SupplierCatalogPage() {
                     </div>
                     <div className="text-[11px] text-zinc-400">
                       Mã: {row.id}
-                      {row.requiresPrescription ? " · Thuốc kê đơn (Rx)" : ""}
                     </div>
                   </TableCell>
-                  <TableCell className="py-3.5 px-3 font-medium text-zinc-600 dark:text-muted-foreground">
-                    {row.supplierName}
+                  <TableCell className="py-3.5 px-3 text-center whitespace-nowrap">
+                    <span className="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-zinc-100 dark:bg-muted text-zinc-600 dark:text-zinc-300 border border-zinc-200/70 dark:border-border">
+                      {CATEGORY_LABEL[row.category] || row.category}
+                    </span>
                   </TableCell>
-                  <TableCell className="py-3.5 px-3 text-right font-extrabold text-[#6B1F2E] dark:text-[#FF7F6B]">
+                  <TableCell className="py-3.5 px-3 text-center font-extrabold text-[#6B1F2E] dark:text-[#FF7F6B] whitespace-nowrap">
                     {formatVnd(row.costPrice)}
                   </TableCell>
-                  <TableCell className="py-3.5 px-3 text-center font-bold">
-                    {row.supplierStock} đơn vị
+                  <TableCell className="py-3.5 px-3 text-center whitespace-nowrap">
+                    <span
+                      className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${
+                        row.supplierStock <= 0
+                          ? "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/25"
+                          : row.supplierStock < 15
+                          ? "bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/25"
+                          : "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20"
+                      }`}
+                    >
+                      {row.supplierStock} món
+                    </span>
                   </TableCell>
-                  <TableCell className="py-3.5 px-3 text-center">
+                  <TableCell className="py-3.5 px-3 text-center whitespace-nowrap">
+                    {row.requiresPrescription ? (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/25">
+                        <ShieldAlert className="w-3 h-3" />
+                        Cần đơn BS
+                      </span>
+                    ) : (
+                      <span className="text-[11px] font-medium text-zinc-400">
+                        Không
+                      </span>
+                    )}
+                  </TableCell>
+                  <TableCell className="py-3.5 px-3 text-center whitespace-nowrap">
                     <span
                       className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold ${badge.cls}`}
                     >
                       {badge.label}
                     </span>
                   </TableCell>
-                  <TableCell className="py-3.5 px-3 text-center">
+                  <TableCell className="py-3.5 px-3 text-center whitespace-nowrap">
                     <button
                       type="button"
                       onClick={() => openEditModal(row)}
                       className="px-3 py-1.5 rounded-xl bg-teal-600/10 hover:bg-teal-600/20 text-teal-700 dark:text-teal-300 font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer"
                     >
                       <Edit3 className="w-3.5 h-3.5" />
-                      <span>Cập nhật giá</span>
+                      <span>Cập nhật</span>
                     </button>
                   </TableCell>
                 </TableRow>
@@ -418,7 +451,7 @@ export default function SupplierCatalogPage() {
               Cập Nhật Giá &amp; Tình Trạng Cung Ứng
             </DialogTitle>
             <DialogDescription className="text-xs text-muted-foreground">
-              {editTarget?.name} — Giá nhập mới sẽ tự động đồng bộ sang form Tạo PO của Manager.
+              {editTarget?.name} — Giá nhập mới sẽ tự động đồng bộ sang form Tạo đơn nhập của Manager.
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleSaveCatalog} className="space-y-3.5 text-xs pt-2">
@@ -440,7 +473,7 @@ export default function SupplierCatalogPage() {
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
                 <label className="font-semibold text-foreground/80 block">
-                  Tồn kho tại NCC
+                  Sẵn có tại NCC
                 </label>
                 <input
                   type="number"
@@ -511,7 +544,7 @@ export default function SupplierCatalogPage() {
               Thêm Mặt Hàng Cung Ứng Mới
             </DialogTitle>
             <DialogDescription className="text-xs text-muted-foreground">
-              Sản phẩm mới sẽ hiển thị ở danh mục NCC để Manager lựa chọn khi tạo đơn PO nhập hàng.
+              Sản phẩm mới sẽ hiển thị ở danh mục NCC để Manager lựa chọn khi tạo đơn nhập hàng.
             </DialogDescription>
           </DialogHeader>
 
@@ -528,45 +561,19 @@ export default function SupplierCatalogPage() {
               />
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <label className="font-semibold block">Đơn vị cung ứng</label>
-                <Select
-                  value={activeSupplier !== "all" ? activeSupplier : newSupplier}
-                  onValueChange={(val) => {
-                    if (val) setNewSupplier(val);
-                  }}
-                  items={Object.fromEntries(SUPPLIER_OPTIONS.map((s) => [s, s]))}
-                >
-                  <SelectTrigger className="w-full h-10! rounded-xl bg-muted/40 border-border text-xs px-3">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {SUPPLIER_OPTIONS.map((s) => (
-                      <SelectItem key={s} value={s}>
-                        {s}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="space-y-1">
-                <label className="font-semibold block">Danh mục</label>
-                <Select
-                  value={newCategory}
-                  onValueChange={(val) => {
-                    if (val) {
-                      const cat = val as SupplierOfferingItem["category"];
-                      setNewCategory(cat);
-                      if (cat === "medicine") {
-                        setNewRx(true);
-                        if (activeSupplier === "all") {
-                          setNewSupplier("Công ty CP Dược Thú Y Vemedim");
-                        }
-                      }
+            <div className="space-y-1">
+              <label className="font-semibold block">Danh mục</label>
+              <Select
+                value={newCategory}
+                onValueChange={(val) => {
+                  if (val) {
+                    const cat = val as SupplierOfferingItem["category"];
+                    setNewCategory(cat);
+                    if (cat === "medicine") {
+                      setNewRx(true);
                     }
-                  }}
+                  }
+                }}
                   items={{
                     food: "Thức ăn & Dinh dưỡng",
                     care: "Chăm sóc & Vệ sinh",
@@ -586,12 +593,11 @@ export default function SupplierCatalogPage() {
                     <SelectItem value="accessories">Phụ kiện &amp; Trang bị</SelectItem>
                   </SelectContent>
                 </Select>
-              </div>
             </div>
 
             <div className="grid grid-cols-3 gap-3">
               <div className="space-y-1">
-                <label className="font-semibold block">Giá nhập NCC (VNĐ)</label>
+                <label className="font-semibold block">Giá nhập (VNĐ)</label>
                 <input
                   type="number"
                   min={0}
@@ -617,7 +623,7 @@ export default function SupplierCatalogPage() {
                 />
               </div>
               <div className="space-y-1">
-                <label className="font-semibold block">Tồn tại NCC</label>
+                <label className="font-semibold block">Số lượng trong kho</label>
                 <input
                   type="number"
                   min={0}
@@ -638,7 +644,7 @@ export default function SupplierCatalogPage() {
                 checked={newRx}
                 onCheckedChange={(checked) => setNewRx(Boolean(checked))}
               />
-              <span>Thuốc chỉ bán theo đơn (Rx Required)</span>
+              <span>Chỉ bán theo đơn của Bác sĩ</span>
             </label>
 
             <div className="flex justify-end gap-2 pt-2">

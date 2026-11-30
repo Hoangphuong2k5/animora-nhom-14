@@ -6,12 +6,14 @@ import {
   validateCouponCode,
 } from '@/utils/cartLogic';
 import { canUseVoucherRole } from '@/utils/voucherSync';
+import type { OrderFulfillmentMethod } from '@/components/shop/checkout/FulfillmentMethodSelector';
 
 export interface SubmittedOrderInfo {
   orderCode: string;
   recipientName: string;
   phone: string;
   address: string;
+  fulfillmentMethod: OrderFulfillmentMethod;
   paymentMethod: 'cod' | 'bank';
   note: string;
   total: number;
@@ -27,6 +29,7 @@ export interface CheckoutFormErrors {
 interface UseCheckoutFormParams {
   lang: Language;
   cart: CartItem[];
+  isBuyNowMode?: boolean;
   isCartHydrated: boolean;
   products: Product[];
   currentUser: UserAccount | null;
@@ -34,11 +37,14 @@ interface UseCheckoutFormParams {
   orderNote: string;
   onReturnToCartWithNotice: (notice: string) => void;
   onClearInvalidCoupon?: () => void;
+  onShowToast?: (text: string) => void;
+  onValidationError?: (firstErrorField: keyof CheckoutFormErrors) => void;
   onCompleteOrder: (orderDetails: {
     orderCode: string;
     recipientName: string;
     phone: string;
     address: string;
+    fulfillmentMethod?: OrderFulfillmentMethod;
     paymentMethod: 'cod' | 'bank';
     note: string;
     total: number;
@@ -52,6 +58,7 @@ interface UseCheckoutFormParams {
 export function useCheckoutForm({
   lang,
   cart,
+  isBuyNowMode = false,
   isCartHydrated,
   products,
   currentUser,
@@ -59,6 +66,8 @@ export function useCheckoutForm({
   orderNote,
   onReturnToCartWithNotice,
   onClearInvalidCoupon,
+  onShowToast,
+  onValidationError,
   onCompleteOrder,
 }: UseCheckoutFormParams) {
   const defaultAddressObj =
@@ -84,6 +93,8 @@ export function useCheckoutForm({
     phoneDraft ?? defaultAddressObj?.phone ?? currentUser?.phone ?? '';
   const address = addressDraft ?? defaultAddressObj?.addressLine ?? '';
 
+  const [fulfillmentMethod, setFulfillmentMethod] =
+    useState<OrderFulfillmentMethod>('delivery');
   const [paymentMethod, setPaymentMethod] = useState<'cod' | 'bank'>('cod');
   const [errors, setErrors] = useState<CheckoutFormErrors>({});
   const [submittedOrder, setSubmittedOrder] = useState<SubmittedOrderInfo | null>(
@@ -95,7 +106,13 @@ export function useCheckoutForm({
 
     if (cart.length === 0) {
       onReturnToCartWithNotice(
-        lang === 'vi' ? 'Giỏ hàng đang trống' : 'Your cart is empty'
+        isBuyNowMode
+          ? lang === 'vi'
+            ? 'Chưa có sản phẩm mua ngay nào được chọn.'
+            : 'No Buy Now product selected.'
+          : lang === 'vi'
+            ? 'Giỏ hàng đang trống'
+            : 'Your cart is empty'
       );
       return;
     }
@@ -120,11 +137,11 @@ export function useCheckoutForm({
       });
       if (!couponCheck.valid) {
         onClearInvalidCoupon?.();
-        onReturnToCartWithNotice(
+        onShowToast?.(
           couponCheck.errorMessage ||
             (lang === 'vi'
-              ? 'Mã voucher không còn hiệu lực. Vui lòng kiểm tra lại giỏ hàng.'
-              : 'Your voucher is no longer valid. Please review your cart.')
+              ? 'Mã voucher không còn đủ điều kiện và đã được tự động gỡ.'
+              : 'Your voucher no longer meets order requirements and was removed.')
         );
       }
     }
@@ -132,17 +149,28 @@ export function useCheckoutForm({
     appliedCoupon,
     cart,
     currentUser,
+    isBuyNowMode,
     isCartHydrated,
     lang,
     onClearInvalidCoupon,
     onReturnToCartWithNotice,
+    onShowToast,
     products,
     submittedOrder,
   ]);
 
-  const summary = calculateCartSummary(cart, appliedCoupon, products, {
+  const baseSummary = calculateCartSummary(cart, appliedCoupon, products, {
     currentUser,
   });
+  const summary =
+    fulfillmentMethod === 'pickup'
+      ? {
+          ...baseSummary,
+          shippingFee: 0,
+          isFreeShipping: true,
+          total: Math.max(0, baseSummary.subtotal - baseSummary.discountAmount),
+        }
+      : baseSummary;
 
   const setRecipientName = (value: string) => {
     setRecipientNameDraft(value);
@@ -178,7 +206,13 @@ export function useCheckoutForm({
 
     if (cart.length === 0) {
       onReturnToCartWithNotice(
-        lang === 'vi' ? 'Giỏ hàng đang trống' : 'Your cart is empty'
+        isBuyNowMode
+          ? lang === 'vi'
+            ? 'Chưa có sản phẩm mua ngay nào được chọn.'
+            : 'No Buy Now product selected.'
+          : lang === 'vi'
+            ? 'Giỏ hàng đang trống'
+            : 'Your cart is empty'
       );
       return;
     }
@@ -212,11 +246,11 @@ export function useCheckoutForm({
       });
       if (!couponCheck.valid) {
         onClearInvalidCoupon?.();
-        onReturnToCartWithNotice(
+        onShowToast?.(
           couponCheck.errorMessage ||
             (lang === 'vi'
-              ? 'Mã voucher không còn hiệu lực. Vui lòng kiểm tra lại giỏ hàng.'
-              : 'Your voucher is no longer valid. Please review your cart.')
+              ? 'Mã voucher không còn hiệu lực và đã được gỡ. Vui lòng xác nhận lại tổng tiền.'
+              : 'Your voucher is no longer valid and was removed. Please review the updated total.')
         );
         return;
       }
@@ -237,7 +271,7 @@ export function useCheckoutForm({
           ? 'Vui lòng nhập số điện thoại hợp lệ (10 chữ số)'
           : 'Please enter a valid phone number';
     }
-    if (!address.trim()) {
+    if (fulfillmentMethod === 'delivery' && !address.trim()) {
       nextErrors.address =
         lang === 'vi'
           ? 'Vui lòng nhập địa chỉ nhận hàng'
@@ -246,15 +280,26 @@ export function useCheckoutForm({
 
     if (Object.keys(nextErrors).length > 0) {
       setErrors(nextErrors);
+      const firstErrorField = (['recipientName', 'phone', 'address'] as const).find(
+        (key) => Boolean(nextErrors[key])
+      );
+      if (firstErrorField) onValidationError?.(firstErrorField);
       return;
     }
 
     const orderCode = `DH-2026-${Math.floor(1000 + Math.random() * 9000)}`;
+    const resolvedAddress =
+      fulfillmentMethod === 'pickup'
+        ? lang === 'vi'
+          ? 'Nhận trực tiếp tại quầy phòng khám Animora (0₫ ship)'
+          : 'Pickup at Animora Clinic Counter (Free)'
+        : address.trim();
     const orderInfo: SubmittedOrderInfo = {
       orderCode,
       recipientName: recipientName.trim(),
       phone: phone.trim(),
-      address: address.trim(),
+      address: resolvedAddress,
+      fulfillmentMethod,
       paymentMethod,
       note: orderNote.trim(),
       total: summary.total,
@@ -267,6 +312,8 @@ export function useCheckoutForm({
 
   return {
     selectedAddressId,
+    fulfillmentMethod,
+    setFulfillmentMethod,
     recipientName,
     phone,
     address,

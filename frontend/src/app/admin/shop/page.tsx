@@ -4,7 +4,6 @@ import React from "react";
 import {
   ShopWorkspace,
   type ExtendedProduct,
-  type ImportSlip,
   type ReturnRequestItem,
   type ShopOrder,
   type SupplierItem,
@@ -14,7 +13,6 @@ export type {
   ExtendedProduct,
   ShopOrder,
   SupplierItem,
-  ImportSlip,
   ReturnRequestItem,
 };
 

@@ -1,11 +1,10 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   Calendar,
   CalendarCheck,
-  CheckCircle2,
   Clock,
   Dog,
   ExternalLink,
@@ -30,117 +29,195 @@ import {
   PortalSearchResultItem,
   PortalUserMenu,
 } from "@/components/shared/portal";
+import { safeGetStorage, safeSetStorage } from "@/utils/cartLogic";
+import {
+  MANAGER_NOTIF_STORAGE_KEY,
+  MANAGER_NOTIF_SYNC_EVENT,
+  readManagerNotifications,
+  type ManagerNotificationRecord,
+} from "@/utils/clinicalSync";
+import { useLiveDashboardSnapshot } from "@/hooks/portal/useLiveDashboardSnapshot";
+import {
+  ADMIN_NOTIF_READ_IDS_KEY,
+  remapPortalHrefForAdmin,
+  searchPortalEntities,
+  type PortalEntitySearchHit,
+} from "@/utils/dashboardPolicy";
 
-interface NotificationItem {
-  id: string;
-  title: string;
-  desc: string;
-  time: string;
-  unread: boolean;
-  type: "booking" | "stock" | "refund";
-  href?: string;
-}
-
-function getAdminNotifIcon(type: NotificationItem["type"]) {
+function getAdminNotifIcon(type: ManagerNotificationRecord["type"]) {
   switch (type) {
     case "booking":
-      return <Clock className="size-4" />;
+      return <Clock className="size-4 text-sky-500" />;
     case "stock":
       return <Package className="size-4 text-amber-500" />;
-    case "refund":
-      return <CheckCircle2 className="size-4 text-emerald-500" />;
+    case "staff":
+      return <UserCheck className="size-4 text-indigo-500" />;
+  }
+}
+
+function getEntityIcon(category: PortalEntitySearchHit["category"]) {
+  switch (category) {
+    case "Lịch hẹn":
+      return CalendarCheck;
+    case "Đơn hàng":
+      return ShoppingBag;
+    case "Đơn nhập NCC":
+      return Package;
+    case "Voucher":
+      return Ticket;
+    case "Khách hàng":
+      return Users;
+    case "Thú cưng":
+      return Dog;
+    case "Nhân sự":
+      return UserCheck;
+    default:
+      return LayoutDashboard;
   }
 }
 
 export default function AdminHeader() {
   const router = useRouter();
+  const { entities } = useLiveDashboardSnapshot("30d");
 
   const [searchQuery, setSearchQuery] = useState("");
   const [showNotifications, setShowNotifications] = useState(false);
-  const [notifications, setNotifications] = useState<NotificationItem[]>([
-    {
-      id: "notif-1",
-      title: "Lịch hẹn Spa mới",
-      desc: "Khách Nguyễn Văn An vừa đặt Spa Combo 5 bước lúc 14:00.",
-      time: "5 phút trước",
-      unread: true,
-      type: "booking",
-      href: ROUTES.ADMIN_BOOKINGS,
-    },
-    {
-      id: "notif-2",
-      title: "Cảnh báo tồn kho dưới ngưỡng",
-      desc: "Hạt Royal Canin mini adult chỉ còn 2 gói trong kho.",
-      time: "20 phút trước",
-      unread: true,
-      type: "stock",
-      href: ROUTES.ADMIN_SHOP,
-    },
-    {
-      id: "notif-4",
-      title: "Yêu cầu hoàn tiền cần duyệt",
-      desc: "Đơn hàng #ANM-771 yêu cầu đổi size chuồng vận chuyển.",
-      time: "3 giờ trước",
-      unread: true,
-      type: "refund",
-      href: ROUTES.ADMIN_SHOP,
-    },
-  ]);
+  const [rawNotifs, setRawNotifs] = useState<ManagerNotificationRecord[]>([]);
+  const [readIds, setReadIds] = useState<string[]>([]);
 
-  // Quick links when search input is empty
+  useEffect(() => {
+    const sync = () => {
+      setRawNotifs(readManagerNotifications());
+      const storedRead = safeGetStorage<string[]>(ADMIN_NOTIF_READ_IDS_KEY, []);
+      setReadIds(Array.isArray(storedRead) ? storedRead : []);
+    };
+    sync();
+    const handleStorage = (e: StorageEvent) => {
+      if (
+        e.key === MANAGER_NOTIF_STORAGE_KEY ||
+        e.key === ADMIN_NOTIF_READ_IDS_KEY
+      ) {
+        sync();
+      }
+    };
+    window.addEventListener(MANAGER_NOTIF_SYNC_EVENT, sync);
+    window.addEventListener("storage", handleStorage);
+    return () => {
+      window.removeEventListener(MANAGER_NOTIF_SYNC_EVENT, sync);
+      window.removeEventListener("storage", handleStorage);
+    };
+  }, []);
+
   const adminQuickLinks: PortalSearchResultItem[] = useMemo(
     () => [
-      { id: "ql-bookings", title: "Đặt lịch hẹn", href: ROUTES.ADMIN_BOOKINGS, icon: CalendarCheck },
-      { id: "ql-customers", title: "Khách hàng", href: ROUTES.ADMIN_CUSTOMERS, icon: Users },
+      { id: "ql-users", title: "Quản trị Tài khoản", href: ROUTES.ADMIN_USERS, icon: ShieldCheck },
+      { id: "ql-bookings", title: "Lịch hẹn (Chỉ xem)", href: ROUTES.ADMIN_BOOKINGS, icon: CalendarCheck },
+      { id: "ql-customers", title: "Khách hàng & Khóa TK", href: ROUTES.ADMIN_CUSTOMERS, icon: Users },
       { id: "ql-pets", title: "Hồ sơ Thú cưng", href: ROUTES.ADMIN_PETS, icon: Dog },
       { id: "ql-schedule", title: "Lịch làm việc", href: ROUTES.ADMIN_SCHEDULE, icon: Calendar },
-      { id: "ql-staff", title: "Chuyên viên & BS", href: ROUTES.ADMIN_STAFF, icon: UserCheck },
-      { id: "ql-finance", title: "Doanh thu", href: ROUTES.ADMIN_FINANCE, icon: TrendingUp },
-      { id: "ql-shop", title: "Cửa hàng", href: ROUTES.ADMIN_SHOP, icon: ShoppingBag },
-      { id: "ql-settings", title: "Cài đặt", href: ROUTES.ADMIN_SETTINGS, icon: Settings },
+      { id: "ql-staff", title: "Nhân sự & Audit Lương", href: ROUTES.ADMIN_STAFF, icon: UserCheck },
+      { id: "ql-finance", title: "Doanh thu & Dòng tiền", href: ROUTES.ADMIN_FINANCE, icon: TrendingUp },
+      { id: "ql-shop", title: "Cửa hàng & Kho", href: ROUTES.ADMIN_SHOP, icon: ShoppingBag },
+      { id: "ql-settings", title: "Cài đặt hệ thống", href: ROUTES.ADMIN_SETTINGS, icon: Settings },
     ],
     []
   );
 
-  // Search items pool (combining admin navigation modules + sample entities)
-  const allSearchItems: PortalSearchResultItem[] = useMemo(
+  const staticPages = useMemo(
     () => [
-      { id: "m-overview", title: "Bảng điều khiển Tổng quan", subtitle: "Thống kê KPI và biểu đồ toàn hệ sinh thái", category: "Trang", href: ROUTES.ADMIN, icon: TrendingUp },
-      { id: "m-bookings", title: "Quản lý Đặt lịch hẹn", subtitle: "Danh sách lịch hẹn, duyệt ca khám & spa", category: "Trang", href: ROUTES.ADMIN_BOOKINGS, icon: CalendarCheck, badge: "Mới" },
-      { id: "m-customers", title: "Khách hàng thân thiết", subtitle: "Danh sách khách hàng, điểm tích lũy, số dư", category: "Trang", href: ROUTES.ADMIN_CUSTOMERS, icon: Users },
-      { id: "m-pets", title: "Quản lý Thú cưng", subtitle: "Hồ sơ chó mèo, giống loài, tiền sử sức khỏe", category: "Trang", href: ROUTES.ADMIN_PETS, icon: Dog },
-      { id: "m-staff", title: "Chuyên viên & Nhân sự", subtitle: "Quản lý bác sĩ thú y, kỹ thuật viên spa, ca trực", category: "Trang", href: ROUTES.ADMIN_STAFF, icon: UserCheck },
-      { id: "m-schedule", title: "Lịch làm việc & Ca trực", subtitle: "Phân ca làm việc, duyệt đơn xin nghỉ", category: "Trang", href: ROUTES.ADMIN_SCHEDULE, icon: Calendar },
-      { id: "m-shop", title: "Cửa hàng & Tồn kho", subtitle: "Quản lý sản phẩm, cảnh báo hết hàng", category: "Trang", href: ROUTES.ADMIN_SHOP, icon: ShoppingBag },
-      { id: "m-finance", title: "Doanh thu & Kế toán", subtitle: "Báo cáo doanh thu theo ngày, tuần, tháng", category: "Trang", href: ROUTES.ADMIN_FINANCE, icon: TrendingUp },
-      { id: "m-vouchers", title: "Mã giảm giá & Voucher", subtitle: "Quản lý chiến dịch khuyến mãi, mã ưu đãi", category: "Trang", href: ROUTES.ADMIN_VOUCHERS, icon: Ticket },
-      { id: "m-settings", title: "Cài đặt hệ thống", subtitle: "Cấu hình trung tâm, quyền truy cập, sao lưu", category: "Trang", href: ROUTES.ADMIN_SETTINGS, icon: Settings },
-
-      { id: "e-bk-1", title: "Đơn hẹn #ANM-771", subtitle: "Nguyễn Văn An • Spa Combo 5 bước (14:00)", category: "Đặt lịch", href: ROUTES.ADMIN_BOOKINGS, badge: "Chờ duyệt", icon: CalendarCheck },
-      { id: "e-bk-2", title: "Đơn hẹn #BK-9021", subtitle: "Trần Thùy Linh • Khám cấp cứu thú cưng", category: "Đặt lịch", href: ROUTES.ADMIN_BOOKINGS, badge: "Khẩn cấp", icon: CalendarCheck },
-      { id: "e-c-1", title: "Khách hàng Nguyễn Văn An", subtitle: "0901 234 567 • 12 lần sử dụng dịch vụ", category: "Khách hàng", href: ROUTES.ADMIN_CUSTOMERS, icon: Users },
-      { id: "e-c-2", title: "Khách hàng Trần Thùy Linh", subtitle: "0912 345 678 • Thành viên Kim Cương", category: "Khách hàng", href: ROUTES.ADMIN_CUSTOMERS, icon: Users },
-      { id: "e-p-1", title: "Thú cưng Mochi (Corgi)", subtitle: "Chủ nuôi: Trần Thùy Linh • 2 tuổi", category: "Thú cưng", href: ROUTES.ADMIN_PETS, icon: Dog },
-      { id: "e-p-2", title: "Thú cưng Kẹo Kéo (Poodle Tiny)", subtitle: "Chủ nuôi: Lê Hoàng Long • 1.5 tuổi", category: "Thú cưng", href: ROUTES.ADMIN_PETS, icon: Dog },
-      { id: "e-p-3", title: "Thú cưng Lili (Mèo Ba Tư trắng)", subtitle: "Chủ nuôi: Đỗ Mai Khanh • 3 tuổi", category: "Thú cưng", href: ROUTES.ADMIN_PETS, icon: Dog },
-      { id: "e-s-1", title: "BS. Lê Huy Hoàng", subtitle: "Bác sĩ trưởng khoa Thú y • vet@animora.vn", category: "Nhân sự", href: ROUTES.ADMIN_STAFF, icon: UserCheck },
-      { id: "e-s-2", title: "KTV. Phan Thị Đình Thùy", subtitle: "Chuyên viên Grooming & Spa • spa@animora.vn", category: "Nhân sự", href: ROUTES.ADMIN_STAFF, icon: UserCheck },
+      {
+        id: "m-overview",
+        title: "Bảng điều khiển Quản trị (Admin Dashboard)",
+        subtitle: "Tài khoản 7 Role, chỉ số hệ sinh thái & Audit Log toàn hệ thống",
+        href: ROUTES.ADMIN,
+      },
+      {
+        id: "m-users",
+        title: "Quản lý Tài khoản & Phân quyền (7 Role)",
+        subtitle: "Cấp tài khoản, đổi vai trò, khóa/mở tài khoản & cấp quyền NCC",
+        href: ROUTES.ADMIN_USERS,
+        badge: "Độc quyền AD",
+      },
+      {
+        id: "m-bookings",
+        title: "Tra cứu Lịch hẹn & Dịch vụ (Chỉ xem)",
+        subtitle: "Theo dõi lịch hẹn, bảng giá 4 loài & tiến độ điều phối nghỉ đột xuất",
+        href: ROUTES.ADMIN_BOOKINGS,
+      },
+      {
+        id: "m-customers",
+        title: "Khách hàng 360° & Khóa tài khoản Web",
+        subtitle: "Tra cứu khách Web/vãng lai, vi phạm 90N & khóa/mở tài khoản Web có lý do",
+        href: ROUTES.ADMIN_CUSTOMERS,
+      },
+      {
+        id: "m-pets",
+        title: "Hồ sơ Thú cưng & Sổ Sức Khỏe (Chỉ xem)",
+        subtitle: "4 loài chuẩn (Chó, Mèo, Chuột, Thỏ), khóa 4 trường y tế BS, xuất PDF & Audit y tế",
+        href: ROUTES.ADMIN_PETS,
+      },
+      {
+        id: "m-staff",
+        title: "Nhân sự, Quỹ nghỉ & Audit Lương (Chỉ xem)",
+        subtitle: "Giám sát đội ngũ 6 nhân sự, hạn mức 4N/tháng & nhật ký sửa lương",
+        href: ROUTES.ADMIN_STAFF,
+      },
+      {
+        id: "m-schedule",
+        title: "Lịch làm việc & Độ phủ trực (Chỉ xem)",
+        subtitle: "Lịch cố định T2–T7 (08:00–17:00), nghỉ phép & ca bổ sung",
+        href: ROUTES.ADMIN_SCHEDULE,
+      },
+      {
+        id: "m-shop",
+        title: "Cửa hàng, Kho thuốc chung & PO (Chỉ xem)",
+        subtitle: "Giám sát tồn kho, đơn Shop, đổi trả, đơn nhập 5 mốc & lịch sử kho",
+        href: ROUTES.ADMIN_SHOP,
+      },
+      {
+        id: "m-finance",
+        title: "Báo cáo Doanh thu & Dòng tiền (Chỉ xem)",
+        subtitle: "Thực thu dịch vụ/Shop, hóa đơn quầy LT, hiệu suất & xuất CSV/PDF",
+        href: ROUTES.ADMIN_FINANCE,
+      },
+      {
+        id: "m-vouchers",
+        title: "Mã giảm giá & Voucher PA2 15% (Chỉ xem)",
+        subtitle: "Tra cứu 3 phạm vi Voucher, lịch sử hoàn lượt & Audit Log",
+        href: ROUTES.ADMIN_VOUCHERS,
+      },
+      {
+        id: "m-settings",
+        title: "Cài đặt hệ thống & Thông tin trung tâm",
+        subtitle: "Cấu hình thông tin liên hệ và quy chuẩn hệ thống",
+        href: ROUTES.ADMIN_SETTINGS,
+      },
     ],
     []
   );
 
-  const searchResults = useMemo(() => {
+  const searchResults: PortalSearchResultItem[] = useMemo(() => {
     if (!searchQuery.trim()) return [];
-    const q = searchQuery.toLowerCase().trim();
-    return allSearchItems
-      .filter(
-        (item) =>
-          item.title.toLowerCase().includes(q) ||
-          item.subtitle?.toLowerCase().includes(q) ||
-          item.category?.toLowerCase().includes(q)
-      )
-      .slice(0, 8);
-  }, [searchQuery, allSearchItems]);
+    return searchPortalEntities({
+      query: searchQuery,
+      portal: "admin",
+      staticPages,
+      bookings: entities.bookings,
+      orders: entities.orders,
+      purchaseOrders: entities.purchaseOrders,
+      vouchers: entities.vouchers,
+      customers: entities.customers,
+      pets: entities.pets,
+    }).map((hit) => ({
+      id: hit.id,
+      title: hit.title,
+      subtitle: hit.subtitle,
+      category: hit.category,
+      badge: hit.badge,
+      href: hit.href,
+      icon: getEntityIcon(hit.category),
+    }));
+  }, [searchQuery, staticPages, entities]);
 
   const handleAdminLogout = async () => {
     try {
@@ -155,36 +232,39 @@ export default function AdminHeader() {
     }
   };
 
+  const popoverItems: PortalNotificationItem[] = useMemo(() => {
+    const readSet = new Set(readIds);
+    return rawNotifs.map((n) => ({
+      id: n.id,
+      title: n.title,
+      description: n.desc,
+      time: n.time,
+      unread: n.unread && !readSet.has(n.id),
+      icon: getAdminNotifIcon(n.type),
+      href: remapPortalHrefForAdmin(n.href),
+    }));
+  }, [rawNotifs, readIds]);
+
+  const unreadCount = popoverItems.filter((n) => n.unread).length;
+
   const markAllAsRead = () => {
-    setNotifications((prev) => prev.map((n) => ({ ...n, unread: false })));
-    toast.success("Đã đánh dấu tất cả thông báo là đã đọc!");
+    const allIds = Array.from(new Set([...readIds, ...rawNotifs.map((n) => n.id)]));
+    setReadIds(allIds);
+    safeSetStorage(ADMIN_NOTIF_READ_IDS_KEY, allIds);
+    toast.success("Đã đánh dấu tất cả thông báo hệ thống là đã đọc!");
   };
 
   const handleSelectNotification = (item: PortalNotificationItem) => {
-    setNotifications((prev) =>
-      prev.map((n) => (n.id === item.id ? { ...n, unread: false } : n))
-    );
+    if (!readIds.includes(item.id)) {
+      const next = [...readIds, item.id];
+      setReadIds(next);
+      safeSetStorage(ADMIN_NOTIF_READ_IDS_KEY, next);
+    }
     if (item.href) {
       setShowNotifications(false);
       router.push(item.href);
     }
   };
-
-  const unreadCount = notifications.filter((n) => n.unread).length;
-
-  const popoverItems: PortalNotificationItem[] = useMemo(
-    () =>
-      notifications.map((n) => ({
-        id: n.id,
-        title: n.title,
-        description: n.desc,
-        time: n.time,
-        unread: n.unread,
-        icon: getAdminNotifIcon(n.type),
-        href: n.href,
-      })),
-    [notifications]
-  );
 
   return (
     <PortalHeader
@@ -193,7 +273,7 @@ export default function AdminHeader() {
           id="admin-quick-search"
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
-          placeholder="Tìm nhanh lịch hẹn, khách hàng, thú cưng... (Ctrl+K)"
+          placeholder="Tìm mã DL-, ORD-, PO-, SĐT khách, thú cưng... (Ctrl+K)"
           results={searchResults}
           quickLinks={adminQuickLinks}
           onSelectResult={(item) => {
@@ -209,7 +289,7 @@ export default function AdminHeader() {
           unreadCount={unreadCount}
           open={showNotifications}
           onOpenChange={setShowNotifications}
-          title="Thông báo hệ thống"
+          title="Thông báo hệ thống (Chỉ xem)"
           markAllReadLabel="Đọc tất cả"
           emptyLabel="Không có thông báo mới."
           tooltipLabel="Thông báo hệ thống"
@@ -233,6 +313,11 @@ export default function AdminHeader() {
               label: "Bảng điều khiển tổng quan",
               icon: LayoutDashboard,
               onClick: () => router.push(ROUTES.ADMIN),
+            },
+            {
+              label: "Quản lý Tài khoản (7 Role)",
+              icon: Users,
+              onClick: () => router.push(ROUTES.ADMIN_USERS),
             },
             {
               label: "Cài đặt hệ thống",

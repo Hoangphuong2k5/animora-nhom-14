@@ -46,7 +46,6 @@ export function AppointmentDrawer({
     advanceCareStage,
     completeAppointment,
     rejectAppointment,
-    acceptReschedule,
   } = useExpert();
 
   const [rejectMode, setRejectMode] = useState(false);
@@ -129,6 +128,11 @@ export function AppointmentDrawer({
                       {currentAppt.code}
                     </SheetTitle>
                     <StatusBadge status={currentAppt.status} />
+                    {currentAppt.isPreferredStaff && (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-300/60 dark:border-amber-800">
+                        +10% Chọn đích danh
+                      </span>
+                    )}
                     {hasPendingCancelRequest && (
                       <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-300/60 dark:border-amber-800">
                         Chờ Quản lý điều phối (Nghỉ đột xuất)
@@ -163,7 +167,6 @@ export function AppointmentDrawer({
                       hasPendingCancelRequest={hasPendingCancelRequest}
                       cancelFee={cancelFee}
                       latestVetRecord={latestVetRecord}
-                      onAcceptReschedule={acceptReschedule}
                     />
 
                     <AppointmentCareAndActionForms

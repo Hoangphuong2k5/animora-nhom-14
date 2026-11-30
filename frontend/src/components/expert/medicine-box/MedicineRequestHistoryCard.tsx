@@ -40,6 +40,8 @@ export function MedicineRequestHistoryCard({
                     className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
                       req.type === "add"
                         ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300"
+                        : req.type === "remove"
+                        ? "bg-rose-100 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300"
                         : "bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300"
                     }`}
                   >
@@ -47,6 +49,8 @@ export function MedicineRequestHistoryCard({
                       ? req.isNewMedicineProposal
                         ? "Đề xuất thuốc mới"
                         : "Yêu cầu bổ sung kho"
+                      : req.type === "remove"
+                      ? "Báo hỏng / Hết hạn (Xuất hủy)"
                       : "Đề xuất ngừng kinh doanh"}
                   </span>
                   <span className="font-bold text-zinc-900 dark:text-foreground">

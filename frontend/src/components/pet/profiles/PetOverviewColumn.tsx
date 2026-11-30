@@ -1,5 +1,5 @@
 import React from 'react';
-import { AlertTriangle, Calendar, Pencil, Trash2, TrendingUp } from 'lucide-react';
+import { AlertTriangle, Calendar, EyeOff, Lock, Pencil, TrendingUp } from 'lucide-react';
 import { Language } from '@/types';
 import {
   PetProfileEntity,
@@ -9,6 +9,7 @@ import {
   translateGender,
   translateSpecies,
 } from '@/data/petProfilesData';
+import { PetCustomerNotesCard } from './PetCustomerNotesCard';
 
 interface PetOverviewColumnProps {
   lang: Language;
@@ -19,6 +20,7 @@ interface PetOverviewColumnProps {
   onOpenWeightModal: () => void;
   onEditPet?: () => void;
   onDeletePet?: () => void;
+  onAppendCustomerNote?: (content: string) => void;
 }
 
 export const PetOverviewColumn = ({
@@ -30,6 +32,7 @@ export const PetOverviewColumn = ({
   onOpenWeightModal,
   onEditPet,
   onDeletePet,
+  onAppendCustomerNote,
 }: PetOverviewColumnProps) => {
   const { ageLabel, dobLabel } = formatAgeWithDob(
     activePet.age,
@@ -48,10 +51,7 @@ export const PetOverviewColumn = ({
       rawAllergies.trim().toLowerCase()
     );
 
-  const hasMicrochip =
-    Boolean(activePet.microchip) &&
-    !activePet.microchip.toLowerCase().includes('chưa') &&
-    !activePet.microchip.toLowerCase().includes('none');
+  const isMedicalLocked = Boolean(activePet.medicalLocked);
 
   return (
     <div
@@ -115,21 +115,21 @@ export const PetOverviewColumn = ({
                     <span>{lang === 'vi' ? 'Cập nhật' : 'Edit'}</span>
                   </button>
                 )}
-                {onDeletePet && (
+                {onDeletePet && !activePet.isHidden && (
                   <button
                     type="button"
                     data-testid="delete-pet-btn"
                     onClick={onDeletePet}
-                    aria-label={lang === 'vi' ? 'Xóa hồ sơ' : 'Delete pet profile'}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold border transition-colors cursor-pointer hover:bg-rose-500/10 focus-visible:outline-2 focus-visible:outline-[#FF7F6B]"
+                    aria-label={lang === 'vi' ? 'Ẩn hồ sơ thú cưng' : 'Hide pet profile'}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold border transition-colors cursor-pointer hover:bg-amber-500/10 focus-visible:outline-2 focus-visible:outline-[#FF7F6B]"
                     style={{
                       backgroundColor: 'var(--surface)',
-                      borderColor: 'color-mix(in srgb, #e11d48 35%, var(--border))',
-                      color: '#fb7185',
+                      borderColor: 'color-mix(in srgb, #d97706 40%, var(--border))',
+                      color: '#b45309',
                     }}
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>{lang === 'vi' ? 'Xóa' : 'Delete'}</span>
+                    <EyeOff className="w-3.5 h-3.5" />
+                    <span>{lang === 'vi' ? 'Ẩn hồ sơ' : 'Hide'}</span>
                   </button>
                 )}
               </div>
@@ -161,16 +161,18 @@ export const PetOverviewColumn = ({
                 {lang === 'vi' ? 'Đã triệt sản' : 'Neutered'}
               </span>
             )}
-            {hasMicrochip && (
+            {isMedicalLocked && (
               <span
-                className="px-2.5 py-1 rounded-full text-[12px] font-bold border"
+                data-testid="pet-medical-locked-badge"
+                className="px-2.5 py-1 rounded-full text-[12px] font-bold border inline-flex items-center gap-1"
                 style={{
-                  backgroundColor: 'var(--surface-2)',
-                  color: 'var(--text)',
-                  borderColor: 'var(--border)',
+                  backgroundColor: 'rgba(217, 119, 6, 0.12)',
+                  color: '#b45309',
+                  borderColor: 'rgba(217, 119, 6, 0.35)',
                 }}
               >
-                {lang === 'vi' ? 'Có vi mạch' : 'Microchipped'}
+                <Lock className="w-3 h-3" />
+                {lang === 'vi' ? 'Y tế khóa bởi BS' : 'Medical locked by Vet'}
               </span>
             )}
           </div>
@@ -270,20 +272,22 @@ export const PetOverviewColumn = ({
         </div>
 
         <div
-          className="col-span-2 p-3.5 rounded-2xl border min-h-[86px] h-full flex flex-col justify-start gap-1.5"
+          className="col-span-2 p-3.5 rounded-2xl border min-h-[80px] h-full flex flex-col justify-start gap-1.5"
           style={{ backgroundColor: 'var(--bg)', borderColor: 'var(--border)' }}
         >
           <span
-            className="text-[13px] font-bold block"
+            className="text-[13px] font-bold flex items-center gap-1.5"
             style={{ color: 'var(--text-muted)' }}
           >
-            {lang === 'vi' ? 'Mã vi mạch' : 'Microchip'}
+            <span>{lang === 'vi' ? 'Hành vi & lưu ý an toàn' : 'Behavior & safety'}</span>
+            {isMedicalLocked && <Lock className="w-3 h-3 text-amber-600" />}
           </span>
           <span
-            className="text-[16px] font-bold leading-snug tabular-nums block"
+            className="text-[15px] font-bold leading-snug block"
             style={{ color: 'var(--text)' }}
           >
-            {activePet.microchip}
+            {activePet.specialBehavior ||
+              (lang === 'vi' ? 'Chưa ghi nhận lưu ý đặc biệt' : 'No special behavior noted')}
           </span>
         </div>
 
@@ -309,6 +313,16 @@ export const PetOverviewColumn = ({
       </div>
 
       {/* Next Checkup Row */}
+      {onAppendCustomerNote && !activePet.isHidden && (
+        <PetCustomerNotesCard
+          lang={lang}
+          petName={activePet.name}
+          medicalLocked={isMedicalLocked}
+          notes={activePet.customerNotes || []}
+          onAppendNote={onAppendCustomerNote}
+        />
+      )}
+
       <div
         className="p-3.5 rounded-2xl flex flex-wrap items-center justify-between gap-2 border"
         style={{

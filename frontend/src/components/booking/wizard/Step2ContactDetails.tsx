@@ -1,6 +1,7 @@
 import React from 'react';
-import { AlertCircle, PawPrint } from 'lucide-react';
+import { AlertCircle, PawPrint, Phone, Plus, User } from 'lucide-react';
 import { BookingPetTypeId, Language, Pet } from '@/types';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Textarea } from '@/components/ui/textarea';
 import {
   Select,
@@ -11,8 +12,8 @@ import {
 } from '@/components/ui/select';
 import {
   BOOKING_PET_TYPES,
-  BOOKING_PREFERRED_CONTACTS,
   formatBookingPhoneOnBlur,
+  mapWeightStringToRangeId,
 } from '@/data/serviceBookingData';
 import { ServiceBookingDraft } from '@/hooks/booking/useServiceBookingWizard';
 
@@ -37,6 +38,7 @@ interface Step2ContactDetailsProps {
   emailInputRef: React.RefObject<HTMLInputElement | null>;
   petNameInputRef: React.RefObject<HTMLInputElement | null>;
   onChangePet?: () => void;
+  onOpenAddPetModal?: () => void;
   onUpdateField: <K extends keyof ServiceBookingDraft>(
     key: K,
     value: ServiceBookingDraft[K]
@@ -62,6 +64,7 @@ export const Step2ContactDetails = ({
   phoneInputRef,
   petNameInputRef,
   onChangePet,
+  onOpenAddPetModal,
   onUpdateField,
   onMarkTouched,
   onPhoneChange,
@@ -94,10 +97,11 @@ export const Step2ContactDetails = ({
         <div className="space-y-1.5">
           <label
             htmlFor="booking-full-name"
-            className="block text-[14px] font-bold"
+            className="flex items-center gap-1.5 text-[13px] font-bold"
             style={{ color: 'var(--text)' }}
           >
-            {isVi ? 'Họ tên *' : 'Full name *'}
+            <User className="w-3.5 h-3.5" style={{ color: 'var(--primary)' }} />
+            <span>{isVi ? 'Họ tên *' : 'Full name *'}</span>
           </label>
           <input
             ref={fullNameInputRef}
@@ -112,7 +116,7 @@ export const Step2ContactDetails = ({
             onChange={(e) => onUpdateField('fullName', e.target.value)}
             onBlur={() => onMarkTouched('fullName')}
             placeholder={isVi ? 'Nguyễn Minh Anh' : 'Nguyen Minh Anh'}
-            className="w-full h-[52px] px-4 rounded-[14px] border text-[16px] focus-visible:outline-2 focus-visible:outline-[#FF7F6B]"
+            className="w-full h-[46px] px-3.5 rounded-xl border text-[15px] font-medium focus-visible:outline-2 focus-visible:outline-[#FF7F6B]"
             style={{
               backgroundColor: 'var(--bg)',
               borderColor:
@@ -122,17 +126,17 @@ export const Step2ContactDetails = ({
               color: 'var(--text)',
             }}
           />
-          <div className="min-h-[20px]" aria-live="polite">
+          <div className="min-h-[18px]" aria-live="polite">
             {(touched.fullName || step2Submitted) && step2Errors.fullName ? (
               <p
-                className="text-[14px] font-semibold flex items-center gap-1.5"
+                className="text-xs font-semibold flex items-center gap-1.5"
                 style={{ color: errorTextColor }}
               >
-                <AlertCircle className="w-4 h-4 shrink-0" />
+                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                 <span>{step2Errors.fullName}</span>
               </p>
             ) : (
-              <p className="text-[13px]" style={{ color: 'var(--text-muted)' }}>
+              <p className="text-[12px]" style={{ color: 'var(--text-muted)' }}>
                 {isVi ? 'Tối thiểu 2 ký tự' : 'At least 2 characters'}
               </p>
             )}
@@ -142,10 +146,11 @@ export const Step2ContactDetails = ({
         <div className="space-y-1.5">
           <label
             htmlFor="booking-phone"
-            className="block text-[14px] font-bold"
+            className="flex items-center gap-1.5 text-[13px] font-bold"
             style={{ color: 'var(--text)' }}
           >
-            {isVi ? 'Số điện thoại *' : 'Phone number *'}
+            <Phone className="w-3.5 h-3.5" style={{ color: 'var(--primary)' }} />
+            <span>{isVi ? 'Số điện thoại *' : 'Phone number *'}</span>
           </label>
           <input
             ref={phoneInputRef}
@@ -167,7 +172,7 @@ export const Step2ContactDetails = ({
             onFocus={onPhoneFocus}
             onBlur={onPhoneBlur}
             placeholder="0912 345 678"
-            className="w-full h-[52px] px-4 rounded-[14px] border text-[16px] tabular-nums focus-visible:outline-2 focus-visible:outline-[#FF7F6B]"
+            className="w-full h-[46px] px-3.5 rounded-xl border text-[15px] font-medium tabular-nums focus-visible:outline-2 focus-visible:outline-[#FF7F6B]"
             style={{
               backgroundColor: 'var(--bg)',
               borderColor:
@@ -177,18 +182,18 @@ export const Step2ContactDetails = ({
               color: 'var(--text)',
             }}
           />
-          <div className="min-h-[20px]" aria-live="polite">
+          <div className="min-h-[18px]" aria-live="polite">
             {(touched.phone || step2Submitted) && step2Errors.phone ? (
               <p
                 data-testid="booking-phone-error"
-                className="text-[14px] font-semibold flex items-center gap-1.5"
+                className="text-xs font-semibold flex items-center gap-1.5"
                 style={{ color: errorTextColor }}
               >
-                <AlertCircle className="w-4 h-4 shrink-0" />
+                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                 <span>{step2Errors.phone}</span>
               </p>
             ) : (
-              <p className="text-[13px]" style={{ color: 'var(--text-muted)' }}>
+              <p className="text-[12px]" style={{ color: 'var(--text-muted)' }}>
                 {isVi
                   ? '10 số di động VN (03, 05, 07, 08, 09)'
                   : '10-digit VN mobile (03, 05, 07, 08, 09)'}
@@ -202,22 +207,31 @@ export const Step2ContactDetails = ({
       {selectedSavedPet ? (
         <div
           data-testid="selected-pet-summary-card"
-          className="rounded-2xl border px-4 py-3.5 flex items-center justify-between gap-3"
+          className="rounded-2xl border px-4 py-3 flex items-center justify-between gap-3"
           style={{
             backgroundColor: 'var(--bg)',
             borderColor: 'var(--border)',
           }}
         >
-          <div className="flex items-start gap-3 min-w-0">
-            <div
-              className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 mt-0.5"
-              style={{
-                backgroundColor: 'var(--surface-2)',
-                color: 'var(--primary)',
-              }}
-            >
-              <PawPrint className="w-4 h-4" />
-            </div>
+          <div className="flex items-center gap-3 min-w-0">
+            {selectedSavedPet.photo ? (
+              <img
+                src={selectedSavedPet.photo}
+                alt={selectedSavedPet.name}
+                className="w-11 h-11 rounded-xl object-cover shrink-0 border"
+                style={{ borderColor: 'var(--border)' }}
+              />
+            ) : (
+              <div
+                className="w-11 h-11 rounded-xl flex items-center justify-center shrink-0"
+                style={{
+                  backgroundColor: 'var(--surface-2)',
+                  color: 'var(--primary)',
+                }}
+              >
+                <PawPrint className="w-5 h-5" />
+              </div>
+            )}
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-[12px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
@@ -250,6 +264,7 @@ export const Step2ContactDetails = ({
           )}
         </div>
       ) : (
+        <div className="space-y-3">
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-start">
           <div className="space-y-1.5">
             <label
@@ -365,6 +380,9 @@ export const Step2ContactDetails = ({
                 onChange={(e) => {
                   const raw = e.target.value.replace(/kg/gi, '').trim();
                   onUpdateField('petWeight', raw ? `${raw} kg` : '');
+                  if (raw) {
+                    onUpdateField('weightRange', mapWeightStringToRangeId(raw));
+                  }
                 }}
                 placeholder={isVi ? 'Ví dụ: 3.8' : 'e.g. 3.8'}
                 className="w-full h-[52px] pl-4 pr-11 rounded-[14px] border text-[16px] focus-visible:outline-2 focus-visible:outline-[#FF7F6B]"
@@ -383,46 +401,46 @@ export const Step2ContactDetails = ({
             </div>
           </div>
         </div>
+
+        <div
+          className="rounded-xl border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5"
+          style={{
+            backgroundColor: 'var(--surface-2)',
+            borderColor: 'var(--border)',
+          }}
+        >
+          <label className="inline-flex items-center gap-2.5 text-xs sm:text-[13px] font-semibold cursor-pointer select-none">
+            <Checkbox
+              data-testid="auto-save-new-pet-checkbox"
+              checked={formState.autoSaveNewPetProfile !== false}
+              onCheckedChange={(checked) =>
+                onUpdateField('autoSaveNewPetProfile', Boolean(checked))
+              }
+              className="cursor-pointer data-checked:bg-(--primary) data-checked:border-(--primary) data-checked:text-(--on-primary)"
+            />
+            <span style={{ color: 'var(--text)' }}>
+              {isVi
+                ? 'Tự động lưu bé này thành Hồ sơ thú cưng sau khi xác nhận đặt lịch'
+                : 'Automatically save this pet to Pet Profiles when confirming'}
+            </span>
+          </label>
+          {onOpenAddPetModal && (
+            <button
+              type="button"
+              data-testid="step2-open-full-pet-modal-btn"
+              onClick={onOpenAddPetModal}
+              className="text-xs font-bold inline-flex items-center gap-1 underline cursor-pointer shrink-0"
+              style={{ color: 'var(--primary)' }}
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>{isVi ? 'Nhập hồ sơ chi tiết' : 'Full profile'}</span>
+            </button>
+          )}
+        </div>
+        </div>
       )}
 
-      {/* Row 4: Cách liên hệ ưa thích */}
-      <div className="space-y-2">
-        <span
-          className="block text-[14px] font-bold"
-          style={{ color: 'var(--text)' }}
-        >
-          {isVi ? 'Cách liên hệ ưa thích' : 'Preferred contact method'}
-        </span>
-        <div
-          role="radiogroup"
-          aria-label={isVi ? 'Cách liên hệ ưa thích' : 'Preferred contact method'}
-          className="flex flex-wrap items-center gap-2.5"
-        >
-          {BOOKING_PREFERRED_CONTACTS.map((c) => {
-            const isSelected = formState.preferredContact === c.id;
-            return (
-              <button
-                key={c.id}
-                type="button"
-                role="radio"
-                aria-checked={isSelected}
-                data-testid={`contact-pill-${c.id}`}
-                onClick={() => onUpdateField('preferredContact', c.id)}
-                className="min-h-[44px] px-5 py-2 rounded-full border text-sm font-bold transition-all cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-[#FF7F6B] focus-visible:outline-offset-2"
-                style={{
-                  backgroundColor: isSelected ? 'var(--primary)' : 'var(--bg)',
-                  color: isSelected ? 'var(--on-primary)' : 'var(--text)',
-                  borderColor: isSelected ? 'var(--primary)' : 'var(--border)',
-                }}
-              >
-                {isVi ? c.labelVi : c.labelEn}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Row 5: Tình trạng hiện tại */}
+      {/* Row 4: Tình trạng hiện tại */}
       <div className="space-y-1.5">
         <div className="flex items-center justify-between gap-2">
           <label

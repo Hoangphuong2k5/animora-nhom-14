@@ -1,14 +1,19 @@
 import { MEDICINE_CATALOG } from "@/data/medicineCatalog";
-import { SHOP_PRODUCTS } from "@/data/shopData";
+import { SHOP_PRODUCTS, isSupportedCatalogProduct } from "@/data/shopData";
 import { SEED_EXPERTS } from "@/data/expertPortalData";
 import { SUPPLIER_SYNC_EVENT } from "@/data/supplierPortalData";
+import { readStockMovements, type StockMovementRecord } from "@/utils/stockLedger";
 import type { Product, ShopPetGroup } from "@/types/animora.type";
 import type {
   MedicineBoxCategory,
+  MedicineBoxLogAction,
   MedicineBoxLogEntry,
   MedicineBoxRequest,
   PetSpeciesCode,
 } from "@/types/expert.type";
+
+/** Ngưỡng cảnh báo sắp hết tồn kho chung SSOT (đồng bộ giữa BS, Shop và QL) */
+export const WAREHOUSE_LOW_STOCK_THRESHOLD = 5;
 
 export const MEDICINE_BOX_SHELF_STORAGE_KEY = "animora_medicine_box_shelf_v1";
 export const MEDICINE_BOX_REQUESTS_STORAGE_KEY =
@@ -141,7 +146,12 @@ export function readWarehouseProducts(): StoredShopProduct[] {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed) && parsed.length > 0) {
         let dirty = false;
-        const sanitized: StoredShopProduct[] = parsed.map(
+        const supported = (parsed as StoredShopProduct[]).filter((p) => {
+          const ok = isSupportedCatalogProduct(p);
+          if (!ok) dirty = true;
+          return ok;
+        });
+        const sanitized: StoredShopProduct[] = supported.map(
           (p: StoredShopProduct) => {
             if (!isMedicineOrVaccineProduct(p) && p.requiresPrescription) {
               dirty = true;
@@ -286,17 +296,14 @@ export function readShelfMap(
   return all[expertId] ?? {};
 }
 
-export function readMedicineBoxLogs(expertId?: string): MedicineBoxLogEntry[] {
+function readRawMedicineBoxAdminLogs(): MedicineBoxLogEntry[] {
   if (typeof window === "undefined") return [];
   try {
     const raw = window.localStorage.getItem(MEDICINE_BOX_LOGS_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
-        const logs = (parsed as MedicineBoxLogEntry[]).sort((a, b) =>
-          b.createdAt.localeCompare(a.createdAt)
-        );
-        return expertId ? logs.filter((l) => l.expertId === expertId) : logs;
+        return parsed as MedicineBoxLogEntry[];
       }
     }
   } catch {
@@ -305,10 +312,110 @@ export function readMedicineBoxLogs(expertId?: string): MedicineBoxLogEntry[] {
   return [];
 }
 
+function mapStockMovementToMedicineLog(
+  m: StockMovementRecord
+): MedicineBoxLogEntry {
+  let action: MedicineBoxLogAction = "adjustment";
+  let expertId = "warehouse";
+  let expertName = "Kho thuốc chung";
+
+  if (m.type === "import") {
+    action = "po_allocation";
+  } else if (m.type === "usage") {
+    action = "usage";
+    expertId = m.expertId || "exp-vet-01";
+    expertName = m.expertName || m.actorName;
+  } else if (m.type === "sale") {
+    action = "sale";
+    expertName =
+      m.actorRole === "receptionist"
+        ? "Quầy Lễ tân (Đơn thuốc)"
+        : "Đơn Shop Animora";
+  } else if (m.type === "sale_return") {
+    action = "sale_return";
+    expertName = "Hoàn bán Shop";
+  } else if (m.type === "adjustment") {
+    action =
+      m.referenceType === "vet_dispose" ? "remove_dispose" : "adjustment";
+    expertId = m.expertId || "warehouse";
+    expertName = m.expertName || m.actorName;
+  } else if (m.type === "defective_return") {
+    action = "adjustment";
+    expertName = "Hàng lỗi (không cộng kho)";
+  }
+
+  return {
+    id: m.id,
+    expertId,
+    expertName,
+    shopProductId: m.productId,
+    medicineName: m.productName,
+    unit: m.unit || "đơn vị",
+    action,
+    quantityDelta: m.quantityDelta,
+    beforeShelfStock: m.beforeStock,
+    afterShelfStock: m.afterStock,
+    actorLabel: m.actorName,
+    referenceCode: m.referenceCode || m.bookingCode,
+    note: m.reason,
+    createdAt: m.createdAt,
+  };
+}
+
+/**
+ * Hàm SSOT hợp nhất lịch sử Kho thuốc chung từ `animora_stock_movements_v1` (mọi biến động tồn kho thuốc/vắc-xin)
+ * kết hợp log quản trị không đổi tồn (`request_add`, `discontinue`) từ `animora_medicine_box_logs_v1`.
+ */
+export function readMedicineBoxLogs(expertId?: string): MedicineBoxLogEntry[] {
+  if (typeof window === "undefined") return [];
+
+  const medProductIds = new Set(
+    readWarehouseProducts()
+      .filter(isMedicineOrVaccineProduct)
+      .map((p) => p.id)
+  );
+
+  const unifiedMovements = readStockMovements()
+    .filter(
+      (m) =>
+        medProductIds.has(m.productId) ||
+        m.category === "medicine" ||
+        m.category === "vaccine" ||
+        m.type === "usage" ||
+        m.referenceType === "booking_rx" ||
+        m.referenceType === "vet_dispose"
+    )
+    .map(mapStockMovementToMedicineLog);
+
+  const dedupKeys = new Set(
+    unifiedMovements.map(
+      (l) =>
+        `${l.action}|${l.shopProductId}|${(l.referenceCode || "")
+          .trim()
+          .toUpperCase()}|${l.quantityDelta}`
+    )
+  );
+
+  const adminAndLegacyLogs = readRawMedicineBoxAdminLogs().filter((l) => {
+    const key = `${l.action}|${l.shopProductId}|${(l.referenceCode || "")
+      .trim()
+      .toUpperCase()}|${l.quantityDelta}`;
+    if (dedupKeys.has(key)) return false;
+    dedupKeys.add(key);
+    return true;
+  });
+
+  const merged = [...unifiedMovements, ...adminAndLegacyLogs].sort((a, b) =>
+    b.createdAt.localeCompare(a.createdAt)
+  );
+
+  return expertId ? merged.filter((l) => l.expertId === expertId) : merged;
+}
+
 export function appendMedicineBoxLogs(entries: MedicineBoxLogEntry[]): void {
   if (typeof window === "undefined" || entries.length === 0) return;
   try {
-    const existing = readMedicineBoxLogs();
+    const existing = readRawMedicineBoxAdminLogs();
     const next = [...entries, ...existing].slice(0, 300);
     window.localStorage.setItem(
       MEDICINE_BOX_LOGS_STORAGE_KEY,

@@ -3,7 +3,6 @@ import type {
   ExpertNotification,
   MedicineBoxCategory,
   MedicineBoxItem,
-  MedicineBoxLogAction,
   MedicineBoxRequest,
   MedicineBoxRequestType,
 } from "@/types/expert.type";
@@ -14,6 +13,7 @@ import {
   writeExpertStore,
 } from "@/utils/clinicalSync";
 import { checkProductDeletionConstraints } from "./constraints";
+import { appendStockMovement } from "@/utils/stockLedger";
 import {
   appendMedicineBoxLogs,
   emitMedicineBoxSync,
@@ -112,6 +112,49 @@ export function validateMedicineBoxRequest(
           "Thuốc này đã ngừng kinh doanh, không thể gửi đề xuất nhập bổ sung.",
       };
     }
+    const alreadyPendingRestock = existingRequests.some(
+      (r) =>
+        r.status === "pending" &&
+        r.type === "add" &&
+        !r.isNewMedicineProposal &&
+        ((input.shopProductId && r.shopProductId === input.shopProductId) ||
+          (input.medicineId && r.medicineId === input.medicineId))
+    );
+    if (alreadyPendingRestock) {
+      return {
+        valid: false,
+        error:
+          "Đã có yêu cầu nhập bổ sung đang chờ Quản lý duyệt cho thuốc này (chống tạo trùng đơn nhập).",
+      };
+    }
+  }
+
+  if (input.type === "add" && input.isNewMedicineProposal) {
+    const cleanProposedName = input.medicineName.trim().toLowerCase();
+    const existsInWarehouse = items.some(
+      (it) => it.name.trim().toLowerCase() === cleanProposedName
+    );
+    if (existsInWarehouse) {
+      return {
+        valid: false,
+        error:
+          "Tên thuốc/vắc-xin này đã có sẵn trong Kho thuốc chung — vui lòng gửi yêu cầu bổ sung tồn kho thay vì tạo mới.",
+      };
+    }
+    const alreadyPendingNew = existingRequests.some(
+      (r) =>
+        r.status === "pending" &&
+        r.type === "add" &&
+        r.isNewMedicineProposal &&
+        r.medicineName.trim().toLowerCase() === cleanProposedName
+    );
+    if (alreadyPendingNew) {
+      return {
+        valid: false,
+        error:
+          "Đã có đề xuất tạo mới đang chờ Quản lý duyệt cho tên thuốc/vắc-xin này.",
+      };
+    }
   }
 
   if (input.type === "remove") {
@@ -183,6 +226,27 @@ export function submitMedicineBoxRequest(
   };
 
   writeMedicineBoxRequests([newReq, ...existing]);
+
+  const notifTitle =
+    newReq.type === "add"
+      ? newReq.isNewMedicineProposal
+        ? `Đề xuất ${newReq.itemType === "vaccine" ? "vắc-xin" : "thuốc"} mới: ${newReq.medicineName}`
+        : `Yêu cầu bổ sung kho: ${newReq.medicineName}`
+      : newReq.type === "remove"
+      ? `Đề xuất xuất hủy / hết hạn: ${newReq.medicineName}`
+      : `Đề xuất ngừng kinh doanh: ${newReq.medicineName}`;
+
+  pushManagerNotification({
+    type: "stock",
+    title: notifTitle,
+    desc: `${newReq.expertName}${
+      newReq.type !== "discontinue"
+        ? ` (${newReq.quantity} ${newReq.unit})`
+        : ""
+    }: ${newReq.reason}`,
+    href: "/manager/shop?tab=medicine-box",
+  });
+
   emitMedicineBoxSync();
   return { ok: true, request: newReq };
 }
@@ -229,15 +293,6 @@ export function reportOutOfStockToManager(params: {
     isNewMedicineProposal: false,
     reason,
   });
-
-  if (res.ok) {
-    pushManagerNotification({
-      type: "stock",
-      title: `Cảnh báo thiếu thuốc tại phòng khám: ${matched.name}`,
-      desc: `${params.expertName} báo thiếu tồn kho chung (cần ${params.requestedQty} ${matched.unit}, kho còn ${params.availableQty} ${matched.unit}).`,
-      href: "/manager/shop?tab=medicine-box",
-    });
-  }
 
   return res;
 }
@@ -295,7 +350,8 @@ export function reviewMedicineBoxRequest(
 
     if (target.type === "add") {
       if (target.isNewMedicineProposal) {
-        const prefix = target.itemType === "vaccine" ? "vac" : "med";
+        const isVaccineProposal = target.itemType === "vaccine";
+        const prefix = isVaccineProposal ? "vac" : "med";
         const stamp = Date.now();
         const newProdId = `prod-${prefix}-${stamp}`;
         const newMedId = `${prefix}-${String(stamp).slice(-4)}`;
@@ -305,7 +361,7 @@ export function reviewMedicineBoxRequest(
           name: target.medicineName,
           description: target.reason || `Thuốc đề xuất bởi ${target.expertName}`,
           category: "medicine",
-          petTypes: ["dog", "cat"],
+          petTypes: ["dog", "cat", "rabbit_rodent"],
           price: 150000,
           stock: 0, // Chờ đặt PO & nhập hàng từ NCC vào Kho thuốc chung
           rating: 5,
@@ -314,7 +370,7 @@ export function reviewMedicineBoxRequest(
           images: ["/assets/products/gallery-nutrition-detail.jpg"],
           spec: target.unit,
           ingredientsVi: target.activeIngredient || target.medicineName,
-          requiresPrescription: true,
+          requiresPrescription: !isVaccineProposal,
           isHidden: false,
           costPrice: 95000,
         };
@@ -323,7 +379,7 @@ export function reviewMedicineBoxRequest(
 
         createdProductId = newProdId;
         if (!adminNote?.trim()) {
-          finalNote = `Đã duyệt tạo SKU mới (${newProdId}) ở trạng thái chờ nhập PO từ NCC Dược (${target.quantity} ${target.unit}).`;
+          finalNote = `Đã duyệt tạo SKU mới (${newProdId}) ở trạng thái chờ nhập hàng từ NCC Dược (${target.quantity} ${target.unit}).`;
         }
       } else {
         const prodIdx = warehouse.findIndex(
@@ -363,13 +419,13 @@ export function reviewMedicineBoxRequest(
             afterShelfStock: currentWarehouse,
             actorLabel: "Đã xử lý bởi Quản lý",
             referenceCode: target.id,
-            note: `QL đã duyệt đề xuất nhập bổ sung ${target.quantity} ${target.unit} vào Kho chung — chờ tạo/nhận PO từ NCC.`,
+            note: `QL đã duyệt đề xuất nhập bổ sung ${target.quantity} ${target.unit} vào Kho chung — chờ tạo/nhận đơn từ NCC.`,
             createdAt: nowIso,
           },
         ]);
 
         if (!adminNote?.trim()) {
-          finalNote = `Đã duyệt đề xuất nhập bổ sung ${target.quantity} ${target.unit} vào Kho chung. Vui lòng tạo đơn PO nhập từ NCC Dược.`;
+          finalNote = `Đã duyệt đề xuất nhập bổ sung ${target.quantity} ${target.unit} vào Kho chung. Vui lòng tạo đơn nhập từ NCC Dược.`;
         }
       }
     } else if (target.type === "remove") {
@@ -404,25 +460,26 @@ export function reviewMedicineBoxRequest(
       );
       writeWarehouseProducts(updatedWarehouse);
 
-      const action: MedicineBoxLogAction = "remove_dispose";
-      appendMedicineBoxLogs([
-        {
-          id: `mblog-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          expertId: target.expertId,
-          expertName: target.expertName,
-          shopProductId: prod.id,
-          medicineName: target.medicineName,
-          unit: target.unit,
-          action,
-          quantityDelta: -qtyToDispose,
-          beforeShelfStock: beforeStock,
-          afterShelfStock: afterStock,
-          actorLabel: "Đã xử lý bởi Quản lý",
-          referenceCode: target.id,
-          note: `QL duyệt xuất hủy / hết hạn ${qtyToDispose} ${target.unit} khỏi Kho chung`,
-          createdAt: nowIso,
-        },
-      ]);
+      // Ghi duy nhất vào Sổ cái kho SSOT (`animora_stock_movements_v1`) — không ghi đúp sang sổ cũ
+      appendStockMovement({
+        type: "adjustment",
+        productId: prod.id,
+        productName: target.medicineName,
+        category: "medicine",
+        unit: target.unit,
+        quantityDelta: -qtyToDispose,
+        rawQuantity: qtyToDispose,
+        beforeStock: beforeStock,
+        afterStock: afterStock,
+        referenceCode: target.id,
+        referenceType: "vet_dispose",
+        actorName: "Animora Manager",
+        actorRole: "manager",
+        expertId: target.expertId,
+        expertName: target.expertName,
+        reason: `Duyệt xuất hủy / hết hạn theo đề xuất ${target.expertName}: ${target.reason}`,
+        createdAt: nowIso,
+      });
     } else if (target.type === "discontinue") {
       const prodIdx = warehouse.findIndex(
         (p) =>

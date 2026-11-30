@@ -5,8 +5,11 @@ import Link from "next/link";
 import {
   CalendarPlus,
   Dog,
+  EyeOff,
   KeyRound,
+  Lock,
   Mail,
+  MessageSquareText,
   Phone,
   Plus,
   Search,
@@ -20,7 +23,18 @@ import { safeGetStorage, safeSetStorage } from "@/utils/cartLogic";
 import { formatDateTimeDdMmYyyy } from "@/utils/dateFormat";
 import { formatBookingPhoneOnBlur } from "@/data/serviceBookingData";
 import {
+  CUSTOMER_DIRECTORY_SYNC_EVENT,
+  appendCustomerAuditLog,
+  readCustomerInternalNotes,
+  readCustomerLockMetaMap,
+} from "@/utils/clinicalSync";
+import type {
+  CustomerInternalNote,
+  CustomerLockMetadata,
+} from "@/utils/customerPolicy";
+import {
   type AllowedV14Species,
+  RECEPTIONIST_SYNC_EVENT,
   appendReceptionistAuditLog,
   createWalkInPetProfile,
   dispatchReceptionistSync,
@@ -34,6 +48,7 @@ import {
   saveWalkInCustomers,
   saveWalkInPets,
   syncWalkInPetToExpertRegistry,
+  syncWalkInPetsToUpgradedWebAccount,
   upgradeWalkInToWebAccount,
   type WalkInCustomerRecord,
   type WalkInPetRecord,
@@ -48,6 +63,12 @@ export default function ReceptionistCustomersPage() {
     INITIAL_WALK_IN_CUSTOMERS
   );
   const [pets, setPets] = useState<WalkInPetRecord[]>(INITIAL_WALK_IN_PETS);
+  const [internalNotes, setInternalNotes] = useState<CustomerInternalNote[]>(
+    []
+  );
+  const [lockMetaMap, setLockMetaMap] = useState<
+    Record<string, CustomerLockMetadata>
+  >({});
   const [phoneInput, setPhoneInput] = useState("");
   const [fullNameInput, setFullNameInput] = useState("");
 
@@ -71,8 +92,21 @@ export default function ReceptionistCustomersPage() {
   const [webPassword, setWebPassword] = useState("");
 
   useEffect(() => {
-    setCustomers(loadWalkInCustomers());
-    setPets(loadWalkInPets());
+    const syncAll = () => {
+      setCustomers(loadWalkInCustomers());
+      setPets(loadWalkInPets());
+      setInternalNotes(readCustomerInternalNotes());
+      setLockMetaMap(readCustomerLockMetaMap());
+    };
+    syncAll();
+    window.addEventListener(RECEPTIONIST_SYNC_EVENT, syncAll);
+    window.addEventListener(CUSTOMER_DIRECTORY_SYNC_EVENT, syncAll);
+    window.addEventListener("storage", syncAll);
+    return () => {
+      window.removeEventListener(RECEPTIONIST_SYNC_EVENT, syncAll);
+      window.removeEventListener(CUSTOMER_DIRECTORY_SYNC_EVENT, syncAll);
+      window.removeEventListener("storage", syncAll);
+    };
   }, []);
 
   const normalizedPhone = useMemo(
@@ -109,6 +143,23 @@ export default function ReceptionistCustomersPage() {
       setCustomers(res.customers);
       saveWalkInCustomers(res.customers);
       if (res.auditLog) appendReceptionistAuditLog(res.auditLog);
+      if (res.created) {
+        appendCustomerAuditLog({
+          category: "walk_in_ops",
+          actionLabel: "Tạo hồ sơ khách vãng lai tại quầy",
+          actorId: actorId || "rec-01",
+          actorName,
+          actorRole: "receptionist",
+          customerPhone: res.customer.phone,
+          customerName: res.customer.fullName,
+          targetRef: res.customer.id,
+          beforeState: "Chưa có hồ sơ trên hệ thống",
+          afterState: `Khách vãng lai (${formatBookingPhoneOnBlur(
+            res.customer.phone
+          )}) • Không mật khẩu`,
+          reason: "Lễ tân khởi tạo hồ sơ trực tiếp tại quầy",
+        });
+      }
       dispatchReceptionistSync();
 
       if (res.created) {
@@ -187,7 +238,26 @@ export default function ReceptionistCustomersPage() {
       setCustomers(res.customers);
       saveWalkInCustomers(res.customers);
       safeSetStorage("animora_users_v2", res.users);
+      syncWalkInPetsToUpgradedWebAccount(
+        res.updatedCustomer.phone,
+        res.webUserAccount
+      );
       appendReceptionistAuditLog(res.auditLog);
+      appendCustomerAuditLog({
+        category: "walk_in_ops",
+        actionLabel: "Nâng cấp khách vãng lai lên Tài khoản Web",
+        actorId: actorId || "rec-01",
+        actorName,
+        actorRole: "receptionist",
+        customerPhone: res.updatedCustomer.phone,
+        customerName: res.updatedCustomer.fullName,
+        targetRef: res.updatedCustomer.id,
+        beforeState: "Khách vãng lai (Chưa có tài khoản Web)",
+        afterState: `Tài khoản Web: ${res.updatedCustomer.email} (${
+          webAuthMethod === "otp" ? "OTP" : "Mật khẩu"
+        }) — Bảo toàn 100% thú cưng & lịch sử`,
+        reason: "Nâng cấp theo yêu cầu của khách tại quầy Lễ tân",
+      });
       dispatchReceptionistSync();
 
       setWebAccountTarget(null);
@@ -283,11 +353,19 @@ export default function ReceptionistCustomersPage() {
       {/* Danh sách khách hàng & thú cưng */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {filteredCustomers.map((cus) => {
+          const normCusPhone = normalizeVietnamPhone(cus.phone);
           const customerPets = pets.filter(
             (p) =>
               p.customerId === cus.id ||
-              normalizeVietnamPhone(p.ownerPhone) === normalizeVietnamPhone(cus.phone)
+              normalizeVietnamPhone(p.ownerPhone) === normCusPhone
           );
+          const managerCareNotes = internalNotes
+            .filter(
+              (n) => normalizeVietnamPhone(n.customerPhone) === normCusPhone
+            )
+            .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+          const accountLockMeta = lockMetaMap[normCusPhone];
+          const isWebAccountLocked = accountLockMeta?.status === "locked";
 
           return (
             <div
@@ -371,21 +449,67 @@ export default function ReceptionistCustomersPage() {
                           className="p-2.5 rounded-xl bg-zinc-50 dark:bg-muted/60 border border-zinc-100 dark:border-border text-xs flex items-center justify-between gap-2"
                         >
                           <div>
-                            <div className="font-bold text-zinc-900 dark:text-foreground">
-                              {p.name} ({p.species} • {p.breed})
+                            <div className="font-bold text-zinc-900 dark:text-foreground flex items-center gap-1.5 flex-wrap">
+                              <span>
+                                {p.name} ({p.species} • {p.breed})
+                              </span>
+                              {p.isHidden && (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-zinc-200 dark:bg-zinc-700 text-zinc-600 dark:text-zinc-300">
+                                  <EyeOff className="w-2.5 h-2.5" />
+                                  Đã ẩn (QL khôi phục)
+                                </span>
+                              )}
                             </div>
                             <div className="text-[11px] text-zinc-500">
                               Cân nặng: <strong>{p.weightKg}kg</strong> • Dị ứng: {p.allergies}
                             </div>
                           </div>
                           <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/10 text-amber-700 dark:text-amber-300 shrink-0">
-                            {p.lockedByVet ? "BS đã khóa" : "Do khách khai"}
+                            {p.lockedByVet ? "BS đã khóa 🔒" : "Do khách khai"}
                           </span>
                         </div>
                       ))}
                     </div>
                   )}
                 </div>
+
+                {/* Cảnh báo tài khoản Web đang bị Admin khóa */}
+                {isWebAccountLocked && (
+                  <div className="p-3 rounded-2xl bg-rose-500/10 border border-rose-500/25 text-xs text-rose-800 dark:text-rose-200 flex items-start gap-2">
+                    <Lock className="w-3.5 h-3.5 shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" />
+                    <div>
+                      <span className="font-bold">
+                        Tài khoản Web đang bị Admin khóa
+                      </span>
+                      {accountLockMeta?.reason && (
+                        <span> — {accountLockMeta.reason}</span>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Ghi chú chăm sóc nội bộ từ Quản lý (read-only cho Lễ tân) */}
+                {managerCareNotes.length > 0 && (
+                  <div className="p-3 rounded-2xl bg-sky-500/8 border border-sky-500/20 space-y-1.5">
+                    <div className="text-[11px] font-bold text-sky-700 dark:text-sky-300 flex items-center gap-1.5">
+                      <MessageSquareText className="w-3.5 h-3.5" />
+                      <span>
+                        Lưu ý chăm sóc từ Quản lý ({managerCareNotes.length})
+                      </span>
+                    </div>
+                    {managerCareNotes.slice(0, 2).map((note) => (
+                      <div
+                        key={note.id}
+                        className="text-[11px] text-zinc-700 dark:text-foreground/85 leading-relaxed"
+                      >
+                        • {note.content}{" "}
+                        <span className="text-[10px] text-zinc-400">
+                          ({formatDateTimeDdMmYyyy(note.createdAt)})
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div className="pt-3 border-t border-zinc-100 dark:border-border flex items-center justify-between gap-2 text-[11px]">
@@ -394,20 +518,27 @@ export default function ReceptionistCustomersPage() {
                 </span>
 
                 {!cus.hasWebAccount ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setWebAccountTarget(cus);
-                      setWebEmail(`${cus.phone}@animora.vn`);
-                      setWebAuthMethod("otp");
-                      setWebOtpCode("123456");
-                      setWebPassword("");
-                    }}
-                    className="px-3 py-1.5 rounded-xl bg-sky-500/10 hover:bg-sky-500/20 text-sky-700 dark:text-sky-300 border border-sky-500/25 font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <KeyRound className="w-3.5 h-3.5" />
-                    <span>Tạo TK Web giúp khách (OTP / Mật khẩu)</span>
-                  </button>
+                  isWebAccountLocked ? (
+                    <span className="inline-flex items-center gap-1 font-bold text-rose-600 dark:text-rose-400">
+                      <Lock className="w-3.5 h-3.5" />
+                      <span>Bị Admin khóa — không thể kích hoạt TK Web</span>
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setWebAccountTarget(cus);
+                        setWebEmail(`${cus.phone}@animora.vn`);
+                        setWebAuthMethod("otp");
+                        setWebOtpCode("123456");
+                        setWebPassword("");
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-sky-500/10 hover:bg-sky-500/20 text-sky-700 dark:text-sky-300 border border-sky-500/25 font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <KeyRound className="w-3.5 h-3.5" />
+                      <span>Tạo TK Web giúp khách (OTP / Mật khẩu)</span>
+                    </button>
+                  )
                 ) : (
                   <span className="inline-flex items-center gap-1 font-bold text-emerald-600">
                     <ShieldCheck className="w-3.5 h-3.5" />

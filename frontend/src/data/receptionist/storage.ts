@@ -1,7 +1,9 @@
 import { safeGetStorage, safeSetStorage } from "@/utils/cartLogic";
+import type { UserAccount } from "@/types";
 import {
   ADMIN_BOOKINGS_STORAGE_KEY,
   ADMIN_BOOKINGS_SYNC_EVENT,
+  PET_SYNC_EVENT,
   readExpertPetsRegistry,
   writeExpertPetsRegistry,
 } from "@/utils/clinicalSync";
@@ -11,6 +13,21 @@ import {
   type ExtendedBooking,
   sortBookingsByNearestTime,
 } from "@/components/shared/operations/bookings/bookingsTypesAndData";
+import { autoExpireAndMarkNoShowBookings } from "@/utils/bookingPolicy";
+import {
+  appendScopedPetProfile,
+  loadScopedPetsForUser,
+  saveScopedPetsForUser,
+} from "@/utils/petOwnerScope";
+import {
+  createInitialPetProfiles,
+  createInitialWeightLogs,
+  type PetProfileEntity,
+} from "@/data/petProfilesData";
+import {
+  mapWalkInPetToUiPet,
+  normalizeVietnamPhone,
+} from "./customerPetOps";
 import type { ExpertPet } from "@/types/expert.type";
 import {
   INITIAL_RECEPTIONIST_AUDIT_LOGS,
@@ -37,7 +54,12 @@ export function loadReceptionistBookings(): ExtendedBooking[] {
   const seedVer = safeGetStorage<string>(BOOKINGS_SEED_KEY, "");
   const saved = safeGetStorage<ExtendedBooking[]>(ADMIN_BOOKINGS_STORAGE_KEY, []);
   if (Array.isArray(saved) && saved.length > 0 && seedVer === BOOKINGS_SEED_VERSION) {
-    return sortBookingsByNearestTime(saved);
+    const checked = autoExpireAndMarkNoShowBookings(saved);
+    const sorted = sortBookingsByNearestTime(checked.updatedBookings);
+    if (checked.changed) {
+      safeSetStorage(ADMIN_BOOKINGS_STORAGE_KEY, sorted);
+    }
+    return sorted;
   }
   const seeded = sortBookingsByNearestTime(buildDefaultBookings());
   safeSetStorage(ADMIN_BOOKINGS_STORAGE_KEY, seeded);
@@ -71,6 +93,13 @@ export function loadWalkInPets(): WalkInPetRecord[] {
 
 export function saveWalkInPets(pets: WalkInPetRecord[]): void {
   safeSetStorage(RECEPTIONIST_STORAGE_KEYS.walkInPets, pets);
+}
+
+export function loadReceptionistAuditLogs(): ReceptionistAuditLogEntry[] {
+  return safeGetStorage<ReceptionistAuditLogEntry[]>(
+    RECEPTIONIST_STORAGE_KEYS.auditLogs,
+    INITIAL_RECEPTIONIST_AUDIT_LOGS
+  );
 }
 
 export function appendReceptionistAuditLog(entry: ReceptionistAuditLogEntry): void {
@@ -140,4 +169,83 @@ export function syncWalkInPetToExpertRegistry(pet: WalkInPetRecord): void {
   };
 
   writeExpertPetsRegistry([expertPet, ...current]);
+}
+
+/**
+ * EC-PET-02 / BR-PET-09:
+ * Khi Lễ tân nâng cấp khách vãng lai lên Tài khoản Web, tự động mang toàn bộ hồ sơ thú cưng
+ * vãng lai của SĐT đó sang bucket scoped của tài khoản Web mới (`animora_pet_profiles_u_*` & `animora_pets_u_*`)
+ * và đảm bảo đồng bộ vào kho BS (`animora_expert_pets_v2`) để bảo toàn 100% lịch sử.
+ */
+export function syncWalkInPetsToUpgradedWebAccount(
+  customerPhone: string,
+  webUser: UserAccount
+): number {
+  if (typeof window === "undefined") return 0;
+  const normPhone = normalizeVietnamPhone(customerPhone);
+  if (!normPhone) return 0;
+
+  const walkInPets = loadWalkInPets().filter(
+    (wp) => normalizeVietnamPhone(wp.ownerPhone) === normPhone
+  );
+  if (walkInPets.length === 0) return 0;
+
+  const demoProfiles = createInitialPetProfiles();
+  const demoWeights = createInitialWeightLogs();
+  const currentUiPets = loadScopedPetsForUser(webUser, []);
+  const nextUiPets = [...currentUiPets];
+
+  for (const wp of walkInPets) {
+    const createdDate = (wp.createdAt || new Date().toISOString()).slice(0, 10);
+    const uiPet = mapWalkInPetToUiPet(wp);
+    if (!nextUiPets.some((p) => p.id === uiPet.id)) {
+      nextUiPets.push(uiPet);
+    }
+
+    const entity: PetProfileEntity = {
+      id: wp.id,
+      name: wp.name,
+      species: wp.species,
+      breed: wp.breed || "Lai",
+      gender: wp.gender,
+      birthDate: createdDate,
+      age: wp.age || "1 tuổi",
+      weight: `${wp.weightKg} kg`,
+      coatColor: "—",
+      coatColorEn: "—",
+      allergies: wp.allergies || "Chưa ghi nhận (Do khách khai)",
+      allergiesEn: wp.allergies || "None",
+      specialBehavior: wp.behaviorNote,
+      neutered: Boolean(wp.neutered),
+      photo: uiPet.photo,
+      nextCheckupDate: "",
+      owner: wp.ownerName,
+      ownerPhone: normPhone,
+      medicalLocked: Boolean(wp.lockedByVet),
+      isHidden: Boolean(wp.isHidden),
+      hiddenAt: wp.hiddenAt,
+      hiddenReason: wp.hiddenReason,
+      restoredAt: wp.restoredAt,
+      restoredBy: wp.restoredBy,
+      restoredReason: wp.restoredReason,
+    };
+
+    appendScopedPetProfile(
+      webUser,
+      entity,
+      {
+        id: `w-walkin-${wp.id}`,
+        pet: wp.id,
+        date: createdDate,
+        kg: wp.weightKg,
+      },
+      demoProfiles,
+      demoWeights
+    );
+    syncWalkInPetToExpertRegistry(wp);
+  }
+
+  saveScopedPetsForUser(webUser, nextUiPets);
+  window.dispatchEvent(new Event(PET_SYNC_EVENT));
+  return walkInPets.length;
 }

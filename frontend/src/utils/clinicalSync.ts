@@ -7,3 +7,5 @@ export * from "./clinicalSync/bookingSync";
 export * from "./clinicalSync/leaveAndStaffSync";
 export * from "./clinicalSync/customerClinicalBridge";
 export * from "./clinicalSync/managerNotifications";
+export * from "./clinicalSync/staffAuditLog";
+export * from "./clinicalSync/customerAuditAndNotes";

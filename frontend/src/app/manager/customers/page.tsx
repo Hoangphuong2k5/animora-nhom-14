@@ -19,5 +19,5 @@ export type {
 };
 
 export default function Page() {
-  return <CustomersWorkspace />;
+  return <CustomersWorkspace mode="manager" />;
 }

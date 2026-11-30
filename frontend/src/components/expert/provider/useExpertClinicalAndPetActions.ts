@@ -3,6 +3,7 @@
 import { useCallback } from "react";
 import { toast } from "sonner";
 import { writeExpertPetsRegistry } from "@/utils/clinicalSync";
+import { dispatchReceptionistSync } from "@/data/receptionist/storage";
 import {
   applyDoctorPetMedicalUpdate,
   confirmPetCustomerNoteByDoctor,
@@ -72,6 +73,7 @@ export function useExpertClinicalAndPetActions({
             : prev.medicalRecords,
         };
       });
+      dispatchReceptionistSync();
       toast.success(`Đã lưu đơn thuốc ${prescription.code}!`);
     },
     [isVet, setStore]

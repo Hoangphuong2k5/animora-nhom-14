@@ -1,21 +1,31 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { toast } from 'sonner';
-import { Booking, Language, Pet, Vaccination } from '@/types';
+import { Booking, Language, Pet, UserAccount, Vaccination } from '@/types';
+import {
+  getScopedPetProfilesStorageKey,
+  loadScopedCareRecordsForUser,
+  loadScopedEmailRemindersForUser,
+  loadScopedPetProfilesForUser,
+  loadScopedWeightLogsForUser,
+  saveScopedCareRecordsForUser,
+  saveScopedEmailRemindersForUser,
+  saveScopedPetProfilesForUser,
+  saveScopedWeightLogsForUser,
+} from '@/utils/petOwnerScope';
 import {
   CareRecord,
   CareRecordType,
   PetProfileEntity,
   WeightLog,
-  INITIAL_PET_PROFILES,
   INITIAL_WEIGHT_LOGS,
   INITIAL_CARE_RECORDS,
   createInitialPetProfiles,
   createInitialWeightLogs,
   createInitialCareRecords,
+  getActivePets,
   getSafeNow,
   computeDaysFromToday,
   formatDisplayDate,
-  getCareRecordStatusBadge,
   getNearestReminderForPet,
   sortAndGroupCareRecords,
   computeWeightTrend,
@@ -25,12 +35,17 @@ import { triggerTextDownload } from '@/utils/downloadFile';
 import {
   EXPERT_SYNC_EVENT,
   PET_SYNC_EVENT,
+  appendCustomerNoteToExpertPet,
   getActiveMedicationReminders,
   getDoctorCareRecordsForCustomerPet,
   getDoctorWeightLogsForCustomerPet,
   getSyncedMedicalRecordsForCustomerPet,
+  getSyncedPetMedicalStateForCustomerPet,
   getSyncedPrescriptionsForCustomerPet,
+  syncCustomerPetToExpertRegistry,
 } from '@/utils/clinicalSync';
+import { evaluatePetHideGuard } from '@/utils/petHideGuard';
+import { exportPetHealthRecordPrintPdf } from '@/utils/petPdfPrint';
 import type { MedicalRecord, Prescription } from '@/types/expert.type';
 
 const STORAGE_KEYS = {
@@ -42,6 +57,10 @@ const STORAGE_KEYS = {
 
 interface UsePetProfilesStateParams {
   lang: Language;
+  currentUser?: UserAccount | null;
+  isDemoMode?: boolean;
+  bookings?: Booking[];
+  onUpdateBooking?: (updatedBooking: Booking) => void;
   onUpdatePet?: (updatedPet: Pet, updatedVaccinations: Vaccination[]) => void;
   onAddPet?: (newPet: Pet, newVaccinations: Vaccination[]) => void;
   onDeletePet?: (petId: string) => void;
@@ -56,6 +75,10 @@ interface UsePetProfilesStateParams {
  */
 export function usePetProfilesState({
   lang,
+  currentUser = null,
+  isDemoMode = false,
+  bookings = [],
+  onUpdateBooking,
   onUpdatePet,
   onAddPet,
   onDeletePet,
@@ -64,10 +87,10 @@ export function usePetProfilesState({
   onShowToast,
 }: UsePetProfilesStateParams) {
   const [isStorageHydrated, setIsStorageHydrated] = useState(false);
+  const loadedProfileScopeKeyRef = useRef<string | null>(null);
   const [referenceNow, setReferenceNow] = useState<Date>(() => getSafeNow());
 
-  const [profiles, setProfiles] =
-    useState<PetProfileEntity[]>(INITIAL_PET_PROFILES);
+  const [profiles, setProfiles] = useState<PetProfileEntity[]>([]);
   const [weightLogs, setWeightLogs] =
     useState<WeightLog[]>(INITIAL_WEIGHT_LOGS);
   const [careRecords, setCareRecords] =
@@ -81,9 +104,7 @@ export function usePetProfilesState({
     'pet-6': true,
   });
 
-  const [activePetId, setActivePetId] = useState<string>(
-    INITIAL_PET_PROFILES[0]?.id || 'pet-1'
-  );
+  const [activePetId, setActivePetId] = useState<string>('');
   const [isCrossfading, setIsCrossfading] = useState(false);
   const [petSearchQuery, setPetSearchQuery] = useState('');
   const [careFilter, setCareFilter] = useState<'all' | CareRecordType>('all');
@@ -132,7 +153,7 @@ export function usePetProfilesState({
     [onShowToast]
   );
 
-  // Hydrate from localStorage after mount
+  // Hydrate from localStorage after mount (scoped theo từng tài khoản)
   useEffect(() => {
     let cancelled = false;
     queueMicrotask(() => {
@@ -140,125 +161,195 @@ export function usePetProfilesState({
       const realNow = new Date();
       setReferenceNow(realNow);
 
-      let loadedProfiles = false;
-      try {
-        const savedProfiles = localStorage.getItem(STORAGE_KEYS.PROFILES);
-        if (savedProfiles) {
-          const parsed = JSON.parse(savedProfiles);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            setProfiles(parsed);
-            setActivePetId((prev) =>
-              parsed.some((p: PetProfileEntity) => p.id === prev)
-                ? prev
-                : parsed[0].id
-            );
-            loadedProfiles = true;
-          }
-        }
-      } catch {
-        // ignore storage errors
-      }
-      if (!loadedProfiles) {
-        setProfiles(createInitialPetProfiles(realNow));
-      }
+      const demoProfiles = createInitialPetProfiles(realNow);
+      const demoWeights = createInitialWeightLogs(realNow);
+      const demoCareRecords = createInitialCareRecords(realNow);
+      const demoReminders: Record<string, boolean> = {
+        'pet-1': true,
+        'pet-2': true,
+        'pet-3': true,
+        'pet-6': true,
+      };
+      const profileScopeKey = isDemoMode
+        ? STORAGE_KEYS.PROFILES
+        : currentUser
+          ? getScopedPetProfilesStorageKey(currentUser)
+          : null;
+      loadedProfileScopeKeyRef.current = profileScopeKey;
 
-      let loadedWeights = false;
-      try {
-        const savedWeights = localStorage.getItem(STORAGE_KEYS.WEIGHTS);
-        if (savedWeights) {
-          const parsed = JSON.parse(savedWeights);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            setWeightLogs(parsed);
-            loadedWeights = true;
-          }
-        }
-      } catch {
-        // ignore
-      }
-      if (!loadedWeights) {
-        setWeightLogs(createInitialWeightLogs(realNow));
-      }
+      const resolvedProfiles = isDemoMode
+        ? demoProfiles
+        : loadScopedPetProfilesForUser(currentUser, demoProfiles);
+      setProfiles(resolvedProfiles);
+      setActivePetId((prev) =>
+        resolvedProfiles.some((p) => p.id === prev)
+          ? prev
+          : resolvedProfiles[0]?.id || ''
+      );
 
-      let loadedRecords = false;
-      try {
-        const savedRecords = localStorage.getItem(STORAGE_KEYS.RECORDS);
-        if (savedRecords) {
-          const parsed = JSON.parse(savedRecords);
-          if (Array.isArray(parsed)) {
-            setCareRecords(parsed);
-            loadedRecords = true;
-          }
-        }
-      } catch {
-        // ignore
-      }
-      if (!loadedRecords) {
-        setCareRecords(createInitialCareRecords(realNow));
-      }
+      setWeightLogs(
+        isDemoMode
+          ? demoWeights
+          : loadScopedWeightLogsForUser(currentUser, demoWeights)
+      );
 
-      try {
-        const savedReminders = localStorage.getItem(
-          STORAGE_KEYS.EMAIL_REMINDERS
-        );
-        if (savedReminders) {
-          const parsed = JSON.parse(savedReminders);
-          if (parsed && typeof parsed === 'object') setEmailRemindersMap(parsed);
+      const rawRecords = isDemoMode
+        ? demoCareRecords
+        : loadScopedCareRecordsForUser(currentUser, demoCareRecords);
+      const sanitizedRecords = rawRecords.map((rec) => {
+        const lowerName = `${rec.name || ''} ${rec.nameEn || ''}`.toLowerCase();
+        if (
+          rec.id === 'care-501' ||
+          rec.id === 'care-502' ||
+          lowerName.includes('polyomavirus') ||
+          lowerName.includes('vẹt') ||
+          lowerName.includes('avian') ||
+          lowerName.includes('dưỡng mỏ')
+        ) {
+          if (rec.id === 'care-502' || lowerName.includes('beak') || lowerName.includes('mỏ')) {
+            return {
+              ...rec,
+              name: 'Kiểm tra răng cửa & cắt móng định kỳ cho thỏ',
+              nameEn: 'Rabbit Incisor Check & Nail Trim',
+              notes: 'Răng mọc đều đẹp, bé rất hợp tác với bác sĩ.',
+              notesEn: 'Even incisor wear, very calm during grooming.',
+            };
+          }
+          return {
+            ...rec,
+            name: 'Vắc-xin phòng Xuất huyết Thỏ (RHDV2)',
+            nameEn: 'Rabbit Hemorrhagic Disease RHDV2 Vaccine',
+            notes: 'Bộ lông mềm mượt, nhịp thở và tiêu hóa ổn định.',
+            notesEn: 'Soft coat, clear respiration and healthy digestion.',
+          };
         }
-      } catch {
-        // ignore
-      }
+        return rec;
+      });
+      setCareRecords(sanitizedRecords);
+
+      setEmailRemindersMap(
+        isDemoMode
+          ? demoReminders
+          : loadScopedEmailRemindersForUser(currentUser, demoReminders)
+      );
 
       setIsStorageHydrated(true);
     });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [currentUser, isDemoMode]);
 
-  // Sync back to localStorage
+  // Sync back to localStorage (đúng scope user hiện tại, tránh ghi đè chéo giữa các tài khoản)
   useEffect(() => {
-    if (!isStorageHydrated) return;
+    if (!isStorageHydrated || isDemoMode || !currentUser) return;
+    const scopeKey = getScopedPetProfilesStorageKey(currentUser);
+    if (loadedProfileScopeKeyRef.current !== scopeKey) return;
     try {
-      localStorage.setItem(STORAGE_KEYS.PROFILES, JSON.stringify(profiles));
+      saveScopedPetProfilesForUser(currentUser, profiles);
       window.dispatchEvent(new Event(PET_SYNC_EVENT));
     } catch {
       // ignore
     }
-  }, [profiles, isStorageHydrated]);
+  }, [profiles, isStorageHydrated, currentUser, isDemoMode]);
 
   useEffect(() => {
-    if (!isStorageHydrated) return;
+    if (!isStorageHydrated || isDemoMode || !currentUser) return;
+    const scopeKey = getScopedPetProfilesStorageKey(currentUser);
+    if (loadedProfileScopeKeyRef.current !== scopeKey) return;
     try {
-      localStorage.setItem(STORAGE_KEYS.WEIGHTS, JSON.stringify(weightLogs));
+      saveScopedWeightLogsForUser(currentUser, weightLogs);
       window.dispatchEvent(new Event(PET_SYNC_EVENT));
     } catch {
       // ignore
     }
-  }, [weightLogs, isStorageHydrated]);
+  }, [weightLogs, isStorageHydrated, currentUser, isDemoMode]);
 
   useEffect(() => {
-    if (!isStorageHydrated) return;
+    if (!isStorageHydrated || isDemoMode || !currentUser) return;
+    const scopeKey = getScopedPetProfilesStorageKey(currentUser);
+    if (loadedProfileScopeKeyRef.current !== scopeKey) return;
     try {
-      localStorage.setItem(STORAGE_KEYS.RECORDS, JSON.stringify(careRecords));
+      saveScopedCareRecordsForUser(currentUser, careRecords);
       window.dispatchEvent(new Event(PET_SYNC_EVENT));
     } catch {
       // ignore
     }
-  }, [careRecords, isStorageHydrated]);
+  }, [careRecords, isStorageHydrated, currentUser, isDemoMode]);
 
   useEffect(() => {
-    if (!isStorageHydrated) return;
+    if (!isStorageHydrated || isDemoMode || !currentUser) return;
+    const scopeKey = getScopedPetProfilesStorageKey(currentUser);
+    if (loadedProfileScopeKeyRef.current !== scopeKey) return;
     try {
-      localStorage.setItem(
-        STORAGE_KEYS.EMAIL_REMINDERS,
-        JSON.stringify(emailRemindersMap)
-      );
+      saveScopedEmailRemindersForUser(currentUser, emailRemindersMap);
     } catch {
       // ignore
     }
-  }, [emailRemindersMap, isStorageHydrated]);
+  }, [emailRemindersMap, isStorageHydrated, currentUser, isDemoMode]);
 
-  const activePet = profiles.find((p) => p.id === activePetId) || profiles[0];
+  const activeProfiles = getActivePets(profiles);
+  const hiddenProfiles = profiles.filter((p) => Boolean(p.isHidden));
+  const [showHiddenPets, setShowHiddenPets] = useState(false);
+
+  const displayedPool = showHiddenPets ? profiles : activeProfiles;
+  const rawActivePet =
+    displayedPool.find((p) => p.id === activePetId) || displayedPool[0];
+
+  // Đồng bộ 2 chiều trạng thái khóa y tế (medicalLocked) và customerNotes từ Expert Store
+  const syncedMedical =
+    isStorageHydrated && rawActivePet
+      ? (() => {
+          void syncRevision;
+          return getSyncedPetMedicalStateForCustomerPet(
+            rawActivePet.id,
+            rawActivePet.name
+          );
+        })()
+      : null;
+
+  const activePet: PetProfileEntity | undefined = rawActivePet
+    ? (() => {
+        const mergedNotesMap = new Map(
+          (rawActivePet.customerNotes ?? []).map((n) => [n.id, n])
+        );
+        for (const n of syncedMedical?.customerNotes ?? []) {
+          mergedNotesMap.set(n.id, n);
+        }
+        const mergedNotes = Array.from(mergedNotesMap.values()).sort((a, b) =>
+          b.createdAt.localeCompare(a.createdAt)
+        );
+        const syncedWeightStr =
+          typeof syncedMedical?.weightKg === 'number'
+            ? `${formatWeightNumber(syncedMedical.weightKg, lang)} kg`
+            : rawActivePet.weight;
+        return {
+          ...rawActivePet,
+          medicalLocked: Boolean(
+            rawActivePet.medicalLocked || syncedMedical?.medicalLocked
+          ),
+          weight: syncedMedical?.medicalLocked ? syncedWeightStr : rawActivePet.weight,
+          allergies:
+            syncedMedical?.medicalLocked && syncedMedical.allergies
+              ? syncedMedical.allergies
+              : rawActivePet.allergies,
+          specialBehavior:
+            syncedMedical?.medicalLocked && syncedMedical.specialBehavior
+              ? syncedMedical.specialBehavior
+              : rawActivePet.specialBehavior,
+          neutered:
+            syncedMedical?.medicalLocked &&
+            typeof syncedMedical.neutered === 'boolean'
+              ? syncedMedical.neutered
+              : rawActivePet.neutered,
+          customerNotes: mergedNotes,
+        };
+      })()
+    : undefined;
+
+  const hidePetGuard = activePet
+    ? evaluatePetHideGuard(activePet, bookings, referenceNow, currentUser?.phone)
+    : null;
 
   const updateSelectorScrollEdges = useCallback(() => {
     const el = selectorScrollerRef.current;
@@ -301,7 +392,7 @@ export function usePetProfilesState({
     }
   };
 
-  const visibleSelectorPets = profiles.filter((p) => {
+  const visibleSelectorPets = displayedPool.filter((p) => {
     if (!petSearchQuery.trim()) return true;
     const q = petSearchQuery.toLowerCase().trim();
     return (
@@ -374,6 +465,20 @@ export function usePetProfilesState({
   // Actions
   const saveEditPet = (updated: PetProfileEntity) => {
     setProfiles((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+    syncCustomerPetToExpertRegistry({
+      id: updated.id,
+      name: updated.name,
+      species: updated.species,
+      breed: updated.breed,
+      gender: updated.gender,
+      age: updated.age,
+      weight: updated.weight,
+      photo: updated.photo,
+      allergies: updated.allergies,
+      specialBehavior: updated.specialBehavior,
+      neutered: updated.neutered,
+      notes: updated.note,
+    });
     if (onUpdatePet) {
       onUpdatePet(updated, []);
     } else {
@@ -389,6 +494,20 @@ export function usePetProfilesState({
   const saveNewPet = (created: PetProfileEntity, initialLog: WeightLog) => {
     setProfiles((prev) => [...prev, created]);
     setWeightLogs((prev) => [...prev, initialLog]);
+    syncCustomerPetToExpertRegistry({
+      id: created.id,
+      name: created.name,
+      species: created.species,
+      breed: created.breed,
+      gender: created.gender,
+      age: created.age,
+      weight: created.weight,
+      photo: created.photo,
+      allergies: created.allergies,
+      specialBehavior: created.specialBehavior,
+      neutered: created.neutered,
+      notes: created.note,
+    });
     if (onAddPet) {
       onAddPet(created, []);
     } else {
@@ -402,29 +521,138 @@ export function usePetProfilesState({
     setIsAddPetModalOpen(false);
   };
 
-  const deletePet = (petId: string) => {
+  const hidePet = (petId: string, reason?: string) => {
     const target = profiles.find((p) => p.id === petId);
-    const nextProfiles = profiles.filter((p) => p.id !== petId);
-    setProfiles(nextProfiles);
-    setWeightLogs((prev) => prev.filter((w) => w.pet !== petId));
-    setCareRecords((prev) => prev.filter((c) => c.pet !== petId));
-    if (activePetId === petId) {
-      setActivePetId(nextProfiles[0]?.id || '');
-    }
-    if (onDeletePet) {
-      onDeletePet(petId);
-    } else {
+    if (!target) return;
+
+    const guard = evaluatePetHideGuard(
+      target,
+      bookings,
+      new Date(),
+      currentUser?.phone
+    );
+    if (!guard.canHide) {
       triggerToast(
-        lang === 'vi'
-          ? `Đã xóa hồ sơ của bé ${target?.name || 'thú cưng'}!`
-          : `Deleted ${target?.name || 'pet'}'s profile!`
+        guard.hardBlockReasons[0] ||
+          (lang === 'vi'
+            ? 'Không thể ẩn thú cưng khi đang có lịch hẹn hoặc hóa đơn chưa hoàn tất.'
+            : 'Cannot hide pet while active visits or unpaid invoices exist.')
       );
+      return;
     }
+
+    // Hủy toàn bộ lịch hẹn sắp tới liên quan theo đúng chính sách v1.5 SSOT
+    if (onUpdateBooking && guard.affectedUpcomingBookings.length > 0) {
+      const cancelledAt = new Date().toISOString();
+      for (const { booking, assessment } of guard.affectedUpcomingBookings) {
+        onUpdateBooking({
+          ...booking,
+          status: 'Đã hủy',
+          cancelledAt,
+          cancellationFee: assessment.feeAmount,
+          refundAmount: assessment.refundAmount,
+          paymentState:
+            assessment.feeAmount > 0
+              ? 'partial_fee'
+              : assessment.refundAmount > 0
+              ? 'refunded'
+              : booking.paymentState,
+          cancelReason: `Tự động hủy do ẩn hồ sơ thú cưng ${target.name} — ${assessment.label}`,
+        });
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    const nextProfiles = profiles.map((p) =>
+      p.id === petId
+        ? {
+            ...p,
+            isHidden: true,
+            hiddenAt: nowIso,
+            hiddenReason:
+              reason?.trim() ||
+              (lang === 'vi' ? 'Khách hàng chủ động ẩn hồ sơ' : 'Hidden by owner'),
+          }
+        : p
+    );
+    setProfiles(nextProfiles);
+
+    const remainingActive = getActivePets(nextProfiles);
+    if (activePetId === petId && !showHiddenPets) {
+      setActivePetId(remainingActive[0]?.id || '');
+    }
+    // Đồng bộ trạng thái ẩn sang kho thú cưng BS/NVCS qua hàm SSOT (bảo toàn khóa y tế BS)
+    syncCustomerPetToExpertRegistry({
+      id: target.id,
+      name: target.name,
+      species: target.species,
+      breed: target.breed,
+      gender: target.gender,
+      weight: target.weight,
+      isHidden: true,
+      hiddenAt: nowIso,
+    });
+    if (onUpdatePet) {
+      const hiddenEntity = nextProfiles.find((p) => p.id === petId);
+      if (hiddenEntity) onUpdatePet(hiddenEntity, []);
+    } else if (onDeletePet) {
+      onDeletePet(petId);
+    }
+    triggerToast(
+      lang === 'vi'
+        ? `Đã ẩn hồ sơ bé ${target.name}. Lịch sử khám và đơn thuốc vẫn được bảo lưu an toàn.`
+        : `Hidden ${target.name}'s profile. Medical records are safely preserved.`
+    );
     setIsDeletePetModalOpen(false);
+  };
+
+  const appendCustomerNote = (content: string) => {
+    if (!activePet || !content.trim()) return;
+    const createdNote = appendCustomerNoteToExpertPet(
+      activePet.id,
+      activePet.name,
+      content,
+      {
+        id: activePet.id,
+        name: activePet.name,
+        species: activePet.species,
+        breed: activePet.breed,
+        gender: activePet.gender,
+        age: activePet.age,
+        weight: activePet.weight,
+        photo: activePet.photo,
+        allergies: activePet.allergies,
+        specialBehavior: activePet.specialBehavior,
+        neutered: activePet.neutered,
+        notes: activePet.note,
+        isHidden: activePet.isHidden,
+        hiddenAt: activePet.hiddenAt,
+      }
+    );
+    setProfiles((prev) =>
+      prev.map((p) =>
+        p.id === activePet.id
+          ? { ...p, customerNotes: [createdNote, ...(p.customerNotes ?? [])] }
+          : p
+      )
+    );
+    triggerToast(
+      lang === 'vi'
+        ? `Đã gửi ghi chú mới cho Bác sĩ về bé ${activePet.name}!`
+        : `Sent supplementary note for ${activePet.name} to your Vet!`
+    );
   };
 
   const addWeightLog = (log: WeightLog, formattedWeight: string) => {
     if (!activePet) return;
+    if (activePet.medicalLocked) {
+      triggerToast(
+        lang === 'vi'
+          ? 'Cân nặng y tế đã được Bác sĩ khóa sau lần khám. Vui lòng để Bác sĩ cập nhật tại phòng khám.'
+          : 'Medical weight is locked by your Vet after clinical examination.'
+      );
+      return;
+    }
     setWeightLogs((prev) => [...prev, log]);
     setProfiles((prev) =>
       prev.map((p) =>
@@ -490,7 +718,6 @@ export function usePetProfilesState({
       `ANIMORA VETERINARY & PET CARE — CHỨNG NHẬN CHĂM SÓC`,
       `====================================================`,
       `Bé cưng / Pet: ${activePet.name} (${activePet.species} · ${activePet.breed})`,
-      `Mã vi mạch / Microchip: ${activePet.microchip}`,
       `Hạng mục / Record: ${rec.name}`,
       `Ngày thực hiện / Date: ${formatDisplayDate(rec.date, lang)}`,
       rec.nextDueDate
@@ -533,55 +760,22 @@ export function usePetProfilesState({
 
   const handleExportPdf = () => {
     if (!activePet) return;
-    const lines = [
-      `====================================================================`,
-      `ANIMORA — SỔ SỨC KHỎE THÚ CƯNG (PET HEALTH RECORD - PDF EXPORT)`,
-      `====================================================================`,
-      `Tên bé / Pet Name: ${activePet.name}`,
-      `Loài & Giống / Species & Breed: ${activePet.species} — ${activePet.breed}`,
-      `Giới tính / Gender: ${activePet.gender}`,
-      `Tuổi & Ngày sinh / Age & DOB: ${activePet.age} (${formatDisplayDate(activePet.birthDate, lang)})`,
-      `Cân nặng hiện tại / Weight: ${weightTrend.formattedLatest || activePet.weight}`,
-      `Màu lông / Coat Color: ${activePet.coatColor}`,
-      `Dị ứng / Allergies: ${activePet.allergies}`,
-      `Mã vi mạch / Microchip: ${activePet.microchip}`,
-      `Khám định kỳ tiếp theo / Next Checkup: ${formatDisplayDate(activePet.nextCheckupDate, lang)}`,
-      ``,
-      `--------------------------------------------------------------------`,
-      `LỊCH SỬ CÂN NẶNG (6 LẦN GẦN NHẤT / LAST 6 WEIGHT LOGS)`,
-      `--------------------------------------------------------------------`,
-      ...weightTrend.lastSix.map(
-        (w) =>
-          `- ${formatDisplayDate(w.date, lang)}: ${formatWeightNumber(w.kg, lang)} kg`
-      ),
-      ``,
-      `--------------------------------------------------------------------`,
-      `LỊCH SỬ TIÊM CHỦNG & CHĂM SÓC (VACCINES & CARE HISTORY)`,
-      `--------------------------------------------------------------------`,
-      ...(petRecords.length === 0
-        ? [`(Chưa có lịch sử chăm sóc / No records yet)`]
-        : petRecords.map((r) => {
-            const badge = getCareRecordStatusBadge(r, lang, new Date());
-            return `- [${formatDisplayDate(r.date, lang)}] ${r.name} (${badge.label})${
-              r.nextDueDate
-                ? ` | Hẹn tiếp: ${formatDisplayDate(r.nextDueDate, lang)}`
-                : ''
-            }${r.notes ? ` | Ghi chú: ${r.notes}` : ''}`;
-          })),
-      `====================================================================`,
-      `Xuất từ hệ thống Sổ Sức Khỏe Animora (Đã ẩn thông tin liên hệ chủ nuôi)`,
-    ].join('\n');
-
-    triggerTextDownload(
-      `so-suc-khoe-${activePet.name.toLowerCase().replace(/\s+/g, '-')}.pdf`,
-      lines,
-      'application/pdf'
-    );
-
+    const opened = exportPetHealthRecordPrintPdf({
+      pet: activePet,
+      lang,
+      weightTrend,
+      petRecords,
+      medicalRecords: syncedMedicalRecords,
+      prescriptions: syncedPrescriptions,
+    });
     triggerToast(
-      lang === 'vi'
-        ? `Đã xuất hồ sơ PDF của ${activePet.name} (đã ẩn thông tin chủ nuôi)!`
-        : `Exported ${activePet.name}'s PDF health record (owner info hidden)!`
+      opened
+        ? lang === 'vi'
+          ? `Đã mở bản in PDF sổ sức khỏe của ${activePet.name} (đã ẩn thông tin chủ nuôi)!`
+          : `Opened printable PDF health record for ${activePet.name} (owner info hidden)!`
+        : lang === 'vi'
+        ? 'Trình duyệt đang chặn cửa sổ bật lên (pop-up). Vui lòng cho phép pop-up để xuất PDF.'
+        : 'Pop-up blocked. Please allow pop-ups to export PDF.'
     );
   };
 
@@ -621,8 +815,12 @@ export function usePetProfilesState({
 
   return {
     referenceNow,
-    profiles,
+    profiles: displayedPool,
+    hiddenProfilesCount: hiddenProfiles.length,
+    showHiddenPets,
+    setShowHiddenPets,
     activePet,
+    hidePetGuard,
     isCrossfading,
     petSearchQuery,
     setPetSearchQuery,
@@ -667,7 +865,8 @@ export function usePetProfilesState({
     handleSelectPet,
     saveEditPet,
     saveNewPet,
-    deletePet,
+    hidePet,
+    appendCustomerNote,
     addWeightLog,
     openAddCareModal,
     openEditCareModal,

@@ -34,10 +34,10 @@ export const GoogleQuickLoginSection = ({
   onSubmitCustomGmail,
 }: GoogleQuickLoginSectionProps) => {
   return (
-    <div className="space-y-3 pt-2">
-      <div className="flex items-center gap-3 my-3">
+    <div className="space-y-2 pt-0.5">
+      <div className="flex items-center gap-2.5 my-1.5">
         <div className="flex-1 border-t border-[var(--border)]" />
-        <span className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+        <span className="text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
           {lang === 'vi' ? 'hoặc tiếp tục với' : 'or continue with'}
         </span>
         <div className="flex-1 border-t border-[var(--border)]" />
@@ -47,9 +47,9 @@ export const GoogleQuickLoginSection = ({
         type="button"
         data-testid="google-auth-trigger-btn"
         onClick={() => setGmailPickerOpen((prev) => !prev)}
-        className="w-full h-[46px] px-4 rounded-xl border border-[var(--border)] hover:border-[var(--coral)] bg-[var(--bg)] hover:bg-black/[0.02] dark:hover:bg-white/[0.03] flex items-center justify-center gap-3 text-[13.5px] font-bold text-[var(--text)] transition-all duration-200 shadow-sm hover:shadow active:scale-[0.99] cursor-pointer"
+        className="w-full h-[40px] px-4 rounded-xl border border-[var(--border)] hover:border-[var(--coral)] bg-[var(--bg)] hover:bg-black/[0.02] dark:hover:bg-white/[0.03] flex items-center justify-center gap-2.5 text-[13px] font-bold text-[var(--text)] transition-all duration-200 shadow-sm hover:shadow active:scale-[0.99] cursor-pointer"
       >
-        <GoogleLogoIcon className="w-5 h-5 shrink-0" />
+        <GoogleLogoIcon className="w-4.5 h-4.5 shrink-0" />
         <span>
           {mode === 'login'
             ? lang === 'vi'

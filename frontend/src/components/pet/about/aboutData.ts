@@ -8,7 +8,6 @@ import {
   Activity,
   PawPrint,
   Droplets,
-  Wind,
   LucideIcon,
 } from 'lucide-react';
 
@@ -141,8 +140,8 @@ export const SPECIES_APPROACHES: SpeciesApproachItem[] = [
   },
   {
     id: 'hamster',
-    speciesVi: 'Hamster & Chuột lang',
-    speciesEn: 'Hamsters & Guinea Pigs',
+    speciesVi: 'Chuột cảnh',
+    speciesEn: 'Rodent Care',
     focusVi: 'Chu kỳ Sinh học, Không gian Sống & Vận động',
     focusEn: 'Circadian Cycles, Habitat & Spinal Safety',
     badgeVi: 'Tí hon & Nhộn nhịp',
@@ -158,27 +157,6 @@ export const SPECIES_APPROACHES: SpeciesApproachItem[] = [
       'Full respect for nocturnal biological rhythms without disruptive daytime handling.',
       'Spacious, continuous-surface running wheels (21–28cm) ensuring zero spinal curvature.',
       'Dust-free fragrance-free paper bedding paired with natural desert bathing sand.',
-    ],
-  },
-  {
-    id: 'bird',
-    speciesVi: 'Chim cảnh & Vẹt',
-    speciesEn: 'Avian & Parrots',
-    focusVi: 'Hô hấp Túi khí, Dinh dưỡng Đa dạng & Bay lượn',
-    focusEn: 'Air-Sac Respiratory, Diverse Diet & Safe Flight',
-    badgeVi: 'Thông minh & Tự do',
-    badgeEn: 'Intelligent & Free',
-    image: '/assets/aistudio/shop_promo_parrot.jpg',
-    icon: Wind,
-    pointsVi: [
-      'Chế độ hạt hữu cơ phối trộn ngũ cốc nảy mầm và rau củ tươi giàu Vitamin A tăng cường đề kháng.',
-      'Bảo vệ hệ hô hấp túi khí siêu nhạy cảm: tuyệt đối không khói bếp, khói thuốc lá hay hơi nóng chảo chống dính PTFE.',
-      'Tắm nắng sớm 15 phút mỗi ngày kích hoạt hấp thụ Vitamin D3 tự nhiên, kèm đồ chơi gỗ mộc mài mỏ.',
-    ],
-    pointsEn: [
-      'Organic seed blends enriched with sprouted grains and fresh vitamin-A rich vegetables.',
-      'Strict respiratory safety protocol: zero exposure to kitchen smoke, aerosol sprays, or PTFE fumes.',
-      '15 minutes of gentle morning sunshine for natural Vitamin D3 synthesis plus untreated wooden toys.',
     ],
   },
 ];
@@ -299,11 +277,11 @@ export const STATS: StatItem[] = [
     subEn: 'Via Animora Rescue Sanctuary',
   },
   {
-    val: '6',
-    labelVi: 'Chuyên khoa chăm sóc đa loài',
-    labelEn: 'Multi-Species Care Wings',
-    subVi: 'Chó, Mèo, Thỏ, Hamster, Chim...',
-    subEn: 'Dogs, Cats, Rabbits, Exotics...',
+    val: '4',
+    labelVi: 'Loài thú cưng chuyên biệt',
+    labelEn: 'Specialized Pet Species',
+    subVi: 'Chó, Mèo, Thỏ & Chuột cảnh',
+    subEn: 'Dogs, Cats, Rabbits & Rodents',
   },
 ];
 
@@ -394,11 +372,11 @@ export const FAQS: FaqItem[] = [
   {
     qVi: 'Animora tiếp nhận thăm khám và chăm sóc những loài thú cưng nào?',
     qEn: 'Which species of pets does Animora provide care and treatment for?',
-    aVi: 'Animora xây dựng chuyên khoa riêng biệt cho Chó cảnh, Mèo cảnh, Thỏ cảnh (Holland Lop, Mini Rex...), Hamster, Chuột lang (Guinea Pig), Chim cảnh & Vẹt, cũng như Rùa và các loài thú nhỏ đặc biệt.',
-    aEn: 'Animora features dedicated care departments for Dogs, Cats, Rabbits, Hamsters, Guinea Pigs, Companion Birds & Parrots, as well as turtles and small exotics.',
+    aVi: 'Animora tiếp nhận chăm sóc và thăm khám chuyên biệt cho 4 loài thú cưng: Chó cảnh, Mèo cảnh, Thỏ cảnh và Chuột cảnh (Hamster, Chuột lang).',
+    aEn: 'Animora provides dedicated veterinary care and grooming for 4 pet species: Dogs, Cats, Rabbits, and Rodents (Hamsters, Guinea Pigs).',
   },
   {
-    qVi: 'Làm thế nào để các bé thỏ, mèo hay chim không bị hoảng sợ khi gặp chó lớn?',
+    qVi: 'Làm thế nào để các bé thỏ, mèo hay chuột cảnh không bị hoảng sợ khi gặp chó lớn?',
     qEn: 'How do you keep delicate pets calm and safe from larger dogs?',
     aVi: 'Chúng tôi thiết kế luồng di chuyển và sảnh chờ tách biệt hoàn toàn giữa các loài. Khu vực dành cho mèo và thú nhỏ luôn được cách âm, sử dụng ánh sáng vàng dịu và khuếch tán tinh dầu pheromone làm dịu tâm lý.',
     aEn: 'We engineered completely separate intake pathways and soundproofed lounges. Exotic and feline suites utilize warm ambient lighting and continuous soothing pheromones.',

@@ -4,20 +4,12 @@ import cors from 'cors';
 import helmet from 'helmet';
 import morgan from 'morgan';
 import cookieParser from 'cookie-parser';
-import path from 'path';
-import { fileURLToPath } from 'url';
 import { env } from './config/environment.js';
 import { corsOptions } from './config/cors.js';
 import { APIs_V1 } from './routes/v1/index.js';
 import { errorMiddleware } from './middlewares/error.middleware.js';
 import { traceMiddleware } from './utils/traceContext.js';
 import { AppDataSource } from './config/data-source.js';
-import { startLowStockJob } from './jobs/low-stock.job.js';
-import { startReminderJob } from './jobs/reminder.job.js';
-import { startBookingExpiryJob } from './jobs/booking-expiry.job.js';
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
 
 // ==========================================
 // 1. CẤU HÌNH EXPRESS APP
@@ -25,7 +17,9 @@ const __dirname = path.dirname(__filename);
 const app = express();
 
 // 1.1. Distributed tracing (traceId)
-app.use(traceMiddleware);
+if (traceMiddleware) {
+  app.use(traceMiddleware);
+}
 
 // 1.2. Bảo mật HTTP headers
 app.use(helmet());
@@ -45,10 +39,7 @@ if (env.NODE_ENV === 'development') {
   app.use(morgan('dev'));
 }
 
-// 1.7. Static files cho uploads
-app.use('/uploads', express.static(path.join(__dirname, '../uploads')));
-
-// 1.8. API Routes prefix: /api/v1
+// 1.7. API Routes prefix: /api/v1
 app.use('/api/v1', APIs_V1);
 
 // 1.9. Global Error Handler tập trung (Luôn đặt CUỐI CÙNG)
@@ -58,15 +49,6 @@ app.use(errorMiddleware);
 // 2. KHỞI TẠO HTTP SERVER & DATABASE
 // ==========================================
 const server = http.createServer(app);
-const scheduledJobs = [];
-
-/**
- * Khởi động cron jobs (INV-04 cảnh báo tồn kho thấp, NTF-01 nhắc lịch).
- */
-const startBackgroundJobs = () => {
-  if (!env.JOBS_ENABLED) return;
-  scheduledJobs.push(startLowStockJob(), startReminderJob(), startBookingExpiryJob());
-};
 
 const startServer = async () => {
   try {
@@ -76,7 +58,6 @@ const startServer = async () => {
     server.listen(env.PORT, () => {
       console.log(`Server is running at http://localhost:${env.PORT}`);
     });
-    startBackgroundJobs();
   } catch (error) {
     console.error('Failed to connect to Database:', error.message || error);
     // Vẫn khởi động HTTP Server ở chế độ degraded để có thể truy cập /health xem trạng thái
@@ -88,7 +69,6 @@ const startServer = async () => {
 
 // Giải phóng tài nguyên khi tắt tiến trình (Ctrl+C hoặc kill)
 const shutdown = async () => {
-  scheduledJobs.forEach((job) => job.stop());
   server.close();
   if (AppDataSource.isInitialized) await AppDataSource.destroy();
   process.exit(0);

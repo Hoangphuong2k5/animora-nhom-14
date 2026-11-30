@@ -470,10 +470,8 @@ html[data-effects="disabled"] .dark-glass-card {
   color: #FFF4E8 !important;
 }
 
-html[data-effects="disabled"] .animate-marquee {
-  animation-play-state: paused !important;
-}
-
+/* Giữ thanh slide bar dịch vụ (.animate-marquee) vẫn trượt ngang mượt khi tắt hiệu ứng nền;
+   vẫn tự tạm dừng khi hover, focus-within hoặc chạm (.animate-marquee-paused). */
 html[data-effects="disabled"] .animate-float-slow,
 html[data-effects="disabled"] .animate-hero-zoom {
   animation: none !important;
@@ -564,7 +562,9 @@ html[data-effects="disabled"] .animate-hero-zoom {
 
 .btn-shop-outline {
   height: 40px;
-  padding: 0 12px;
+  padding: 0 10px;
+  min-width: 0;
+  overflow: hidden;
   border-radius: 9999px;
   border: 1.5px solid var(--primary);
   background-color: transparent;
@@ -574,7 +574,7 @@ html[data-effects="disabled"] .animate-hero-zoom {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 5px;
   white-space: nowrap;
   transition: all 0.2s ease;
 }
@@ -585,7 +585,9 @@ html[data-effects="disabled"] .animate-hero-zoom {
 
 .btn-shop-buy {
   height: 40px;
-  padding: 0 14px;
+  padding: 0 12px;
+  min-width: 0;
+  overflow: hidden;
   border-radius: 9999px;
   background-color: var(--primary);
   color: var(--on-primary);

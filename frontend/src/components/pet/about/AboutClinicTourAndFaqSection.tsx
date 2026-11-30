@@ -9,7 +9,7 @@ import {
   ChevronDown,
 } from 'lucide-react';
 import { PageId } from '@/types';
-import { CONTACT_INFO } from '@/constants/contact.constant';
+import { useLiveClinicSettings } from '@/hooks/portal/useLiveClinicSettings';
 import { ClinicZoneItem, FaqItem } from './aboutData';
 
 export interface AboutClinicTourAndFaqSectionProps {
@@ -33,6 +33,8 @@ export const AboutClinicTourAndFaqSection: React.FC<AboutClinicTourAndFaqSection
   onToggleFaq,
   onNavigate,
 }) => {
+  const { clinic, phoneHref, mailtoHref, openingHoursVi, openingHoursEn } =
+    useLiveClinicSettings();
   return (
     <>
       {/* ========================================================
@@ -227,9 +229,7 @@ export const AboutClinicTourAndFaqSection: React.FC<AboutClinicTourAndFaqSection
               className="font-heading text-xl font-bold"
               style={{ color: 'var(--primary)' }}
             >
-              {isVi
-                ? 'Trung tâm Thú y & Spa Đa loài Animora'
-                : 'Animora Multi-Species Care Center'}
+              {isVi ? clinic.clinicName : 'Animora Multi-Species Care Center'}
             </h4>
 
             <div className="space-y-3.5 text-sm" style={{ color: 'var(--text)' }}>
@@ -238,9 +238,7 @@ export const AboutClinicTourAndFaqSection: React.FC<AboutClinicTourAndFaqSection
                   className="w-4 h-4 shrink-0 mt-1"
                   style={{ color: 'var(--coral)' }}
                 />
-                <span>
-                  128 Nguyễn Trãi, Phường Bến Thành, Quận 1, TP. Hồ Chí Minh
-                </span>
+                <span>{clinic.clinicAddress}</span>
               </div>
               <div className="flex items-center gap-3">
                 <Phone
@@ -248,12 +246,11 @@ export const AboutClinicTourAndFaqSection: React.FC<AboutClinicTourAndFaqSection
                   style={{ color: 'var(--coral)' }}
                 />
                 <a
-                  href={CONTACT_INFO.phoneHref}
+                  href={phoneHref}
                   className="font-bold hover:underline"
                   style={{ color: 'var(--primary)' }}
                 >
-                  {isVi ? 'Hotline & Cấp cứu 24/7' : '24/7 Hotline'}:{' '}
-                  {CONTACT_INFO.phoneDisplay}
+                  {isVi ? 'Hotline CSKH' : 'Support Hotline'}: {clinic.hotline}
                 </a>
               </div>
               <div className="flex items-center gap-3">
@@ -262,11 +259,11 @@ export const AboutClinicTourAndFaqSection: React.FC<AboutClinicTourAndFaqSection
                   style={{ color: 'var(--coral)' }}
                 />
                 <a
-                  href={CONTACT_INFO.mailtoHref}
+                  href={mailtoHref}
                   className="hover:underline [overflow-wrap:anywhere]"
                   style={{ color: 'var(--primary)' }}
                 >
-                  {CONTACT_INFO.email}
+                  {clinic.supportEmail}
                 </a>
               </div>
               <div className="flex items-center gap-3">
@@ -274,11 +271,7 @@ export const AboutClinicTourAndFaqSection: React.FC<AboutClinicTourAndFaqSection
                   className="w-4 h-4 shrink-0"
                   style={{ color: 'var(--coral)' }}
                 />
-                <span>
-                  {isVi
-                    ? 'Mở cửa mỗi ngày: 08:00 – 20:30'
-                    : 'Open Daily: 08:00 AM – 08:30 PM'}
-                </span>
+                <span>{isVi ? openingHoursVi : openingHoursEn}</span>
               </div>
             </div>
           </div>

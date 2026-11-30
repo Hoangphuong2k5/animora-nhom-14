@@ -7,7 +7,6 @@ export const PawPlaceholderSVG = ({ className = 'w-12 h-12' }: { className?: str
   <svg
     viewBox="0 0 64 64"
     fill="none"
-    xmlns="http://www.w3.org/2000/svg"
     className={className}
     aria-hidden="true"
   >
@@ -115,7 +114,7 @@ export const ProductCard = ({
   return (
     <article
       data-testid={`shop-product-card-${product.id}`}
-      className={`group relative flex flex-col h-full rounded-[20px] border p-3 sm:p-4 transition-all duration-300 ${
+      className={`@container group relative flex flex-col h-full rounded-[20px] border p-3 sm:p-4 transition-all duration-300 ${
         isOutOfStock ? '' : 'hover:-translate-y-1 hover:shadow-xl'
       }`}
       style={{
@@ -328,7 +327,7 @@ export const ProductCard = ({
             {lang === 'vi' ? 'Hết hàng' : 'Out of stock'}
           </button>
         ) : (
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+          <div className="flex flex-col @[235px]:flex-row items-stretch @[235px]:items-center gap-2">
             <button
               type="button"
               data-testid={`add-to-cart-btn-${product.id}`}
@@ -338,15 +337,19 @@ export const ProductCard = ({
                   ? `Thêm ${displayName} vào giỏ hàng`
                   : `Add ${displayName} to cart`
               }
-              onClick={() => onAddToCartClick(product)}
-              className="btn-shop-outline sm:flex-[1.15] min-w-0 cursor-pointer"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onAddToCartClick(product);
+              }}
+              className="btn-shop-outline @[235px]:flex-[1.15] min-w-0 cursor-pointer"
             >
               {isAdded ? (
-                <span>{lang === 'vi' ? 'Đã thêm ✓' : 'Added ✓'}</span>
+                <span className="truncate">{lang === 'vi' ? 'Đã thêm ✓' : 'Added ✓'}</span>
               ) : (
                 <>
                   <ShoppingBag className="w-3.5 h-3.5 shrink-0" />
-                  <span>{lang === 'vi' ? 'Thêm vào giỏ' : 'Add to cart'}</span>
+                  <span className="truncate">{lang === 'vi' ? 'Thêm vào giỏ' : 'Add to cart'}</span>
                 </>
               )}
             </button>
@@ -359,14 +362,18 @@ export const ProductCard = ({
                   ? `Mua hàng ${displayName}`
                   : `Buy ${displayName} now`
               }
-              onClick={() =>
-                onBuyNowClick
-                  ? onBuyNowClick(product)
-                  : onAddToCartClick(product)
-              }
-              className="btn-shop-buy sm:flex-1 min-w-0 cursor-pointer"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (onBuyNowClick) {
+                  onBuyNowClick(product);
+                } else {
+                  onAddToCartClick(product);
+                }
+              }}
+              className="btn-shop-buy @[235px]:flex-1 min-w-0 cursor-pointer"
             >
-              <span>{lang === 'vi' ? 'Mua hàng' : 'Buy now'}</span>
+              <span className="truncate">{lang === 'vi' ? 'Mua hàng' : 'Buy now'}</span>
             </button>
           </div>
         )}

@@ -36,7 +36,6 @@ interface AppointmentOverviewAndPetSectionProps {
   hasPendingCancelRequest: boolean;
   cancelFee: CancellationFeeSummary;
   latestVetRecord?: MedicalRecord;
-  onAcceptReschedule: (apptId: string) => void;
 }
 
 export function AppointmentOverviewAndPetSection({
@@ -50,7 +49,6 @@ export function AppointmentOverviewAndPetSection({
   hasPendingCancelRequest,
   cancelFee,
   latestVetRecord,
-  onAcceptReschedule,
 }: AppointmentOverviewAndPetSectionProps) {
   return (
     <>
@@ -81,33 +79,7 @@ export function AppointmentOverviewAndPetSection({
         </div>
       )}
 
-      {/* 2. Reschedule Request Notice (Only when customer requested reschedule) */}
-      {currentAppt.rescheduleRequest && (
-        <div className="p-3.5 rounded-2xl border border-amber-200 dark:border-amber-900/40 bg-amber-50/90 dark:bg-amber-950/20 space-y-2">
-          <div className="flex items-center gap-2 text-xs font-bold text-amber-800 dark:text-amber-300">
-            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-            <span>Khách yêu cầu dời lịch hẹn</span>
-          </div>
-          <div className="text-xs text-amber-900 dark:text-amber-200">
-            Khách đề xuất chuyển sang:{" "}
-            <strong className="underline">
-              {currentAppt.rescheduleRequest.requestedStartAt.replace("T", " ")}
-            </strong>
-          </div>
-          <div className="text-[11px] text-amber-700 dark:text-amber-400 italic">
-            &ldquo;{currentAppt.rescheduleRequest.reason}&rdquo;
-          </div>
-          <button
-            type="button"
-            onClick={() => onAcceptReschedule(currentAppt.id)}
-            className="mt-1 w-full py-1.5 rounded-xl text-xs font-bold bg-amber-600 text-white hover:bg-amber-700 transition-colors cursor-pointer"
-          >
-            Đồng ý đổi sang giờ này
-          </button>
-        </div>
-      )}
-
-      {/* 3. Cancelled Appointment Banner (ONLY shown when status === 'cancelled') */}
+      {/* 2. Cancelled Appointment Banner (ONLY shown when status === 'cancelled') */}
       {isCancelled && (
         <div className="p-3.5 rounded-2xl border border-rose-200 dark:border-rose-900/40 bg-rose-50/80 dark:bg-rose-950/20 space-y-1.5 text-xs text-rose-900 dark:text-rose-200">
           <div className="flex items-center gap-2 font-bold text-rose-700 dark:text-rose-400">

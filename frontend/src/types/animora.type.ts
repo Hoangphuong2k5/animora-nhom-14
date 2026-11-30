@@ -15,8 +15,20 @@ export type PageId =
   | 'register'
   | 'account';
 
-export type PetSpecies = 'Chó' | 'Mèo' | 'Thỏ' | 'Hamster' | 'Chim' | 'Bò sát' | 'Khác';
+export type PetSpecies = 'Chó' | 'Mèo' | 'Chuột' | 'Thỏ';
 export type Gender = 'Đực' | 'Cái';
+
+export interface CustomerPetNote {
+  id: string;
+  content: string;
+  /** Alias tương thích với AdminPetItem (`text`) */
+  text: string;
+  createdAt: string;
+  confirmedByExpert?: boolean;
+  confirmedTarget?: 'allergies' | 'behaviors';
+  confirmedAt?: string;
+  confirmedByName?: string;
+}
 
 export interface Pet {
   id: string;
@@ -27,10 +39,22 @@ export interface Pet {
   age: string;
   weight: string;
   allergies?: string;
+  specialBehavior?: string;
+  neutered?: boolean;
   note?: string;
   photo: string;
   nextCheckupDate: string;
   owner: string;
+  /** Khóa 4 trường y tế sau lần BS khám/cập nhật đầu tiên (v1.5 Module 1) */
+  medicalLocked?: boolean;
+  medicalLockedAt?: string;
+  medicalLockedBy?: string;
+  /** Ghi chú bổ sung của KH gửi Bác sĩ (append-only có timestamp) */
+  customerNotes?: CustomerPetNote[];
+  /** Ẩn thú cưng thay cho xóa cứng (v1.5 Module 1.3) */
+  isHidden?: boolean;
+  hiddenAt?: string;
+  hiddenReason?: string;
 }
 
 export type VaccinationStatus = 'vaccinated' | 'due_soon' | 'not_yet';
@@ -45,7 +69,7 @@ export interface Vaccination {
 
 export type ProductCategory = 'food' | 'toys' | 'accessories' | 'care' | 'medicine';
 
-export type ShopPetGroup = 'dog' | 'cat' | 'rabbit_rodent' | 'bird' | 'fish_reptile';
+export type ShopPetGroup = 'dog' | 'cat' | 'rabbit_rodent';
 
 export type ProductBadgeType = 'sale' | 'new' | 'bestseller' | 'out_of_stock';
 
@@ -116,16 +140,42 @@ export type BookingPreferredContact = 'phone' | 'zalo' | 'email';
 
 export type BookingWeightRangeId = 'under_5' | '5_to_10' | '10_to_20' | 'over_20';
 
-export type BookingPetTypeId = 'Chó' | 'Mèo' | 'Thỏ & chuột' | 'Chim' | 'Khác';
+export type BookingPetTypeId = 'Chó' | 'Mèo' | 'Chuột' | 'Thỏ' | 'Thỏ & chuột';
 
 export type BookingStatus =
+  | 'Giữ chỗ'
+  | 'Hết hạn giữ chỗ'
   | 'Mới'
   | 'Đã xác nhận'
   | 'Đã đến'
   | 'Đang làm'
   | 'Hoàn thành'
   | 'Đã hủy'
-  | 'Không đến';
+  | 'Không đến'
+  | 'Cần điều phối';
+
+export type BookingLineItemStatus = 'pending' | 'in_progress' | 'done' | 'cancelled';
+
+export interface BookingServiceLineItem {
+  id: string;
+  serviceSlug: string;
+  serviceName: string;
+  category: 'vet' | 'spa';
+  durationMinutes: number;
+  startTime: string;
+  endTime: string;
+  doctorId?: string;
+  staffName?: string;
+  isPreferredStaff?: boolean;
+  basePrice: number;
+  preferredStaffSurcharge: number;
+  weightDelta?: number;
+  /** Số tiền giảm bù 15% theo PA1 Nghỉ đột xuất cho dòng dịch vụ này */
+  pa1DiscountAmount?: number;
+  finalPrice: number;
+  status: BookingLineItemStatus;
+  weightBased?: boolean;
+}
 
 export interface BookingRescheduleEntry {
   fromDate: string;
@@ -135,9 +185,25 @@ export interface BookingRescheduleEntry {
   changedAt: string;
 }
 
+export type ReviewStaffRole = 'vet' | 'care_staff';
+
+export interface BookingStaffReviewEntry {
+  staffId: string;
+  staffName: string;
+  staffRole: ReviewStaffRole;
+  serviceName?: string;
+  rating: 1 | 2 | 3 | 4 | 5;
+}
+
 export interface BookingReview {
   rating: 1 | 2 | 3 | 4 | 5;
   serviceRating?: 1 | 2 | 3 | 4 | 5;
+  staffId?: string;
+  staffName?: string;
+  staffRole?: ReviewStaffRole;
+  tags?: string[];
+  serviceTags?: string[];
+  staffReviews?: BookingStaffReviewEntry[];
   comment: string;
   createdAt: string;
 }
@@ -150,6 +216,7 @@ export interface Booking {
   service: string;
   doctorId?: string;
   doctorName?: string;
+  petId?: string;
   petType: string;
   petName?: string;
   petBreed?: string;
@@ -172,6 +239,10 @@ export interface Booking {
   paymentState?: 'paid' | 'unpaid' | 'refunded' | 'partial_fee';
   paymentMethod?: 'bank' | 'vnpay' | 'counter' | 'online';
   estimatedPrice?: number;
+  /** Mã voucher khuyến mãi / đền bù áp dụng cho lịch hẹn (v1.5 BR-VCH-06) */
+  voucherCode?: string;
+  voucherDiscountAmount?: number;
+  subtotalBeforeVoucher?: number;
   cancellationFee?: number;
   refundAmount?: number;
   review?: BookingReview;
@@ -224,6 +295,26 @@ export interface Booking {
   invoiceCode?: string;
   invoiceIssuedAt?: string;
   collectedByName?: string;
+  /** Multi-service line items nối tiếp trong 1 buổi (v1.5 Module 2.3) */
+  items?: BookingServiceLineItem[];
+  /** Chọn đích danh nhân sự (+10% giá dòng dịch vụ) */
+  isPreferredStaff?: boolean;
+  preferredStaffSurcharge?: number;
+  /** Thông tin tách giá đối chiếu sau điều phối Nghỉ đột xuất PA1 (v1.5 Mục 5.2) */
+  pa1OriginalBasePrice?: number;
+  pa1OriginalTotalPrice?: number;
+  pa1RefundedPreferredSurcharge?: number;
+  pa1CompensationDiscount15?: number;
+  /** Số lần dời 30 phút tại quầy (tối đa 1 lần/đơn) */
+  delayed30mCount?: number;
+  /** Hạn giữ chỗ 10 phút cho đơn trả trước Online */
+  holdExpiresAt?: string;
+  /** Hạn phản hồi 24h cho điều phối Nghỉ đột xuất */
+  emergencyDeadlineAt?: string;
+  /** Mã voucher 15% tự động cấp khi áp dụng PA2 / dời đột xuất */
+  voucherCodeIssued?: string;
+  /** Trạng thái thu đơn thuốc gắn lịch hẹn */
+  prescriptionPaidAtCounter?: boolean;
   createdAt: string;
 }
 
@@ -235,6 +326,7 @@ export interface ShippingAddress {
   recipientName: string;
   phone: string;
   addressLine: string;
+  city?: string;
   isDefault: boolean;
 }
 

@@ -63,8 +63,8 @@ export const AboutHeroAndStorySection: React.FC<AboutHeroAndStorySectionProps> =
               style={{ color: 'var(--text)' }}
             >
               {isVi
-                ? 'Khởi nguồn từ niềm tin sâu sắc rằng mỗi người bạn nhỏ — dù là chú cún trung thành, bé mèo kiêu kỳ, bạn thỏ hiền lành, chú hamster tí hon hay cánh chim líu lo — đều xứng đáng được yêu thương, tôn trọng và chăm sóc bằng sự thấu hiểu y khoa tận tâm nhất.'
-                : 'Founded on the deep belief that every animal companion — whether a loyal canine, independent feline, gentle rabbit, tiny hamster, or cheerful bird — deserves boundless love, respect, and compassionate veterinary excellence.'}
+                ? 'Khởi nguồn từ niềm tin sâu sắc rằng mỗi người bạn nhỏ — dù là chú cún trung thành, bé mèo kiêu kỳ, bạn thỏ hiền lành hay chú hamster tí hon — đều xứng đáng được yêu thương, tôn trọng và chăm sóc bằng sự thấu hiểu y khoa tận tâm nhất.'
+                : 'Founded on the deep belief that every animal companion — whether a loyal canine, independent feline, gentle rabbit, or tiny hamster — deserves boundless love, respect, and compassionate veterinary excellence.'}
             </p>
 
             <div className="pt-2 flex flex-wrap items-center gap-4">
@@ -174,8 +174,8 @@ export const AboutHeroAndStorySection: React.FC<AboutHeroAndStorySectionProps> =
                   style={{ color: 'var(--text-muted)' }}
                 >
                   {isVi
-                    ? 'Một chú thỏ bị đầy hơi chướng bụng, một bé hamster cần chiếc bánh xe chạy êm bảo vệ cột sống, hay một chú chim vẹt cần không khí tinh khiết... tất cả đều xứng đáng nhận được sự thấu hiểu chuyên sâu như những chú chó hay mèo.'
-                    : 'A rabbit suffering digestive stasis, a hamster needing a spine-safe silent running wheel, or a bird needing clean air... each deserves specialized, tailored veterinary understanding.'}
+                    ? 'Một chú thỏ bị đầy hơi chướng bụng, một bé hamster cần chiếc bánh xe chạy êm bảo vệ cột sống, hay một bé mèo nhạy cảm cần không gian yên tĩnh tách biệt... tất cả đều xứng đáng nhận được sự thấu hiểu chuyên sâu nhất.'
+                    : 'A rabbit suffering digestive stasis, a hamster needing a spine-safe silent running wheel, or a sensitive cat needing a quiet, separate lounge... each deserves specialized, tailored veterinary understanding.'}
                 </p>
               </div>
 

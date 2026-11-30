@@ -1,7 +1,7 @@
 import { PetSpecies, Product, ProductCategory } from '@/types';
 
 export interface ServiceEstimateInput {
-  serviceId: 'checkup' | 'vaccine' | 'deworm' | 'spa' | 'training' | 'dental';
+  serviceId: 'checkup' | 'vaccine' | 'deworm' | 'spa' | 'dental';
   species: PetSpecies;
   weightKg: number;
   addOns: string[];
@@ -20,7 +20,6 @@ const SERVICE_BASE_PRICES: Record<ServiceEstimateInput['serviceId'], number> = {
   vaccine: 250000,
   deworm: 120000,
   spa: 490000,
-  training: 690000,
   dental: 550000,
 };
 
@@ -29,7 +28,6 @@ const SERVICE_BASE_DURATIONS: Record<ServiceEstimateInput['serviceId'], number> 
   vaccine: 30,
   deworm: 20,
   spa: 75,
-  training: 60,
   dental: 50,
 };
 
@@ -45,7 +43,7 @@ export function estimateServiceCost(input: ServiceEstimateInput): ServiceEstimat
   const base = SERVICE_BASE_PRICES[input.serviceId] ?? 490000;
 
   let weightMultiplier = 1.0;
-  if (input.species === 'Hamster' || input.species === 'Chim') {
+  if (input.species === 'Chuột') {
     weightMultiplier = 0.85;
   } else if (safeWeight > 20) {
     weightMultiplier = 1.35;
@@ -159,7 +157,7 @@ export function calculateDailyPetNutrition(input: PetNutritionInput): PetNutriti
       ? 0.9
       : input.species === 'Thỏ'
       ? 0.85
-      : input.species === 'Hamster' || input.species === 'Chim'
+      : input.species === 'Chuột'
       ? 1.1
       : 1.0;
 
@@ -180,14 +178,10 @@ export function calculateDailyPetNutrition(input: PetNutritionInput): PetNutriti
     recommendedMealsPerDay = 3;
     careTipVi = '80% khẩu phần cần là cỏ Timothy khô giúp mài răng tự nhiên và ổn định nhu động ruột.';
     careTipEn = '80% of diet should be fresh Timothy hay for natural dental wear and gut motility.';
-  } else if (input.species === 'Hamster') {
+  } else if (input.species === 'Chuột') {
     recommendedMealsPerDay = 2;
-    careTipVi = 'Cho ăn vào chiều tối theo nhịp sinh học và kiểm tra túi má định kỳ hàng tuần.';
-    careTipEn = 'Feed in the early evening matching nocturnal rhythm and check cheek pouches weekly.';
-  } else if (input.species === 'Chim') {
-    recommendedMealsPerDay = 3;
-    careTipVi = 'Kết hợp hạt ngũ cốc sạch cùng rau xanh, trái cây tươi cắt nhỏ mỗi sáng.';
-    careTipEn = 'Combine clean seed mix with fresh leafy greens and diced fruit every morning.';
+    careTipVi = 'Cho ăn vào chiều tối theo nhịp sinh học và kiểm tra răng cửa, túi má định kỳ hàng tuần.';
+    careTipEn = 'Feed in the early evening matching nocturnal rhythm and check incisors & cheek pouches weekly.';
   } else if (input.species === 'Mèo') {
     recommendedMealsPerDay = 3;
     careTipVi = 'Kết hợp hạt hữu cơ và pate cấp ẩm để bảo vệ hệ tiết niệu và thận cho mèo.';

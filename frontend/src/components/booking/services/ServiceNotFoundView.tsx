@@ -51,11 +51,11 @@ export const ServiceNotFoundView = ({
           <button
             type="button"
             onClick={onBackToList}
-            className="btn-primary px-6 py-3 text-sm font-bold inline-flex items-center gap-2 cursor-pointer"
+            className="btn-primary min-h-[46px] px-6 py-3 text-sm font-extrabold inline-flex items-center gap-2 cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" />
             <span>
-              {lang === 'vi' ? '← Quay lại dịch vụ' : '← Back to services'}
+              {lang === 'vi' ? 'Quay lại danh sách dịch vụ' : 'Back to services'}
             </span>
           </button>
         </div>

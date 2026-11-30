@@ -1,13 +1,13 @@
 import { MEDICINE_CATALOG } from "@/data/medicineCatalog";
 import type { MedicineBoxItem, MedicineItem } from "@/types/expert.type";
+import { appendStockMovement } from "@/utils/stockLedger";
 import {
-  appendMedicineBoxLogs,
+  WAREHOUSE_LOW_STOCK_THRESHOLD,
   emitMedicineBoxSync,
   getActiveVetDoctors,
   isMedicineOrVaccineProduct,
   mapShopGroupsToSpecies,
   readMedicineBoxLogs,
-  readShelfMap,
   readWarehouseProducts,
   resolveMedicineBoxCategory,
   writeWarehouseProducts,
@@ -22,12 +22,15 @@ export function readMedicineBoxItems(
   options?: { includeHidden?: boolean }
 ): MedicineBoxItem[] {
   const warehouseProducts = readWarehouseProducts();
-  const shelfMap = readShelfMap(expertId);
-  const doctorLogs = readMedicineBoxLogs(expertId);
+  const allLogs = readMedicineBoxLogs();
   const usedByDoctorMap = new Map<string, number>();
+  const latestMovementAtByProd = new Map<string, string>();
 
-  for (const log of doctorLogs) {
-    if (log.action === "usage") {
+  for (const log of allLogs) {
+    if (!latestMovementAtByProd.has(log.shopProductId)) {
+      latestMovementAtByProd.set(log.shopProductId, log.createdAt);
+    }
+    if (log.action === "usage" && log.expertId === expertId) {
       const prev = usedByDoctorMap.get(log.shopProductId) ?? 0;
       usedByDoctorMap.set(log.shopProductId, prev + Math.abs(log.quantityDelta));
     }
@@ -43,7 +46,6 @@ export function readMedicineBoxItems(
     if (!isMedicineOrVaccineProduct(prod)) continue;
 
     const meta = catalogByShopId.get(prod.id);
-    const shelfRec = shelfMap[prod.id];
     const warehouseStock = prod.stock ?? 0;
     const usedByDoctorCount = usedByDoctorMap.get(prod.id) ?? 0;
 
@@ -52,6 +54,7 @@ export function readMedicineBoxItems(
     }
 
     const itemType = resolveMedicineBoxCategory(prod);
+    const latestAt = latestMovementAtByProd.get(prod.id);
 
     items.push({
       id: prod.medicineId || meta?.id || prod.id,
@@ -66,14 +69,15 @@ export function readMedicineBoxItems(
         (itemType === "vaccine" ? "Vắc-xin" : "Dược phẩm"),
       unit: meta?.unit ?? (itemType === "vaccine" ? "liều" : "đơn vị"),
       speciesHint: meta?.speciesHint ?? mapShopGroupsToSpecies(prod.petTypes),
-      // v1.4 Mục 8: Hộp thuốc riêng đã gộp vào Kho thuốc chung -> tồn khả dụng đọc trực tiếp từ kho chung
+      // v1.5 Module 6: Kho thuốc chung duy nhất -> tồn khả dụng đọc trực tiếp từ kho chung
       shelfStock: warehouseStock,
       warehouseStock,
       usedByDoctorCount,
-      minShelfThreshold: shelfRec?.minShelfThreshold ?? 5,
-      isNewInWarehouse: shelfRec === undefined,
+      minShelfThreshold: WAREHOUSE_LOW_STOCK_THRESHOLD,
+      isNewInWarehouse: !meta && !latestAt && warehouseStock === 0,
+      requiresPrescription: Boolean(prod.requiresPrescription),
       isHidden: Boolean(prod.isHidden),
-      lastUpdatedAt: shelfRec?.lastUpdatedAt ?? new Date().toISOString(),
+      lastUpdatedAt: latestAt ?? "2026-11-01T08:00:00.000Z",
     });
   }
 
@@ -209,6 +213,8 @@ export function recordWarehousePoImport(params: {
   /** Nếu caller (như ShopWorkspace) đã cập nhật SHOP_PRODUCTS.stock trước đó, đặt true để không cộng đúp */
   stockAlreadyUpdated?: boolean;
   beforeWarehouseStockOverride?: number;
+  /** Nếu caller đã tự ghi stock_movements cho PO nhập kho thì đặt true để không ghi đúp */
+  skipStockLedger?: boolean;
 }): {
   ok: boolean;
   error?: string;
@@ -223,6 +229,7 @@ export function recordWarehousePoImport(params: {
     actorLabel = "Đã xử lý bởi Quản lý",
     stockAlreadyUpdated = false,
     beforeWarehouseStockOverride,
+    skipStockLedger = false,
   } = params;
 
   if (!Number.isInteger(receivedQty) || receivedQty <= 0) {
@@ -257,26 +264,29 @@ export function recordWarehousePoImport(params: {
   }
 
   const nowIso = new Date().toISOString();
-  appendMedicineBoxLogs([
-    {
-      id: `mblog-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      expertId: "warehouse",
-      expertName: "Kho thuốc chung",
-      shopProductId,
-      medicineName,
+
+  // Ghi duy nhất vào Sổ cái kho SSOT (`animora_stock_movements_v1`) khi caller chưa ghi batch
+  if (!skipStockLedger) {
+    appendStockMovement({
+      type: "import",
+      productId: shopProductId,
+      productName: medicineName,
+      category: "medicine",
       unit,
-      action: "po_allocation",
       quantityDelta: receivedQty,
-      beforeShelfStock: beforeWarehouse,
-      afterShelfStock: afterWarehouse,
-      actorLabel,
+      rawQuantity: receivedQty,
+      beforeStock: beforeWarehouse,
+      afterStock: afterWarehouse,
       referenceCode: poCode,
-      note: poCode
-        ? `Nhập kho chung từ đơn PO ${poCode} (+${receivedQty} ${unit})`
-        : `Nhập bổ sung vào Kho thuốc chung (+${receivedQty} ${unit})`,
+      referenceType: "po",
+      actorName: actorLabel,
+      actorRole: "manager",
+      reason: poCode
+        ? `Nhập kho thuốc chung từ đơn ${poCode}`
+        : "Nhập bổ sung Kho thuốc chung",
       createdAt: nowIso,
-    },
-  ]);
+    });
+  }
 
   emitMedicineBoxSync(true);
   return {
@@ -382,13 +392,21 @@ export function recordDoctorMedicineUsage(params: {
     };
   }
 
+  if (warehouse[prodIdx].isHidden) {
+    return {
+      ok: false,
+      error: `Thuốc "${matched.name}" đã ngừng kinh doanh, không thể ghi nhận xuất dùng.`,
+    };
+  }
+
   const cleanRef = referenceCode?.trim() || undefined;
-  if (preventDuplicateForReference && cleanRef) {
+  const normalizedRef = cleanRef?.toUpperCase();
+  if (preventDuplicateForReference && normalizedRef) {
     const alreadyDispensed = readMedicineBoxLogs().some(
       (l) =>
         l.action === "usage" &&
-        l.referenceCode === cleanRef &&
-        l.shopProductId === shopProductId
+        l.shopProductId === shopProductId &&
+        (l.referenceCode || "").trim().toUpperCase() === normalizedRef
     );
     if (alreadyDispensed) {
       return {
@@ -417,28 +435,31 @@ export function recordDoctorMedicineUsage(params: {
   );
   writeWarehouseProducts(updatedWarehouse);
 
-  appendMedicineBoxLogs([
-    {
-      id: `mblog-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      expertId,
-      expertName,
-      shopProductId,
-      medicineName: matched.name,
-      unit: matched.unit,
-      action: "usage",
-      quantityDelta: -quantity,
-      beforeShelfStock: beforeWarehouse,
-      afterShelfStock: afterWarehouse,
-      actorLabel: expertName,
-      referenceCode: cleanRef,
-      note:
-        note?.trim() ||
-        (cleanRef
-          ? `Xuất dùng tại phòng khám cho ca ${cleanRef} (trừ kho chung)`
-          : "Xuất dùng trực tiếp tại phòng khám (trừ kho chung)"),
-      createdAt: nowIso,
-    },
-  ]);
+  // Ghi duy nhất vào Sổ cái kho SSOT (`animora_stock_movements_v1`) — không ghi đúp sang sổ cũ
+  appendStockMovement({
+    type: "usage",
+    productId: shopProductId,
+    productName: matched.name,
+    category: "medicine",
+    unit: matched.unit,
+    quantityDelta: -quantity,
+    rawQuantity: quantity,
+    beforeStock: beforeWarehouse,
+    afterStock: afterWarehouse,
+    referenceCode: cleanRef,
+    referenceType: "clinical_usage",
+    actorName: expertName,
+    actorRole: "vet",
+    expertId,
+    expertName,
+    bookingCode: cleanRef,
+    reason:
+      note?.trim() ||
+      (cleanRef
+        ? `Bác sĩ xuất dùng tại phòng khám cho ca ${cleanRef}`
+        : "Bác sĩ xuất dùng trực tiếp tại phòng khám"),
+    createdAt: nowIso,
+  });
 
   emitMedicineBoxSync();
   return {

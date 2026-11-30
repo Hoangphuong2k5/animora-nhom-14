@@ -2,15 +2,21 @@
 
 import React from "react";
 import {
+  AlertTriangle,
   Ban,
   Pill,
   Plus,
   Search,
+  ShieldCheck,
   Sparkles,
   Syringe,
   TrendingDown,
 } from "lucide-react";
-import type { MedicineBoxCategory, MedicineBoxItem } from "@/types/expert.type";
+import type {
+  MedicineBoxCategory,
+  MedicineBoxItem,
+  MedicineBoxRequestType,
+} from "@/types/expert.type";
 
 export type WarehouseFilter = "all" | "my_used" | "low" | "safe";
 export type CategoryFilter = "all" | MedicineBoxCategory;
@@ -32,7 +38,7 @@ interface MedicineWarehouseTableProps {
     safeWarehouseCount: number;
   };
   onOpenUsage: (item: MedicineBoxItem) => void;
-  onOpenRequest: (type: "add" | "discontinue", item: MedicineBoxItem) => void;
+  onOpenRequest: (type: MedicineBoxRequestType, item: MedicineBoxItem) => void;
 }
 
 export function MedicineWarehouseTable({
@@ -208,6 +214,12 @@ export function MedicineWarehouseTable({
                             </>
                           )}
                         </span>
+                        {it.requiresPrescription && !it.isHidden && (
+                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[9px] font-extrabold bg-[#6B1F2E]/10 text-[#6B1F2E] dark:bg-[#FF7F6B]/20 dark:text-[#FF7F6B] shrink-0">
+                            <ShieldCheck className="w-2.5 h-2.5" />
+                            Cần đơn BS
+                          </span>
+                        )}
                         {it.isHidden && (
                           <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-extrabold bg-zinc-200 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300 shrink-0">
                             Ngừng KD
@@ -283,27 +295,39 @@ export function MedicineWarehouseTable({
                           : isEmptyWarehouse
                           ? "Hết tồn kho (0)"
                           : isLowWarehouse
-                          ? "Sắp hết (<5)"
+                          ? `Sắp hết (<${it.minShelfThreshold})`
                           : "Đủ tồn kho"}
                       </span>
                     </td>
 
                     <td className="py-3.5 px-4 text-right whitespace-nowrap align-middle">
                       <div className="inline-flex items-center justify-end gap-1.5 flex-nowrap">
-                        <button
-                          type="button"
-                          disabled={Boolean(it.isHidden)}
-                          onClick={() => onOpenUsage(it)}
-                          title="Ghi nhận thuốc dùng tại phòng khám (trừ kho chung, chặn xuất âm)"
-                          className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors ${
-                            it.isHidden
-                              ? "bg-zinc-100 dark:bg-muted text-zinc-400 cursor-not-allowed"
-                              : "bg-[#6B1F2E] hover:bg-[#521723] text-white cursor-pointer"
-                          }`}
-                        >
-                          <TrendingDown className="w-3 h-3 text-[#FF7F6B] shrink-0" />
-                          <span>Xuất dùng</span>
-                        </button>
+                        {!it.isHidden && isEmptyWarehouse ? (
+                          <button
+                            type="button"
+                            onClick={() => onOpenRequest("add", it)}
+                            title="Kho chung đã hết hàng (chặn xuất âm) — bấm để báo Quản lý nhập bổ sung ngay"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors bg-rose-600 hover:bg-rose-700 text-white cursor-pointer"
+                          >
+                            <AlertTriangle className="w-3 h-3 shrink-0" />
+                            <span>Hết hàng · Báo QL</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={Boolean(it.isHidden)}
+                            onClick={() => onOpenUsage(it)}
+                            title="Ghi nhận thuốc dùng tại phòng khám (trừ kho chung, chặn xuất âm)"
+                            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors ${
+                              it.isHidden
+                                ? "bg-zinc-100 dark:bg-muted text-zinc-400 cursor-not-allowed"
+                                : "bg-[#6B1F2E] hover:bg-[#521723] text-white cursor-pointer"
+                            }`}
+                          >
+                            <TrendingDown className="w-3 h-3 text-[#FF7F6B] shrink-0" />
+                            <span>Xuất dùng</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           disabled={Boolean(it.isHidden)}

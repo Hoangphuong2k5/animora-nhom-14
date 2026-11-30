@@ -43,9 +43,97 @@ class PaymentRepository {
   }
 
   async findAppointmentById(appointmentId) {
+    const rows = await this.dataSource.query(
+      `SELECT a.*, c.user_id, u.full_name, u.email, u.phone_number
+       FROM dbo.appointments a
+       JOIN dbo.customers c ON a.customer_id = c.customer_id
+       JOIN dbo.users u ON c.user_id = u.user_id
+       WHERE a.appointment_id = @0`,
+      [Number(appointmentId)]
+    );
+    if (rows && rows.length > 0) {
+      const apt = rows[0];
+      return {
+        ...apt,
+        AppointmentID: apt.appointment_id,
+        CustomerID: apt.customer_id,
+        TotalAmount: apt.final_total_amount,
+        AppointmentStatus: apt.appointment_status,
+        PaymentTiming: apt.payment_timing,
+        PaymentStatus: apt.payment_status,
+      };
+    }
     return await this.getRepo(BookingEntity).findOne({
       where: { AppointmentID: Number(appointmentId) },
     });
+  }
+
+  async findAppointmentForPayos(appointmentId) {
+    const rows = await this.dataSource.query(
+      `SELECT a.appointment_id, a.appointment_code, a.customer_id, a.final_total_amount,
+              a.appointment_status, a.payment_timing, a.payment_status,
+              c.user_id, u.full_name, u.email, u.phone_number
+       FROM dbo.appointments a
+       JOIN dbo.customers c ON a.customer_id = c.customer_id
+       JOIN dbo.users u ON c.user_id = u.user_id
+       WHERE a.appointment_id = @0`,
+      [Number(appointmentId)]
+    );
+    return rows && rows.length > 0 ? rows[0] : null;
+  }
+
+  async createPayosPaymentRecord({ appointmentId, paymentCode, amount, orderCode }) {
+    const insertSql = `
+      INSERT INTO dbo.appointment_payments (
+        payment_code, appointment_id, transaction_direction, payment_method,
+        amount, payment_tx_status, gateway_transaction_ref, idempotency_key
+      )
+      VALUES (
+        @0, @1, N'SERVICE_CHARGE', N'PAYOS',
+        @2, N'PENDING', @3, @4
+      );
+      SELECT SCOPE_IDENTITY() AS payment_id;
+    `;
+    const res = await this.dataSource.query(insertSql, [
+      paymentCode,
+      Number(appointmentId),
+      Number(amount),
+      String(orderCode),
+      `PAYOS-${orderCode}`,
+    ]);
+    return res && res.length > 0 ? Number(res[0].payment_id) : null;
+  }
+
+  async markPayosPaymentSuccess({ orderCode, reference, amount }) {
+    const orderCodeStr = String(orderCode);
+    const refStr = reference ? String(reference) : orderCodeStr;
+
+    await this.dataSource.query(
+      `UPDATE dbo.appointment_payments
+       SET payment_tx_status = N'SUCCESS',
+           paid_at = SYSDATETIME(),
+           gateway_transaction_ref = @1
+       WHERE gateway_transaction_ref = @0 OR payment_code = @0;
+
+       UPDATE a
+       SET a.payment_status = N'PAID',
+           a.paid_amount = @2,
+           a.appointment_status = CASE WHEN a.appointment_status = N'HOLDING' THEN N'CONFIRMED' ELSE a.appointment_status END,
+           a.updated_at = SYSDATETIME()
+       FROM dbo.appointments a
+       JOIN dbo.appointment_payments p ON a.appointment_id = p.appointment_id
+       WHERE p.gateway_transaction_ref = @0 OR p.payment_code = @0;`,
+      [orderCodeStr, refStr, Number(amount)]
+    );
+
+    const updated = await this.dataSource.query(
+      `SELECT TOP 1 a.*, p.payment_id, p.payment_code
+       FROM dbo.appointments a
+       JOIN dbo.appointment_payments p ON a.appointment_id = p.appointment_id
+       WHERE p.gateway_transaction_ref = @0 OR p.payment_code = @0`,
+      [refStr]
+    );
+    return updated && updated.length > 0 ? updated[0] : null;
   }
 
   async findOrderById(orderId) {

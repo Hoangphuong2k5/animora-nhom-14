@@ -1,5 +1,16 @@
 import React, { useRef, useState } from 'react';
-import { AlertCircle, Loader2, RotateCcw, Sparkles } from 'lucide-react';
+import {
+  AlertCircle,
+  ArrowLeft,
+  ArrowRight,
+  CalendarClock,
+  CheckCircle2,
+  Clock,
+  Loader2,
+  RotateCcw,
+  ShieldCheck,
+  Sparkles,
+} from 'lucide-react';
 import { Booking, Language, PageId, Pet, UserAccount, Vaccination } from '@/types';
 import { saveNewPetProfileToStorage } from '@/data/serviceBookingData';
 import { PetProfileEntity, WeightLog } from '@/data/petProfilesData';
@@ -82,9 +93,14 @@ export const ServiceBookingPage = ({
       consentCheckboxRef,
     },
     onAddBooking,
+    onAddPet,
     onNavigateBookingUrl,
     counterContext,
   });
+
+  if (!embeddedInPortal && !currentUser) {
+    return null;
+  }
 
   if (wizard.isOnSuccessPath) {
     return (
@@ -181,39 +197,69 @@ export const ServiceBookingPage = ({
         </div>
       )}
 
-      <header className="mb-8 space-y-2.5 max-w-2xl">
-        <span
-          data-testid="booking-eyebrow"
-          className="block uppercase font-bold"
-          style={{
-            fontFamily: 'var(--font-body)',
-            fontSize: '13px',
-            fontWeight: 700,
-            letterSpacing: '0.12em',
-            color: 'var(--primary)',
-          }}
-        >
-          {isVi ? 'ĐĂNG KÝ DỊCH VỤ' : 'SERVICE REGISTRATION'}
-        </span>
-        <h1
-          data-testid="booking-page-title"
-          className="font-heading font-extrabold leading-[1.14] tracking-[-0.02em]"
-          style={{
-            fontSize: 'clamp(32px, 4vw, 48px)',
-            color: 'var(--primary)',
-          }}
-        >
-          {isVi ? 'Đặt lịch chăm sóc cho bé' : 'Book care for your pet'}
-        </h1>
-        <p
-          data-testid="booking-page-subtitle"
-          className="text-[18px] leading-relaxed font-normal"
-          style={{ color: 'var(--text-muted)' }}
-        >
-          {isVi
-            ? 'Chọn dịch vụ, ngày giờ phù hợp. Chúng tôi sẽ xác nhận lịch trong thời gian sớm nhất.'
-            : 'Choose a service and a time. We will confirm your appointment as soon as possible.'}
-        </p>
+      <header className="mb-6 flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+        <div className="space-y-1.5 max-w-2xl">
+          <span
+            data-testid="booking-eyebrow"
+            className="inline-flex items-center gap-1.5 uppercase font-bold"
+            style={{
+              fontFamily: 'var(--font-body)',
+              fontSize: '12px',
+              fontWeight: 700,
+              letterSpacing: '0.12em',
+              color: 'var(--primary)',
+            }}
+          >
+            <CalendarClock className="w-3.5 h-3.5" />
+            <span>{isVi ? 'ĐẶT LỊCH HẸN TRỰC TUYẾN' : 'ONLINE APPOINTMENT'}</span>
+          </span>
+          <h1
+            data-testid="booking-page-title"
+            className="font-heading font-extrabold leading-[1.15] tracking-[-0.02em]"
+            style={{
+              fontSize: 'clamp(26px, 3.2vw, 38px)',
+              color: 'var(--primary)',
+            }}
+          >
+            {isVi ? 'Đặt lịch chăm sóc cho bé' : 'Book care for your pet'}
+          </h1>
+          <p
+            data-testid="booking-page-subtitle"
+            className="text-sm sm:text-[15px] leading-relaxed font-normal"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            {isVi
+              ? 'Chọn thú cưng, dịch vụ và khung giờ phù hợp chỉ trong 3 bước gọn nhẹ.'
+              : 'Pick your pet, care services, and preferred time slot in 3 quick steps.'}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
+          <span
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border"
+            style={{
+              backgroundColor: 'var(--surface)',
+              borderColor: 'var(--border)',
+              color: 'var(--text)',
+            }}
+          >
+            <Clock className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--coral)' }} />
+            <span>
+              {isVi ? '08:00–17:00 (T2–T7 · Nghỉ trưa 12–13h)' : '08:00–17:00 (Mon–Sat · Lunch 12–13h)'}
+            </span>
+          </span>
+          <span
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border"
+            style={{
+              backgroundColor: 'var(--surface)',
+              borderColor: 'var(--border)',
+              color: 'var(--text)',
+            }}
+          >
+            <ShieldCheck className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--primary)' }} />
+            <span>{isVi ? 'Đổi/hủy miễn phí ≥ 3h' : 'Free change/cancel ≥ 3h'}</span>
+          </span>
+        </div>
       </header>
 
       {wizard.draftRestored && (
@@ -287,6 +333,8 @@ export const ServiceBookingPage = ({
                   lang={lang}
                   formState={wizard.formState}
                   selectedService={wizard.selectedService}
+                  multiServicePlan={wizard.multiServicePlan}
+                  onToggleExtraService={wizard.toggleExtraService}
                   pets={pets}
                   bookings={bookings}
                   todayIso={wizard.todayIso}
@@ -327,6 +375,7 @@ export const ServiceBookingPage = ({
                   emailInputRef={emailInputRef}
                   petNameInputRef={petNameInputRef}
                   onChangePet={() => wizard.goToStep(1)}
+                  onOpenAddPetModal={() => setIsAddPetModalOpen(true)}
                   onUpdateField={wizard.updateField}
                   onMarkTouched={(field) =>
                     wizard.setTouched((prev) => ({ ...prev, [field]: true }))
@@ -343,6 +392,7 @@ export const ServiceBookingPage = ({
                   lang={lang}
                   formState={wizard.formState}
                   selectedService={wizard.selectedService}
+                  multiServicePlan={wizard.multiServicePlan}
                   estimatedPriceDisplay={wizard.estimatedPriceDisplay}
                   submitError={wizard.submitError}
                   errorTextColor={errorTextColor}
@@ -350,8 +400,14 @@ export const ServiceBookingPage = ({
                   consentCheckboxRef={consentCheckboxRef}
                   onGoToStep={wizard.goToStep}
                   onUpdateField={wizard.updateField}
-                  isPostpaidLocked={counterContext?.isPostpaidLocked}
-                  postpaidLockReason={counterContext?.postpaidLockReason}
+                  isPostpaidLocked={wizard.effectiveIsPostpaidLocked}
+                  postpaidLockReason={wizard.effectivePostpaidLockReason}
+                  violationAssessment={wizard.violationAssessment}
+                  currentUser={currentUser}
+                  customerPhone={wizard.customerPhoneForViolation}
+                  appliedVoucherCode={wizard.appliedVoucherCode}
+                  voucherDiscountAmount={wizard.voucherDiscountAmount}
+                  onBehalfOfCustomer={Boolean(counterContext?.isCounterChannel)}
                 />
               )}
 
@@ -367,7 +423,7 @@ export const ServiceBookingPage = ({
               />
 
               <div
-                className="mt-7 pt-6 border-t flex items-center justify-between gap-4"
+                className="mt-6 pt-5 border-t flex items-center justify-between gap-3"
                 style={{ borderColor: 'var(--border)' }}
               >
                 {wizard.formState.step > 1 ? (
@@ -377,9 +433,10 @@ export const ServiceBookingPage = ({
                     onClick={() =>
                       wizard.goToStep((wizard.formState.step - 1) as 1 | 2)
                     }
-                    className="btn-secondary min-h-[48px] px-6 py-3 text-sm sm:text-base font-bold cursor-pointer focus-visible:outline-2 focus-visible:outline-[#FF7F6B]"
+                    className="btn-secondary min-h-[44px] px-5 py-2.5 text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#FF7F6B]"
                   >
-                    {isVi ? 'Quay lại' : 'Back'}
+                    <ArrowLeft className="w-4 h-4" />
+                    <span>{isVi ? 'Quay lại' : 'Back'}</span>
                   </button>
                 ) : (
                   <div />
@@ -390,9 +447,10 @@ export const ServiceBookingPage = ({
                     type="button"
                     data-testid="wizard-continue-step-1"
                     onClick={wizard.handleContinueFromStep1}
-                    className="btn-primary min-h-[48px] px-8 py-3 text-sm sm:text-base font-bold shadow-md cursor-pointer focus-visible:outline-2 focus-visible:outline-[#FF7F6B]"
+                    className="btn-primary min-h-[46px] px-7 py-2.5 text-sm sm:text-[15px] font-bold inline-flex items-center gap-2 shadow-md cursor-pointer focus-visible:outline-2 focus-visible:outline-[#FF7F6B]"
                   >
-                    {isVi ? 'Tiếp tục' : 'Continue'}
+                    <span>{isVi ? 'Tiếp tục: Thông tin liên hệ' : 'Continue: Your details'}</span>
+                    <ArrowRight className="w-4 h-4" />
                   </button>
                 )}
 
@@ -401,9 +459,10 @@ export const ServiceBookingPage = ({
                     type="button"
                     data-testid="wizard-continue-step-2"
                     onClick={wizard.handleContinueFromStep2}
-                    className="btn-primary min-h-[48px] px-8 py-3 text-sm sm:text-base font-bold shadow-md cursor-pointer focus-visible:outline-2 focus-visible:outline-[#FF7F6B]"
+                    className="btn-primary min-h-[46px] px-7 py-2.5 text-sm sm:text-[15px] font-bold inline-flex items-center gap-2 shadow-md cursor-pointer focus-visible:outline-2 focus-visible:outline-[#FF7F6B]"
                   >
-                    {isVi ? 'Tiếp tục' : 'Continue'}
+                    <span>{isVi ? 'Tiếp tục: Xác nhận lịch' : 'Continue: Review'}</span>
+                    <ArrowRight className="w-4 h-4" />
                   </button>
                 )}
 
@@ -412,12 +471,14 @@ export const ServiceBookingPage = ({
                     type="submit"
                     data-testid="wizard-submit-btn"
                     disabled={!wizard.formState.consentContact || wizard.isSubmitting}
-                    className="btn-primary min-h-[48px] px-8 py-3 text-sm sm:text-base font-bold inline-flex items-center justify-center gap-2 shadow-md disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-2 focus-visible:outline-[#FF7F6B]"
+                    className="btn-primary min-h-[46px] px-8 py-2.5 text-sm sm:text-[15px] font-bold inline-flex items-center justify-center gap-2 shadow-md disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-2 focus-visible:outline-[#FF7F6B]"
                   >
-                    {wizard.isSubmitting && (
+                    {wizard.isSubmitting ? (
                       <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <CheckCircle2 className="w-4 h-4" />
                     )}
-                    <span>{isVi ? 'Gửi đăng ký' : 'Submit booking'}</span>
+                    <span>{isVi ? 'Xác nhận đặt lịch' : 'Confirm booking'}</span>
                   </button>
                 )}
               </div>
@@ -428,8 +489,11 @@ export const ServiceBookingPage = ({
         <BookingSummarySidebar
           lang={lang}
           selectedService={wizard.selectedService}
+          multiServicePlan={wizard.multiServicePlan}
           formState={wizard.formState}
           estimatedPriceDisplay={wizard.estimatedPriceDisplay}
+          appliedVoucherCode={wizard.appliedVoucherCode}
+          voucherDiscountAmount={wizard.voucherDiscountAmount}
         />
       </div>
 
@@ -438,7 +502,7 @@ export const ServiceBookingPage = ({
         lang={lang}
         onOpenChange={setIsAddPetModalOpen}
         onAddNewPet={(created: PetProfileEntity, initialWeightLog: WeightLog) => {
-          saveNewPetProfileToStorage(created, initialWeightLog);
+          saveNewPetProfileToStorage(created, initialWeightLog, currentUser);
           onAddPet?.(created, []);
           wizard.handleSelectSavedPet(created);
           setIsAddPetModalOpen(false);

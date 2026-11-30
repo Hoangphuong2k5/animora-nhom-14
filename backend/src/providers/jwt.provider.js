@@ -1,4 +1,4 @@
-// Author: TrungQuanDev & Animora Team (Group 14)
+// Author: ToanNgoDev & Animora Team (Group 14)
 import JWT from 'jsonwebtoken';
 import { env } from '../config/environment.js';
 
@@ -46,7 +46,7 @@ const verifyToken = async (token, secretSignature) => {
 export const JwtProvider = {
   generateToken,
   verifyToken,
-  verfiyToken: verifyToken, // Alias tương thích theo code mẫu của anh TrungQuanDev
+  verfiyToken: verifyToken, // Alias tương thích theo code mẫu của anh ToanNgoDev
 };
 
 export default JwtProvider;

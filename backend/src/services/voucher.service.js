@@ -57,15 +57,20 @@ class VoucherService {
 
   computeDiscountAmount(voucher, subtotal) {
     const safeSubtotal = Math.max(0, Number(subtotal || 0));
-    const value = Number(voucher.DiscountValue || 0);
+    const value = Number(voucher.discount_value ?? voucher.DiscountValue ?? 0);
+    const discountType = String(voucher.discount_type || voucher.DiscountType || '').toUpperCase();
+    const maxDiscount =
+      voucher.max_discount_amount !== null && voucher.max_discount_amount !== undefined
+        ? Number(voucher.max_discount_amount)
+        : voucher.MaximumDiscountAmount !== null && voucher.MaximumDiscountAmount !== undefined
+          ? Number(voucher.MaximumDiscountAmount)
+          : null;
+
     let discount = 0;
-    if (voucher.DiscountType === 'Percentage') {
+    if (discountType === 'PERCENTAGE') {
       discount = Math.round((safeSubtotal * value) / 100);
-      if (
-        voucher.MaximumDiscountAmount !== null &&
-        voucher.MaximumDiscountAmount !== undefined
-      ) {
-        discount = Math.min(discount, Number(voucher.MaximumDiscountAmount));
+      if (maxDiscount !== null) {
+        discount = Math.min(discount, maxDiscount);
       }
     } else {
       discount = Math.round(value);
@@ -278,10 +283,14 @@ class VoucherService {
     }
 
     const now = new Date();
-    const startAt = new Date(voucher.StartAt);
-    const endAt = new Date(voucher.EndAt);
+    const startAt = new Date(voucher.start_at ?? voucher.StartAt);
+    const endAt = new Date(voucher.end_at ?? voucher.EndAt);
+    const isActive = voucher.is_active !== undefined ? Boolean(voucher.is_active) : Boolean(voucher.IsActive);
+    const usageLimit = voucher.usage_limit !== null && voucher.usage_limit !== undefined ? Number(voucher.usage_limit) : voucher.UsageLimit !== null && voucher.UsageLimit !== undefined ? Number(voucher.UsageLimit) : null;
+    const usedCount = Number(voucher.used_count ?? voucher.UsedCount ?? 0);
+    const minOrder = Number(voucher.min_order_amount ?? voucher.MinimumOrderAmount ?? 0);
 
-    if (!voucher.IsActive) {
+    if (!isActive) {
       throw new ApiError(400, 'Voucher đang tạm dừng áp dụng', 'VOUCHER_PAUSED');
     }
     if (now < startAt) {
@@ -290,16 +299,11 @@ class VoucherService {
     if (now > endAt) {
       throw new ApiError(400, 'Voucher đã hết hạn sử dụng', 'VOUCHER_EXPIRED');
     }
-    if (
-      voucher.UsageLimit !== null &&
-      voucher.UsageLimit !== undefined &&
-      Number(voucher.UsedCount ?? 0) >= Number(voucher.UsageLimit)
-    ) {
+    if (usageLimit !== null && usedCount >= usageLimit) {
       throw new ApiError(400, 'Voucher đã hết lượt sử dụng', 'VOUCHER_EXHAUSTED');
     }
 
     const safeSubtotal = Number(subtotal ?? 0);
-    const minOrder = Number(voucher.MinimumOrderAmount ?? 0);
     if (safeSubtotal < minOrder) {
       throw new ApiError(
         400,

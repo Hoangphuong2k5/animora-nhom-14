@@ -140,13 +140,17 @@ export function AppointmentCareAndActionForms({
             </button>
           </div>
 
-          {isExamStarted && (
+          {(isExamStarted || isCompleted) && (
             <Link
-              href={ROUTES.EXPERT_MEDICINE_BOX}
+              href={`${ROUTES.EXPERT_MEDICINE_BOX}?appointmentCode=${encodeURIComponent(
+                currentAppt.code
+              )}`}
               className="w-full py-2 px-3 rounded-xl border border-[#6B1F2E]/25 dark:border-[#FF7F6B]/30 bg-white dark:bg-card/80 hover:bg-[#FFF4E8] dark:hover:bg-[#3A1620] text-[#6B1F2E] dark:text-[#FF7F6B] text-[11px] font-bold flex items-center justify-center gap-1.5 transition-colors"
             >
               <BriefcaseMedical className="w-3.5 h-3.5" />
-              <span>Ghi nhận xuất dùng thuốc tại phòng từ Kho thuốc chung</span>
+              <span>
+                Ghi nhận xuất dùng thuốc / vắc-xin cho ca {currentAppt.code}
+              </span>
             </Link>
           )}
         </div>
@@ -192,24 +196,22 @@ export function AppointmentCareAndActionForms({
                   return (
                     <div
                       key={st.id}
-                      className={`p-2.5 rounded-xl border text-xs flex items-center justify-between gap-2 transition-colors ${
-                        isCurrent
+                      className={`p-2.5 rounded-xl border text-xs flex items-center justify-between gap-2 transition-colors ${isCurrent
                           ? "border-[#6B1F2E] bg-[#6B1F2E]/5 dark:border-[#FF7F6B] dark:bg-[#FF7F6B]/10"
                           : isDone
-                          ? "border-emerald-200/80 bg-emerald-50/50 dark:border-emerald-900/40 dark:bg-emerald-950/20"
-                          : "border-zinc-200/80 bg-white dark:border-border dark:bg-card/60"
-                      }`}
+                            ? "border-emerald-200/80 bg-emerald-50/50 dark:border-emerald-900/40 dark:bg-emerald-950/20"
+                            : "border-zinc-200/80 bg-white dark:border-border dark:bg-card/60"
+                        }`}
                     >
                       <div className="min-w-0">
                         <div className="font-bold text-zinc-900 dark:text-foreground flex items-center gap-1.5">
                           <span
-                            className={`w-4 h-4 rounded-full text-[10px] font-extrabold inline-flex items-center justify-center shrink-0 ${
-                              isDone
+                            className={`w-4 h-4 rounded-full text-[10px] font-extrabold inline-flex items-center justify-center shrink-0 ${isDone
                                 ? "bg-emerald-600 text-white"
                                 : isCurrent
-                                ? "bg-[#6B1F2E] text-white"
-                                : "bg-zinc-200 dark:bg-muted text-zinc-600 dark:text-zinc-400"
-                            }`}
+                                  ? "bg-[#6B1F2E] text-white"
+                                  : "bg-zinc-200 dark:bg-muted text-zinc-600 dark:text-zinc-400"
+                              }`}
                           >
                             {st.stepNumber}
                           </span>
@@ -343,9 +345,9 @@ export function AppointmentInlineActionForms({
             onCompleteAppointment(
               currentAppt.id,
               completionNote.trim() ||
-                (isVet
-                  ? "Đã hoàn tất khám lâm sàng và tư vấn cho chủ nuôi."
-                  : "Đã hoàn tất quy trình chăm sóc & sẵn sàng bàn giao cho khách."),
+              (isVet
+                ? "Đã hoàn tất khám lâm sàng và tư vấn cho chủ nuôi."
+                : "Đã hoàn tất quy trình chăm sóc & sẵn sàng bàn giao cho khách."),
               petCondition || "Tỉnh táo, ổn định",
               followUpDate
             );

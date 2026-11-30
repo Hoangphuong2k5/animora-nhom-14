@@ -2,6 +2,9 @@
 
 import React, { useMemo, useState } from "react";
 import {
+  AlertTriangle,
+  ArrowDown,
+  ArrowUp,
   Calendar,
   Check,
   Clock,
@@ -14,6 +17,7 @@ import {
 } from "lucide-react";
 import type { ServiceCategoryId, ServiceEntity } from "@/data/servicesData";
 import type { DoctorDirectoryItem } from "@/data/doctorsDirectory";
+import type { PosSequentialServiceLinePreview } from "@/data/receptionistOpsData";
 import {
   estimateServicePrice,
   type TimeSlotAvailability,
@@ -23,17 +27,26 @@ import type { BookingWeightRangeId } from "@/types";
 interface CounterPosServiceScheduleSectionProps {
   services: ServiceEntity[];
   selectedServiceIds: string[];
+  sequentialLines?: PosSequentialServiceLinePreview[];
+  sequentialError?: string | null;
   weightRange: BookingWeightRangeId;
+  petType?: string;
+  petSpecies?: string;
   bookingMode: "walk_in_now" | "scheduled";
   date: string;
   todayIso: string;
+  maxDateIso?: string;
   dateValidationError: string | null;
+  isAfterClinicHoursWalkIn?: boolean;
   timeSlots: TimeSlotAvailability[];
+  freeStaffLabelsBySlot?: Record<string, string>;
   selectedTimeSlot: string;
   eligibleStaff: DoctorDirectoryItem[];
   selectedStaffId: string; // "" = tự gán
   autoAssignedStaff: DoctorDirectoryItem | null;
   onToggleService: (serviceId: string) => void;
+  onMoveService?: (serviceId: string, direction: "up" | "down") => void;
+  onSelectStaffForService?: (serviceId: string, staffId: string) => void;
   onChangeBookingMode: (mode: "walk_in_now" | "scheduled") => void;
   onChangeDate: (isoDate: string) => void;
   onSelectTimeSlot: (slot: string) => void;
@@ -44,23 +57,31 @@ const CATEGORY_TABS: { id: ServiceCategoryId; label: string }[] = [
   { id: "all", label: "Tất cả" },
   { id: "vet", label: "Khám & Thú y" },
   { id: "spa", label: "Spa & Chăm sóc" },
-  { id: "training", label: "Huấn luyện" },
 ];
 
 export function CounterPosServiceScheduleSection({
   services,
   selectedServiceIds,
+  sequentialLines = [],
+  sequentialError = null,
   weightRange,
+  petType = "Chó",
+  petSpecies,
   bookingMode,
   date,
   todayIso,
+  maxDateIso,
   dateValidationError,
+  isAfterClinicHoursWalkIn = false,
   timeSlots,
+  freeStaffLabelsBySlot = {},
   selectedTimeSlot,
   eligibleStaff,
   selectedStaffId,
   autoAssignedStaff,
   onToggleService,
+  onMoveService,
+  onSelectStaffForService,
   onChangeBookingMode,
   onChangeDate,
   onSelectTimeSlot,
@@ -128,8 +149,13 @@ export function CounterPosServiceScheduleSection({
         {/* Lưới dịch vụ POS gọn 2 cột */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           {filteredServices.map((srv) => {
-            const isSelected = selectedServiceIds.includes(srv.id);
-            const price = estimateServicePrice(srv, weightRange);
+            const orderIdx = selectedServiceIds.indexOf(srv.id);
+            const isSelected = orderIdx >= 0;
+            const price = estimateServicePrice(
+              srv,
+              weightRange,
+              petSpecies || petType
+            );
             const Icon = srv.category === "vet" ? Stethoscope : Sparkles;
 
             return (
@@ -145,6 +171,11 @@ export function CounterPosServiceScheduleSection({
               >
                 <div className="min-w-0 space-y-1">
                   <div className="flex items-center gap-1.5">
+                    {isSelected && selectedServiceIds.length > 1 && (
+                      <span className="px-1.5 py-0.5 rounded-md bg-[#6B1F2E] text-white dark:bg-[#FF7F6B] dark:text-zinc-950 text-[10px] font-extrabold shrink-0">
+                        #{orderIdx + 1}
+                      </span>
+                    )}
                     <Icon className="w-3.5 h-3.5 text-[#6B1F2E] dark:text-[#FF7F6B] shrink-0" />
                     <span className="font-bold text-xs text-zinc-900 dark:text-foreground truncate">
                       {srv.name.vi}
@@ -259,6 +290,7 @@ export function CounterPosServiceScheduleSection({
               type="date"
               value={date}
               min={todayIso}
+              max={maxDateIso}
               disabled={bookingMode === "walk_in_now"}
               onChange={(e) => onChangeDate(e.target.value)}
               className="w-full h-9 px-3 rounded-xl text-xs font-semibold border border-zinc-200 dark:border-border bg-zinc-50 dark:bg-muted disabled:opacity-65"
@@ -270,106 +302,270 @@ export function CounterPosServiceScheduleSection({
             )}
           </div>
 
-          <div className="space-y-1">
-            <label className="text-xs font-bold text-zinc-700 dark:text-zinc-300 flex items-center gap-1.5">
-              <UserCog className="w-3.5 h-3.5 text-[#6B1F2E] dark:text-[#FF7F6B]" />
-              Nhân sự thực hiện
-            </label>
-            <select
-              value={selectedStaffId}
-              onChange={(e) => onSelectStaffId(e.target.value)}
-              disabled={eligibleStaff.length === 0}
-              className="w-full h-9 px-3 rounded-xl text-xs font-semibold border border-zinc-200 dark:border-border bg-zinc-50 dark:bg-muted disabled:opacity-60"
-            >
-              {eligibleStaff.length === 0 ? (
-                <option value="">
-                  Hết nhân sự rảnh cho khung giờ này (không ghi đè)
-                </option>
-              ) : (
-                <>
+          {sequentialLines.length <= 1 && (
+            <div className="space-y-1">
+              <label className="text-xs font-bold text-zinc-700 dark:text-zinc-300 flex items-center gap-1.5">
+                <UserCog className="w-3.5 h-3.5 text-[#6B1F2E] dark:text-[#FF7F6B]" />
+                Nhân sự thực hiện
+              </label>
+              <select
+                value={selectedStaffId}
+                onChange={(e) => onSelectStaffId(e.target.value)}
+                disabled={
+                  selectedServiceIds.length === 0 || eligibleStaff.length === 0
+                }
+                className="w-full h-9 px-3 rounded-xl text-xs font-semibold border border-zinc-200 dark:border-border bg-zinc-50 dark:bg-muted disabled:opacity-60"
+              >
+                {selectedServiceIds.length === 0 ? (
                   <option value="">
-                    Tự gán rảnh ít ca nhất
-                    {autoAssignedStaff ? ` (${autoAssignedStaff.name})` : ""}
+                    Chọn dịch vụ ở Bước 3 trước để xem nhân sự rảnh
                   </option>
-                  {eligibleStaff.map((st) => (
-                    <option key={st.id} value={st.id}>
-                      {st.name} — {st.roleTitleVi}
+                ) : eligibleStaff.length === 0 ? (
+                  <option value="">
+                    Hết nhân sự rảnh cho khung giờ này (không ghi đè)
+                  </option>
+                ) : (
+                  <>
+                    <option value="">
+                      Tự gán rảnh ít ca nhất (Miễn phí)
+                      {autoAssignedStaff ? ` — ${autoAssignedStaff.name}` : ""}
                     </option>
-                  ))}
-                </>
-              )}
-            </select>
-            {selectedTimeSlot && eligibleStaff.length === 0 && (
-              <p className="text-[11px] text-rose-600 font-semibold">
-                Không còn nhân sự rảnh phù hợp tại khung {selectedTimeSlot}. Vui
-                lòng chọn khung giờ khác.
-              </p>
-            )}
-          </div>
+                    {eligibleStaff.map((st) => (
+                      <option key={st.id} value={st.id}>
+                        Chọn đích danh (+10%): {st.name} — {st.roleTitleVi}
+                      </option>
+                    ))}
+                  </>
+                )}
+              </select>
+              {selectedServiceIds.length > 0 &&
+                selectedTimeSlot &&
+                eligibleStaff.length === 0 && (
+                  <p className="text-[11px] text-rose-600 font-semibold">
+                    Không còn nhân sự rảnh phù hợp tại khung {selectedTimeSlot}.
+                    Vui lòng chọn khung giờ khác.
+                  </p>
+                )}
+            </div>
+          )}
         </div>
+
+        {/* Lộ trình nối tiếp & phân công nhân sự riêng cho đơn 2+ dịch vụ */}
+        {sequentialLines.length >= 2 && (
+          <div className="p-3.5 rounded-2xl bg-zinc-50/90 dark:bg-muted/40 border border-zinc-200/80 dark:border-border space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-extrabold text-zinc-900 dark:text-foreground flex items-center gap-1.5">
+                <UserCog className="w-4 h-4 text-[#6B1F2E] dark:text-[#FF7F6B]" />
+                <span>
+                  Lộ trình nối tiếp ({sequentialLines.length} dịch vụ) &amp;
+                  Phân công từng dòng
+                </span>
+              </div>
+              <span className="text-[11px] text-zinc-500">
+                Bấm ↑ / ↓ để đổi dịch vụ làm trước
+              </span>
+            </div>
+
+            <div className="space-y-2">
+              {sequentialLines.map((line, idx) => (
+                <div
+                  key={line.serviceId}
+                  className={`p-3 rounded-xl border bg-white dark:bg-card space-y-2 ${
+                    line.error
+                      ? "border-rose-300 dark:border-rose-800 bg-rose-50/40 dark:bg-rose-950/20"
+                      : "border-zinc-200/80 dark:border-border"
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="w-5 h-5 rounded-md bg-[#6B1F2E] text-white dark:bg-[#FF7F6B] dark:text-zinc-950 text-[10px] font-extrabold inline-flex items-center justify-center shrink-0">
+                        {idx + 1}
+                      </span>
+                      <span className="font-bold text-xs text-zinc-900 dark:text-foreground truncate">
+                        {line.serviceName}
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-muted text-[10px] font-bold text-zinc-600 dark:text-zinc-300 shrink-0">
+                        {line.category === "vet" ? "Bác sĩ" : "NVCS"} •{" "}
+                        {line.durationMinutes}p
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      {line.startTime && line.endTime && (
+                        <span className="font-mono text-[11px] font-extrabold text-[#6B1F2E] dark:text-[#FF7F6B]">
+                          {line.startTime} – {line.endTime}
+                        </span>
+                      )}
+                      {onMoveService && (
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => onMoveService(line.serviceId, "up")}
+                            title="Làm dịch vụ này trước"
+                            className="p-1 rounded-md border border-zinc-200 dark:border-border hover:bg-zinc-100 dark:hover:bg-muted disabled:opacity-35 cursor-pointer"
+                          >
+                            <ArrowUp className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === sequentialLines.length - 1}
+                            onClick={() =>
+                              onMoveService(line.serviceId, "down")
+                            }
+                            title="Làm dịch vụ này sau"
+                            className="p-1 rounded-md border border-zinc-200 dark:border-border hover:bg-zinc-100 dark:hover:bg-muted disabled:opacity-35 cursor-pointer"
+                          >
+                            <ArrowDown className="w-3 h-3" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                    <select
+                      value={line.preferredStaffId}
+                      onChange={(e) =>
+                        onSelectStaffForService?.(
+                          line.serviceId,
+                          e.target.value
+                        )
+                      }
+                      disabled={line.availableStaffPool.length === 0}
+                      className="flex-1 h-8 px-2.5 rounded-lg text-xs font-semibold border border-zinc-200 dark:border-border bg-zinc-50 dark:bg-muted disabled:opacity-60"
+                    >
+                      {line.availableStaffPool.length === 0 ? (
+                        <option value="">
+                          Hết {line.category === "vet" ? "Bác sĩ" : "NVCS"} rảnh
+                          khung này
+                        </option>
+                      ) : (
+                        <>
+                          <option value="">
+                            Tự gán miễn phí
+                            {line.autoAssignedStaff
+                              ? ` — ${line.autoAssignedStaff.name}`
+                              : ""}
+                          </option>
+                          {line.availableStaffPool.map((st) => (
+                            <option key={st.id} value={st.id}>
+                              Đích danh (+10%): {st.name}
+                            </option>
+                          ))}
+                        </>
+                      )}
+                    </select>
+
+                    <span className="text-xs font-extrabold font-mono text-zinc-800 dark:text-foreground shrink-0 text-right">
+                      {line.finalPrice.toLocaleString("vi-VN")}đ
+                      {line.preferredStaffSurcharge > 0 && (
+                        <span className="ml-1 text-[10px] text-amber-600 dark:text-amber-400">
+                          (+10%)
+                        </span>
+                      )}
+                    </span>
+                  </div>
+
+                  {line.error && (
+                    <p className="text-[11px] text-rose-600 dark:text-rose-400 font-semibold flex items-start gap-1">
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                      <span>{line.error}</span>
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {sequentialLines.length <= 1 && sequentialError && (
+          <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900 text-xs text-rose-700 dark:text-rose-300 font-semibold flex items-start gap-1.5">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{sequentialError}</span>
+          </div>
+        )}
 
         {/* Lưới khung giờ (Khóa 12:00 Nghỉ trưa) */}
         <div className="space-y-1.5">
-          <div className="flex items-center justify-between text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs">
             <span className="font-bold text-zinc-700 dark:text-zinc-300">
               Chọn khung giờ (08:00 – 17:00 • Nghỉ trưa cố định 12:00–13:00)
             </span>
+            {isAfterClinicHoursWalkIn && (
+              <span className="px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-[10px] font-bold text-amber-700 dark:text-amber-300">
+                Ngoài giờ 17:00 — Đang mở khung giờ hôm nay để ghi nhận ca tại quầy
+              </span>
+            )}
           </div>
 
           {timeSlots.length === 0 ? (
             <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900 text-xs text-rose-700 dark:text-rose-300">
-              Ngày này phòng khám tạm đóng cửa / khử khuẩn định kỳ. Vui lòng chọn
-              ngày khác.
+              {dateValidationError
+                ? "Ngày này phòng khám tạm đóng cửa / khử khuẩn định kỳ. Vui lòng chọn ngày khác."
+                : "Tất cả khung giờ trong ngày này đã hết nhân sự rảnh phù hợp. Vui lòng chọn ngày khác."}
             </div>
           ) : (
-            <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
-              {timeSlots
-                .filter((s) => {
-                  const hr = parseInt(s.time.split(":")[0], 10);
-                  return hr >= 8 && hr <= 17;
-                })
-                .map((slot) => {
-                  const isLunch = slot.time === "12:00";
-                  const isSelected = selectedTimeSlot === slot.time && !slot.disabled;
-                  return (
-                    <button
-                      key={slot.time}
-                      type="button"
-                      disabled={slot.disabled}
-                      title={slot.reasonVi}
-                      onClick={() => onSelectTimeSlot(slot.time)}
-                      className={`py-2 px-2 rounded-xl border text-xs font-bold transition-all flex flex-col items-center justify-center gap-0.5 ${
-                        isLunch
-                          ? "bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-900 text-amber-700 dark:text-amber-400 cursor-not-allowed opacity-85"
-                          : slot.disabled
-                          ? "bg-zinc-100 dark:bg-muted/40 border-zinc-200/70 dark:border-border text-zinc-400 cursor-not-allowed line-through"
-                          : isSelected
-                          ? "bg-[#6B1F2E] text-white border-[#6B1F2E] dark:bg-[#FF7F6B] dark:text-zinc-950 dark:border-[#FF7F6B] shadow-sm cursor-pointer"
-                          : "bg-white dark:bg-card border-zinc-200 dark:border-border text-zinc-800 dark:text-foreground hover:border-[#6B1F2E]/50 cursor-pointer"
-                      }`}
-                    >
-                      <span>{slot.time}</span>
-                      {isLunch ? (
-                        <span className="text-[9px] font-extrabold inline-flex items-center gap-0.5">
-                          <Coffee className="w-2.5 h-2.5" /> Nghỉ trưa
-                        </span>
-                      ) : slot.disabled ? (
-                        <span className="text-[9px] font-semibold no-underline">
-                          {slot.reasonVi || (slot.isFull ? "Hết chỗ" : "Đã qua")}
-                        </span>
-                      ) : (
-                        <span
-                          className={`text-[9px] ${
-                            isSelected ? "opacity-85" : "text-emerald-600 dark:text-emerald-400"
-                          }`}
-                        >
-                          Còn {Math.max(0, slot.capacity - slot.bookedCount)} chỗ
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-            </div>
+            <>
+              {!timeSlots.some((s) => !s.disabled) && (
+                <div className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 text-xs text-amber-800 dark:text-amber-300 font-semibold">
+                  Không còn khung giờ nào có nhân sự rảnh trong ngày này. Vui lòng
+                  chọn ngày khác hoặc đổi dịch vụ.
+                </div>
+              )}
+              <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
+                {timeSlots
+                  .filter((s) => {
+                    const hr = parseInt(s.time.split(":")[0], 10);
+                    return hr >= 8 && hr <= 17;
+                  })
+                  .map((slot) => {
+                    const isLunch = slot.time === "12:00";
+                    const isSelected =
+                      selectedTimeSlot === slot.time && !slot.disabled;
+                    return (
+                      <button
+                        key={slot.time}
+                        type="button"
+                        disabled={slot.disabled}
+                        title={slot.reasonVi}
+                        onClick={() => onSelectTimeSlot(slot.time)}
+                        className={`py-2 px-2 rounded-xl border text-xs font-bold transition-all flex flex-col items-center justify-center gap-0.5 ${
+                          isLunch
+                            ? "bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-900 text-amber-700 dark:text-amber-400 cursor-not-allowed opacity-85"
+                            : slot.disabled
+                            ? "bg-zinc-100 dark:bg-muted/40 border-zinc-200/70 dark:border-border text-zinc-400 cursor-not-allowed line-through"
+                            : isSelected
+                            ? "bg-[#6B1F2E] text-white border-[#6B1F2E] dark:bg-[#FF7F6B] dark:text-zinc-950 dark:border-[#FF7F6B] shadow-sm cursor-pointer"
+                            : "bg-white dark:bg-card border-zinc-200 dark:border-border text-zinc-800 dark:text-foreground hover:border-[#6B1F2E]/50 cursor-pointer"
+                        }`}
+                      >
+                        <span>{slot.time}</span>
+                        {isLunch ? (
+                          <span className="text-[9px] font-extrabold inline-flex items-center gap-0.5">
+                            <Coffee className="w-2.5 h-2.5" /> Nghỉ trưa
+                          </span>
+                        ) : slot.disabled ? (
+                          <span className="text-[9px] font-semibold no-underline">
+                            {slot.reasonVi || (slot.isFull ? "Hết chỗ" : "Đã qua")}
+                          </span>
+                        ) : (
+                          <span
+                            className={`text-[9px] ${
+                              isSelected
+                                ? "opacity-85"
+                                : "text-emerald-600 dark:text-emerald-400"
+                            }`}
+                          >
+                            {freeStaffLabelsBySlot[slot.time] ||
+                              `Còn ${Math.max(0, slot.capacity - slot.bookedCount)} chỗ`}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+              </div>
+            </>
           )}
         </div>
       </section>

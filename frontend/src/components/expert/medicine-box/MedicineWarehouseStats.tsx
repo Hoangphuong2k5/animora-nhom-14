@@ -70,7 +70,7 @@ export function MedicineWarehouseStats({
           {stats.lowWarehouseCount}
         </div>
         <div className="text-[10px] text-rose-600/80 dark:text-rose-300/80">
-          Chặn xuất âm nếu không đủ tồn • Cần báo QL nhập PO
+          Chặn xuất âm nếu không đủ hàng • Cần báo QL nhập hàng
         </div>
       </div>
 

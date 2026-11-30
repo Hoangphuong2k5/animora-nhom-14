@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { Calendar, X } from 'lucide-react';
+import { Calendar, Lock, X } from 'lucide-react';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import {
   Select,
@@ -17,62 +17,12 @@ import {
   formatWeightNumber,
   translateSpecies,
 } from '@/data/petProfilesData';
-
-const EDIT_SPECIES_OPTIONS: PetSpecies[] = [
-  'Mèo',
-  'Chó',
-  'Thỏ',
-  'Hamster',
-  'Chim',
-  'Bò sát',
-  'Khác',
-];
-
-function toIsoDateValue(raw?: string): string {
-  if (!raw) return '';
-  const trimmed = raw.trim();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
-  const dmy = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(trimmed);
-  if (dmy) return `${dmy[3]}-${dmy[2]}-${dmy[1]}`;
-  return '';
-}
-
-function computeAgeLabels(
-  birthDateIso: string,
-  fallbackVi: string,
-  fallbackEn?: string
-): { age: string; ageEn: string } {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(birthDateIso)) {
-    return { age: fallbackVi, ageEn: fallbackEn || fallbackVi };
-  }
-  const dob = new Date(`${birthDateIso}T00:00:00`);
-  if (Number.isNaN(dob.getTime())) {
-    return { age: fallbackVi, ageEn: fallbackEn || fallbackVi };
-  }
-  const now = new Date();
-  const months =
-    (now.getFullYear() - dob.getFullYear()) * 12 +
-    (now.getMonth() - dob.getMonth());
-  if (months < 1) {
-    return { age: 'Dưới 1 tháng', ageEn: 'Under 1 month' };
-  }
-  if (months < 12) {
-    return { age: `${months} tháng`, ageEn: `${months} months` };
-  }
-  const years = Math.floor(months / 12);
-  const remMonths = months % 12;
-  if (remMonths >= 6 && years < 3) {
-    const halfYears = years + 0.5;
-    return {
-      age: `${halfYears} tuổi`,
-      ageEn: `${halfYears} years old`,
-    };
-  }
-  return {
-    age: `${years} tuổi`,
-    ageEn: years === 1 ? '1 year old' : `${years} years old`,
-  };
-}
+import {
+  STANDARD_PET_SPECIES,
+  computeAgeLabels,
+  normalizePetSpecies,
+  toIsoDateValue,
+} from '../petFormShared';
 
 interface EditPetModalProps {
   open: boolean;
@@ -93,8 +43,11 @@ function EditPetFormInner({
   onCancel: () => void;
   onSaveEditPet: (updatedPet: PetProfileEntity) => void;
 }) {
+  const isMedicalLocked = Boolean(activePet.medicalLocked);
   const [editName, setEditName] = useState(activePet.name);
-  const [editSpecies, setEditSpecies] = useState<PetSpecies>(activePet.species);
+  const [editSpecies, setEditSpecies] = useState<PetSpecies>(() =>
+    normalizePetSpecies(activePet.species)
+  );
   const [editGender, setEditGender] = useState<Gender>(activePet.gender);
   const [editBreed, setEditBreed] = useState(
     lang === 'en' && activePet.breedEn ? activePet.breedEn : activePet.breed
@@ -110,7 +63,7 @@ function EditPetFormInner({
       ? activePet.allergiesEn
       : activePet.allergies
   );
-  const [editMicrochip, setEditMicrochip] = useState(activePet.microchip);
+  const [editBehavior, setEditBehavior] = useState(activePet.specialBehavior || '');
   const [editNextCheckupDate, setEditNextCheckupDate] = useState(
     toIsoDateValue(activePet.nextCheckupDate)
   );
@@ -132,7 +85,9 @@ function EditPetFormInner({
     const trimmedAllergies = editAllergies.trim();
     const cleanedWeight = editWeightStr.replace(/\s*kg$/i, '').trim();
     const parsedWeight = parseFloat(cleanedWeight.replace(',', '.'));
-    const nextWeight = cleanedWeight
+    const nextWeight = isMedicalLocked
+      ? activePet.weight
+      : cleanedWeight
       ? Number.isFinite(parsedWeight)
         ? `${formatWeightNumber(parsedWeight, lang)} kg`
         : `${cleanedWeight} kg`
@@ -149,18 +104,20 @@ function EditPetFormInner({
       age: nextAges.age,
       ageEn: nextAges.ageEn,
       weight: nextWeight,
-      allergies:
-        lang === 'vi'
-          ? trimmedAllergies || 'Không có'
-          : activePet.allergies || 'Không có',
-      allergiesEn:
-        lang === 'en'
-          ? trimmedAllergies || 'None'
-          : trimmedAllergies || 'None',
-      microchip: editMicrochip.trim() || activePet.microchip,
+      allergies: isMedicalLocked
+        ? activePet.allergies
+        : lang === 'vi'
+        ? trimmedAllergies || 'Không có'
+        : activePet.allergies || 'Không có',
+      allergiesEn: isMedicalLocked
+        ? activePet.allergiesEn
+        : trimmedAllergies || 'None',
+      specialBehavior: isMedicalLocked
+        ? activePet.specialBehavior
+        : editBehavior.trim() || undefined,
       note: editNote.trim() || undefined,
       nextCheckupDate: editNextCheckupDate || activePet.nextCheckupDate,
-      neutered: editNeutered,
+      neutered: isMedicalLocked ? activePet.neutered : editNeutered,
     };
 
     onSaveEditPet(updated);
@@ -168,6 +125,19 @@ function EditPetFormInner({
 
   return (
     <form onSubmit={handleSubmit} className="space-y-3.5">
+      {isMedicalLocked && (
+        <div
+          data-testid="medical-locked-edit-banner"
+          className="p-3 rounded-2xl border border-amber-300 bg-amber-50 dark:bg-amber-950/30 text-amber-900 dark:text-amber-100 text-xs flex items-start gap-2"
+        >
+          <Lock className="w-4 h-4 shrink-0 mt-0.5" />
+          <span>
+            {lang === 'vi'
+              ? '4 trường y tế (Cân nặng, Dị ứng, Hành vi & Triệt sản) đã được Bác sĩ khóa sau lần khám. Để bổ sung thay đổi mới, vui lòng dùng khung "Ghi chú bổ sung gửi Bác sĩ".'
+              : '4 medical fields (Weight, Allergies, Behavior & Neutered) are locked by your Vet. Use "Supplementary Notes for Vet" to add updates.'}
+          </span>
+        </div>
+      )}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div className="space-y-1">
           <label
@@ -199,7 +169,7 @@ function EditPetFormInner({
               <SelectValue />
             </SelectTrigger>
             <SelectContent className="bg-[var(--surface)] border-[var(--border)] text-[var(--text)]">
-              {EDIT_SPECIES_OPTIONS.map((sp) => (
+              {STANDARD_PET_SPECIES.map((sp) => (
                 <SelectItem key={sp} value={sp}>
                   {translateSpecies(sp, lang)}
                 </SelectItem>
@@ -292,19 +262,21 @@ function EditPetFormInner({
         </div>
         <div className="space-y-1">
           <label
-            className="text-[13px] font-bold block"
+            className="text-[13px] font-bold flex items-center gap-1.5"
             style={{ color: 'var(--text)' }}
           >
-            {lang === 'vi' ? 'Cân nặng' : 'Weight'}
+            <span>{lang === 'vi' ? 'Cân nặng' : 'Weight'}</span>
+            {isMedicalLocked && <Lock className="w-3 h-3 text-amber-600" />}
           </label>
           <div className="relative">
             <input
               type="text"
               inputMode="decimal"
+              disabled={isMedicalLocked}
               value={editWeightStr}
               onChange={(e) => setEditWeightStr(e.target.value.replace(/\s*kg$/i, ''))}
               placeholder="3.8"
-              className="form-input w-full pr-10"
+              className="form-input w-full pr-10 disabled:opacity-60 disabled:cursor-not-allowed"
             />
             <span
               className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[13px] font-semibold pointer-events-none"
@@ -319,30 +291,35 @@ function EditPetFormInner({
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div className="space-y-1">
           <label
-            className="text-[13px] font-bold block"
+            className="text-[13px] font-bold flex items-center gap-1.5"
             style={{ color: 'var(--text)' }}
           >
-            {lang === 'vi' ? 'Mã vi mạch' : 'Microchip'}
+            <span>{lang === 'vi' ? 'Hành vi & lưu ý' : 'Behavior & safety'}</span>
+            {isMedicalLocked && <Lock className="w-3 h-3 text-amber-600" />}
           </label>
           <input
             type="text"
-            value={editMicrochip}
-            onChange={(e) => setEditMicrochip(e.target.value)}
-            className="form-input w-full"
+            disabled={isMedicalLocked}
+            value={editBehavior}
+            onChange={(e) => setEditBehavior(e.target.value)}
+            placeholder={lang === 'vi' ? 'Chưa ghi nhận' : 'None recorded'}
+            className="form-input w-full disabled:opacity-60 disabled:cursor-not-allowed"
           />
         </div>
         <div className="space-y-1">
           <label
-            className="text-[13px] font-bold block"
+            className="text-[13px] font-bold flex items-center gap-1.5"
             style={{ color: 'var(--text)' }}
           >
-            {lang === 'vi' ? 'Dị ứng' : 'Allergies'}
+            <span>{lang === 'vi' ? 'Dị ứng' : 'Allergies'}</span>
+            {isMedicalLocked && <Lock className="w-3 h-3 text-amber-600" />}
           </label>
           <input
             type="text"
+            disabled={isMedicalLocked}
             value={editAllergies}
             onChange={(e) => setEditAllergies(e.target.value)}
-            className="form-input w-full"
+            className="form-input w-full disabled:opacity-60 disabled:cursor-not-allowed"
           />
         </div>
       </div>
@@ -429,14 +406,23 @@ function EditPetFormInner({
         </p>
       </div>
 
-      <label className="inline-flex items-center gap-2 pt-1 cursor-pointer select-none">
+      <label
+        className={[
+          'inline-flex items-center gap-2 pt-1 select-none',
+          isMedicalLocked ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer',
+        ].join(' ')}
+      >
         <Checkbox
+          disabled={isMedicalLocked}
           checked={editNeutered}
-          onCheckedChange={(checked) => setEditNeutered(Boolean(checked))}
+          onCheckedChange={(checked) => {
+            if (!isMedicalLocked) setEditNeutered(Boolean(checked));
+          }}
           className="cursor-pointer data-checked:bg-(--primary) data-checked:border-(--primary) data-checked:text-(--on-primary)"
         />
-        <span className="text-[14px] font-bold" style={{ color: 'var(--text)' }}>
-          {lang === 'vi' ? 'Đã triệt sản' : 'Neutered'}
+        <span className="text-[14px] font-bold inline-flex items-center gap-1.5" style={{ color: 'var(--text)' }}>
+          <span>{lang === 'vi' ? 'Đã triệt sản' : 'Neutered'}</span>
+          {isMedicalLocked && <Lock className="w-3 h-3 text-amber-600" />}
         </span>
       </label>
 

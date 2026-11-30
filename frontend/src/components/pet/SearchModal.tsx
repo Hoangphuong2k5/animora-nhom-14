@@ -8,6 +8,7 @@ import {
   ArrowRight,
 } from 'lucide-react';
 import { Product, Language, PageId } from '@/types';
+import { isPublicShopProduct } from '@/data/shopData';
 import { translations } from '@/data/translations';
 import {
   Command,
@@ -43,9 +44,10 @@ export const SearchModal = ({
   const matchingProducts = trimmed
     ? products.filter(
         (prod) =>
-          prod.name.toLowerCase().includes(trimmed) ||
-          prod.category.toLowerCase().includes(trimmed) ||
-          prod.description.toLowerCase().includes(trimmed)
+          isPublicShopProduct(prod) &&
+          (prod.name.toLowerCase().includes(trimmed) ||
+            prod.category.toLowerCase().includes(trimmed) ||
+            prod.description.toLowerCase().includes(trimmed))
       )
     : [];
 

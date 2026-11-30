@@ -150,13 +150,13 @@ export function useAdminBookings() {
   const handleConfirmCancel = () => {
     if (!selectedBooking) return;
     const price = selectedBooking.price || 300000;
-    const fee = applyHalfFee ? Math.round(price * 0.5) : 0;
+    const fee = applyHalfFee ? Math.round(price * 0.3) : 0;
 
     handleUpdateStatus(selectedBooking.id, "Đã hủy", {
       cancelReason:
         cancelReason ||
         (applyHalfFee
-          ? "Hủy sát giờ hẹn (dưới 3h) - Áp dụng phạt 50%"
+          ? "Hủy sát giờ hẹn (dưới 3h) - Áp dụng phạt 30%"
           : "Khách yêu cầu hủy"),
       cancellationFee: fee,
     });

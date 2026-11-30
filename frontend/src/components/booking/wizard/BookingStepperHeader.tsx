@@ -1,5 +1,5 @@
 import React from 'react';
-import { Check } from 'lucide-react';
+import { CalendarDays, Check, ShieldCheck, UserRound } from 'lucide-react';
 import { Language } from '@/types';
 
 interface BookingStepperHeaderProps {
@@ -14,97 +14,108 @@ export const BookingStepperHeader = ({
   onGoToStep,
 }: BookingStepperHeaderProps) => {
   const isVi = lang === 'vi';
-  const stepTitles = {
-    1: isVi ? 'Dịch vụ & thời gian' : 'Service & time',
-    2: isVi ? 'Thông tin liên hệ' : 'Your details',
-    3: isVi ? 'Xác nhận' : 'Review & confirm',
-  };
+  const steps = [
+    {
+      step: 1 as const,
+      titleVi: 'Lịch hẹn & Dịch vụ',
+      titleEn: 'Service & Time',
+      subVi: 'Bé · Gói · Giờ',
+      subEn: 'Pet · Service · Slot',
+      Icon: CalendarDays,
+    },
+    {
+      step: 2 as const,
+      titleVi: 'Thông tin liên hệ',
+      titleEn: 'Your Details',
+      subVi: 'Chủ nuôi · Ghi chú',
+      subEn: 'Owner · Notes',
+      Icon: UserRound,
+    },
+    {
+      step: 3 as const,
+      titleVi: 'Xác nhận & Thanh toán',
+      titleEn: 'Review & Pay',
+      subVi: 'Kiểm tra · Hoàn tất',
+      subEn: 'Review · Submit',
+      Icon: ShieldCheck,
+    },
+  ];
 
   return (
-    <div className="mb-8">
-      <div className="flex sm:hidden items-center justify-between mb-3">
-        <span
-          className="text-xs font-extrabold uppercase tracking-wider px-3 py-1 rounded-full"
-          style={{
-            backgroundColor: 'var(--surface-2)',
-            color: 'var(--primary)',
-          }}
-        >
-          {isVi ? `Bước ${currentStep}/3` : `Step ${currentStep}/3`}
-        </span>
-        <span className="text-sm font-bold" style={{ color: 'var(--primary)' }}>
-          {stepTitles[currentStep]}
-        </span>
-      </div>
-
+    <div className="mb-6">
       <ol
         aria-label={isVi ? 'Các bước đặt lịch' : 'Booking steps'}
-        className="relative grid grid-cols-3 items-start"
+        className="grid grid-cols-3 gap-2 sm:gap-3"
       >
-        <div
-          aria-hidden="true"
-          className="absolute top-[20px] left-[16.66%] right-[16.66%] -translate-y-1/2 h-[2px]"
-          style={{ backgroundColor: 'var(--border)' }}
-        />
-        <div
-          aria-hidden="true"
-          className="absolute top-[20px] left-[16.66%] -translate-y-1/2 h-[2px] transition-all duration-300"
-          style={{
-            backgroundColor: 'var(--primary)',
-            width:
-              currentStep === 1 ? '0%' : currentStep === 2 ? '33.33%' : '66.66%',
-          }}
-        />
-
-        {[
-          { step: 1 as const, labelVi: '1 Dịch vụ', labelEn: '1 Service' },
-          { step: 2 as const, labelVi: '2 Thông tin', labelEn: '2 Details' },
-          { step: 3 as const, labelVi: '3 Xác nhận', labelEn: '3 Confirm' },
-        ].map((item) => {
-          const isCurrent = currentStep === item.step;
-          const isFinished = currentStep > item.step;
-          const canClick = item.step < currentStep;
+        {steps.map(({ step, titleVi, titleEn, subVi, subEn, Icon }) => {
+          const isCurrent = currentStep === step;
+          const isFinished = currentStep > step;
+          const canClick = step < currentStep;
 
           return (
-            <li key={item.step} className="relative z-10 flex flex-col items-center">
+            <li key={step}>
               <button
                 type="button"
                 disabled={!canClick && !isCurrent}
                 aria-current={isCurrent ? 'step' : undefined}
-                data-testid={`stepper-circle-${item.step}`}
+                data-testid={`stepper-circle-${step}`}
                 onClick={() => {
-                  if (canClick) onGoToStep(item.step);
+                  if (canClick) onGoToStep(step);
                 }}
-                className={`w-[40px] h-[40px] rounded-full flex items-center justify-center font-heading text-base font-extrabold transition-all focus-visible:outline-2 focus-visible:outline-[#FF7F6B] focus-visible:outline-offset-2 ${
-                  canClick ? 'cursor-pointer' : 'cursor-default'
+                className={`w-full rounded-2xl border px-2.5 sm:px-3.5 py-2.5 flex items-center gap-2.5 text-left transition-all focus-visible:outline-2 focus-visible:outline-[#FF7F6B] focus-visible:outline-offset-2 ${
+                  canClick ? 'cursor-pointer hover:opacity-90' : 'cursor-default'
                 }`}
                 style={{
-                  backgroundColor:
-                    isCurrent || isFinished ? 'var(--primary)' : 'var(--surface)',
-                  color:
-                    isCurrent || isFinished
-                      ? 'var(--on-primary)'
-                      : 'var(--text-muted)',
-                  border:
-                    isCurrent || isFinished
-                      ? '2px solid var(--primary)'
-                      : '2px solid var(--border)',
+                  backgroundColor: isCurrent
+                    ? 'var(--surface-2)'
+                    : isFinished
+                    ? 'color-mix(in srgb, var(--primary) 6%, var(--bg))'
+                    : 'var(--bg)',
+                  borderColor: isCurrent
+                    ? 'var(--primary)'
+                    : isFinished
+                    ? 'color-mix(in srgb, var(--primary) 35%, var(--border))'
+                    : 'var(--border)',
+                  borderWidth: isCurrent ? 2 : 1,
                 }}
               >
-                {isFinished ? (
-                  <Check className="w-5 h-5 stroke-[2.5]" />
-                ) : (
-                  item.step
-                )}
+                <span
+                  className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0 transition-colors"
+                  style={{
+                    backgroundColor:
+                      isCurrent || isFinished ? 'var(--primary)' : 'var(--surface-2)',
+                    color:
+                      isCurrent || isFinished
+                        ? 'var(--on-primary)'
+                        : 'var(--text-muted)',
+                  }}
+                >
+                  {isFinished ? (
+                    <Check className="w-4 h-4 stroke-[2.75]" />
+                  ) : (
+                    <Icon className="w-4 h-4" />
+                  )}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span
+                    className="block text-[11px] sm:text-xs font-extrabold leading-tight truncate"
+                    style={{
+                      color:
+                        isCurrent || isFinished
+                          ? 'var(--primary)'
+                          : 'var(--text-muted)',
+                    }}
+                  >
+                    {step}. {isVi ? titleVi : titleEn}
+                  </span>
+                  <span
+                    className="hidden sm:block text-[10.5px] font-medium truncate mt-0.5"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    {isVi ? subVi : subEn}
+                  </span>
+                </span>
               </button>
-              <span
-                className="mt-2 text-xs sm:text-[13px] font-bold text-center whitespace-nowrap"
-                style={{
-                  color: isCurrent ? 'var(--primary)' : 'var(--text-muted)',
-                }}
-              >
-                {isVi ? item.labelVi : item.labelEn}
-              </span>
             </li>
           );
         })}
@@ -112,4 +123,3 @@ export const BookingStepperHeader = ({
     </div>
   );
 };
-

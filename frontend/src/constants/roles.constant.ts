@@ -52,6 +52,26 @@ export const ROLE_PROTECTED_ROUTES: readonly RoutePermissionRule[] = [
     allowedRoles: [ROLES.RECEPTIONIST],
   },
   {
+    prefix: "/dat-lich",
+    allowedRoles: [ROLES.USER, ROLES.RECEPTIONIST],
+  },
+  {
+    prefix: "/tai-khoan",
+    allowedRoles: [ROLES.USER],
+  },
+  {
+    prefix: "/account",
+    allowedRoles: [ROLES.USER],
+  },
+  {
+    prefix: "/ho-so-thu-cung",
+    allowedRoles: [ROLES.USER],
+  },
+  {
+    prefix: "/lich-hen",
+    allowedRoles: [ROLES.USER],
+  },
+  {
     prefix: "/profile",
     allowedRoles: [ROLES.USER],
   },

@@ -42,11 +42,11 @@ test('Seeded 6 pets have varied histories: many records, zero records, overdue i
   assert.equal(hatDeReminder.state, 'up_to_date');
   assert.equal(hasPetDueSoonOrOverdue(hatDeRecords), false);
 
-  // Pet 5 (Rio): completed records only, nothing due within 60 days -> up_to_date
-  const rioRecords = INITIAL_CARE_RECORDS.filter((r) => r.pet === 'pet-5');
-  assert.ok(rioRecords.length > 0);
-  const rioReminder = getNearestReminderForPet(rioRecords, 'vi');
-  assert.equal(rioReminder.state, 'up_to_date');
+  // Pet 5 (Mây Trắng): completed records only, nothing due within 60 days -> up_to_date
+  const mayTrangRecords = INITIAL_CARE_RECORDS.filter((r) => r.pet === 'pet-5');
+  assert.ok(mayTrangRecords.length > 0);
+  const mayTrangReminder = getNearestReminderForPet(mayTrangRecords, 'vi');
+  assert.equal(mayTrangReminder.state, 'up_to_date');
 });
 
 test('getCareRecordStatusBadge returns type-specific done labels and accurate upcoming/overdue pills', () => {

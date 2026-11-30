@@ -1,410 +1,303 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
-  Settings,
-  Scissors,
-  ShieldAlert,
-  Sliders,
-  CheckCircle2,
-  Save,
-  Clock,
-  Sparkles,
-  Phone,
-  Mail,
-  MapPin,
   Building,
-  KeyRound,
-  Shield,
+  CreditCard,
+  Download,
+  FileSearch,
+  Percent,
+  Plus,
+  Scale,
+  Settings,
+  ShieldCheck,
 } from "lucide-react";
 import { toast } from "sonner";
-import { SERVICE_PAYMENT_SETTINGS_KEY } from "@/data/servicesData";
-import { safeGetStorage, safeSetStorage } from "@/utils/cartLogic";
+import { ServiceConfigTab } from "@/components/manager/bookings/ServiceConfigTab";
 import {
-  Table,
-  TableHeader,
-  TableBody,
-  TableRow,
-  TableHead,
-  TableCell,
-} from "@/components/ui/table";
-import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
-import { Switch } from "@/components/ui/switch";
-import { Badge } from "@/components/ui/badge";
-
-interface ServiceSettingItem {
-  id: string;
-  serviceId?: "checkup" | "spa" | "training" | "dental";
-  name: string;
-  category: string;
-  price: number;
-  durationMinutes: number;
-  allowPayLater: boolean;
-}
-
-interface CancellationTier {
-  id: string;
-  timeframe: string;
-  feePercent: number;
-  description: string;
-}
-
-const INITIAL_SERVICE_SETTINGS: ServiceSettingItem[] = [
-  {
-    id: "svc-1",
-    serviceId: "spa",
-    name: "Spa & tắm (Spa Cắt Tỉa Lông & Tắm Thảo Dược)",
-    category: "Spa & Grooming",
-    price: 490000,
-    durationMinutes: 90,
-    allowPayLater: true,
-  },
-  {
-    id: "svc-2",
-    serviceId: "checkup",
-    name: "Khám tổng quát & Siêu âm",
-    category: "Khám bệnh",
-    price: 590000,
-    durationMinutes: 45,
-    allowPayLater: true,
-  },
-  {
-    id: "svc-3",
-    serviceId: "training",
-    name: "Huấn luyện hành vi tích cực",
-    category: "Huấn luyện",
-    price: 690000,
-    durationMinutes: 60,
-    allowPayLater: true,
-  },
-  {
-    id: "svc-4",
-    serviceId: "dental",
-    name: "Nha khoa & Chăm sóc Thú nhỏ",
-    category: "Nha khoa",
-    price: 550000,
-    durationMinutes: 50,
-    allowPayLater: false, // Bắt buộc trả trước giữ chỗ máy móc
-  },
-];
-
-const INITIAL_CANCELLATION_TIERS: CancellationTier[] = [
-  {
-    id: "tier-1",
-    timeframe: "Hủy trước giờ hẹn (Thanh toán trước)",
-    feePercent: 0,
-    description: "Miễn phí 100%. Toàn bộ số tiền khách đã trả trước được hoàn lại về phương thức thanh toán ban đầu.",
-  },
-  {
-    id: "tier-2",
-    timeframe: "Hủy trước giờ hẹn (Thanh toán sau tại quầy)",
-    feePercent: 0,
-    description: "Miễn phí 100%. Khách chủ động hủy lịch trực tuyến trên hệ thống, không phát sinh bất kỳ khoản phí nào.",
-  },
-  {
-    id: "tier-3",
-    timeframe: "Quá giờ hẹn chưa thực hiện",
-    feePercent: 0,
-    description: "Quản lý liên hệ hỗ trợ điều phối đổi lịch mới hoặc hủy theo yêu cầu của khách hàng.",
-  },
-];
+  SettingsKpiStrip,
+  type SettingsTabId,
+} from "@/components/admin/settings/SettingsKpiStrip";
+import { OperationalPoliciesTab } from "@/components/admin/settings/OperationalPoliciesTab";
+import { PaymentPayosTab } from "@/components/admin/settings/PaymentPayosTab";
+import { ClinicContactTab } from "@/components/admin/settings/ClinicContactTab";
+import { SettingsAuditDrawer } from "@/components/admin/settings/SettingsAuditDrawer";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  SERVICE_PRICING_SYNC_EVENT,
+  readLiveServiceCatalog,
+  readManagerBookingAuditLogs,
+  type ServiceCatalogConfigItem,
+} from "@/utils/servicePricingSync";
+import {
+  DEFAULT_SYSTEM_SETTINGS,
+  SYSTEM_SETTINGS_SYNC_EVENT,
+  buildSystemSettingsCsv,
+  countCustomizedPolicyKeys,
+  readLiveSystemSettings,
+  readSystemSettingsAuditLogs,
+  type SystemSettingsAuditEntry,
+  type SystemSettingsSnapshot,
+} from "@/utils/systemSettingsPolicy";
+import { triggerTextDownload } from "@/utils/downloadFile";
+import { getTodayLocalIso } from "@/utils/dateFormat";
 
 export default function AdminSettingsPage() {
-  const [activeTab, setActiveTab] = useState<"services" | "cancellation" | "system">("services");
-  const [services, setServices] = useState<ServiceSettingItem[]>(INITIAL_SERVICE_SETTINGS);
-  const [tiers, setTiers] = useState<CancellationTier[]>(INITIAL_CANCELLATION_TIERS);
+  const [activeTab, setActiveTab] = useState<SettingsTabId>("services");
+  const [addServiceSignal, setAddServiceSignal] = useState(0);
+  const [bulkAdjustSignal, setBulkAdjustSignal] = useState(0);
+  const [isAuditOpen, setIsAuditOpen] = useState(false);
 
-  // System contact info
-  const [hotline, setHotline] = useState("0337 203 332");
-  const [supportEmail, setSupportEmail] = useState("support@animora.vn");
-  const [clinicAddress, setClinicAddress] = useState("Số 88 Nguyễn Gia Trí, Phường 25, Bình Thạnh, TP.HCM");
-  const [openingHours, setOpeningHours] = useState("08:00 - 20:00 (Tất cả các ngày trong tuần)");
+  const [services, setServices] = useState<ServiceCatalogConfigItem[]>([]);
+  const [settings, setSettings] = useState<SystemSettingsSnapshot>(
+    DEFAULT_SYSTEM_SETTINGS
+  );
+  const [settingsAuditLogs, setSettingsAuditLogs] = useState<
+    SystemSettingsAuditEntry[]
+  >([]);
+  const [serviceAuditLogs, setServiceAuditLogs] = useState<
+    SystemSettingsAuditEntry[]
+  >([]);
 
   useEffect(() => {
-    const saved = safeGetStorage<Record<string, "prepaid" | "postpaid">>(
-      SERVICE_PAYMENT_SETTINGS_KEY,
-      {}
-    );
-    if (saved && Object.keys(saved).length > 0) {
-      setServices((prev) =>
-        prev.map((s) => {
-          const timing = s.serviceId ? saved[s.serviceId] : undefined;
-          return timing ? { ...s, allowPayLater: timing === "postpaid" } : s;
-        })
-      );
-    }
+    const hydrate = () => {
+      setServices(readLiveServiceCatalog());
+      setSettings(readLiveSystemSettings());
+      setSettingsAuditLogs(readSystemSettingsAuditLogs());
+      const svcLogs: SystemSettingsAuditEntry[] = readManagerBookingAuditLogs()
+        .filter((l) => l.category === "service_price")
+        .map((l) => ({
+          id: l.id,
+          group: "service_price",
+          actionLabel: l.actionLabel,
+          actorName: l.actorName,
+          targetKey: l.targetCode,
+          beforeState: l.beforeState,
+          afterState: l.afterState,
+          reason: l.reason || "Admin điều chỉnh bảng giá dịch vụ",
+          createdAt: l.createdAt,
+        }));
+      setServiceAuditLogs(svcLogs);
+    };
+
+    queueMicrotask(hydrate);
+    window.addEventListener(SERVICE_PRICING_SYNC_EVENT, hydrate);
+    window.addEventListener(SYSTEM_SETTINGS_SYNC_EVENT, hydrate);
+    window.addEventListener("storage", hydrate);
+    return () => {
+      window.removeEventListener(SERVICE_PRICING_SYNC_EVENT, hydrate);
+      window.removeEventListener(SYSTEM_SETTINGS_SYNC_EVENT, hydrate);
+      window.removeEventListener("storage", hydrate);
+    };
   }, []);
 
-  const handleTogglePayLater = (serviceId: string, nextChecked: boolean) => {
-    setServices((prev) => {
-      const next = prev.map((s) =>
-        s.id === serviceId ? { ...s, allowPayLater: nextChecked } : s
-      );
-      const timingMap: Record<string, "prepaid" | "postpaid"> = {};
-      for (const item of next) {
-        if (item.serviceId) {
-          timingMap[item.serviceId] = item.allowPayLater ? "postpaid" : "prepaid";
-        }
-      }
-      safeSetStorage(SERVICE_PAYMENT_SETTINGS_KEY, timingMap);
-      return next;
-    });
-    toast.success("Đã cập nhật hình thức thanh toán (Trả trước / Trả sau) đồng bộ sang trang đặt lịch!");
-  };
+  const mergedAuditLogs = useMemo(() => {
+    const combined = [...settingsAuditLogs, ...serviceAuditLogs];
+    return combined.sort((a, b) =>
+      (b.createdAt || "").localeCompare(a.createdAt || "")
+    );
+  }, [settingsAuditLogs, serviceAuditLogs]);
 
-  const handleSavePolicy = () => {
-    toast.success("Đã lưu khung chính sách hủy lịch hẹn vào hệ sinh thái Animora!");
-  };
+  const kpiStats = useMemo(() => {
+    const totalServicesCount = services.length;
+    const activeServicesCount = services.filter((s) => s.active).length;
+    const vetServicesCount = services.filter((s) => s.category === "vet").length;
+    const spaServicesCount = services.filter((s) => s.category === "spa").length;
+    const customizedPolicyCount = countCustomizedPolicyKeys(settings.policies);
+    const enabledPaymentMethodsCount = [
+      settings.payment.payosQrEnabled,
+      settings.payment.bankTransferEnabled,
+      settings.payment.counterCashCodEnabled,
+    ].filter(Boolean).length;
 
-  const handleSaveContact = (e: React.FormEvent) => {
-    e.preventDefault();
-    toast.success("Đã cập nhật thông tin liên hệ hệ thống hiển thị trên website chính!");
+    return {
+      totalServicesCount,
+      activeServicesCount,
+      vetServicesCount,
+      spaServicesCount,
+      customizedPolicyCount,
+      enabledPaymentMethodsCount,
+    };
+  }, [services, settings]);
+
+  const handleExportSettingsCsv = () => {
+    const csv = buildSystemSettingsCsv(settings);
+    const filename = `animora_cau_hinh_he_thong_${getTodayLocalIso()}.csv`;
+    triggerTextDownload(filename, csv, "text/csv;charset=utf-8");
+    toast.success(`Đã xuất toàn bộ tham số cấu hình hệ thống ra file ${filename}`);
   };
 
   return (
     <Tabs
       value={activeTab}
       onValueChange={(val) => {
-        if (val) setActiveTab(val as "services" | "cancellation" | "system");
+        if (
+          val === "services" ||
+          val === "policies" ||
+          val === "payment" ||
+          val === "clinic"
+        ) {
+          setActiveTab(val);
+        }
       }}
-      className="gap-6 animate-fade-in pb-12"
+      className="space-y-6 animate-fade-in pb-12"
     >
-      {/* 1. Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-heading font-extrabold text-zinc-900 dark:text-foreground flex items-center gap-2.5">
-            <Settings className="w-6 h-6 text-[#6B1F2E] dark:text-[#FF7F6B]" />
-            Cài Đặt Hệ Thống, Dịch Vụ & Chính Sách
-          </h1>
+      {/* 1. Header chuẩn Portal 1 hàng không rớt dòng */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-2xl font-heading font-extrabold text-zinc-900 dark:text-foreground flex items-center gap-2.5">
+              <Settings className="w-6 h-6 shrink-0 text-[#6B1F2E] dark:text-[#FF7F6B]" />
+              <span>Cài Đặt Hệ Thống, Dịch Vụ &amp; Chính Sách</span>
+            </h1>
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#6B1F2E]/10 dark:bg-[#FF7F6B]/15 text-[#6B1F2E] dark:text-[#FF7F6B] border border-[#6B1F2E]/20 dark:border-[#FF7F6B]/30 whitespace-nowrap">
+              <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+              <span>Admin · Độc quyền Cấu hình</span>
+            </span>
+          </div>
           <p className="text-xs text-zinc-500 mt-1">
-            Cấu hình bật/tắt trả sau từng dịch vụ, khung phí hủy lịch và thông tin hiển thị toàn trang
+            Quản trị bảng giá dịch vụ 4 loài × hạng cân, 19 tham số chính sách vận hành, cổng thanh toán PayOS/Chuyển khoản và thông tin hiển thị toàn trang.
           </p>
         </div>
 
-        {/* Tab switchers */}
-        <TabsList className="h-auto! flex-wrap gap-1.5 bg-[#FBF6F7] dark:bg-muted/80 p-1 rounded-2xl self-start sm:self-auto">
+        <div className="flex flex-nowrap items-center gap-2 shrink-0 overflow-x-auto">
+          <button
+            type="button"
+            onClick={() => setIsAuditOpen(true)}
+            className="px-3.5 py-2.5 rounded-2xl border border-zinc-200 dark:border-border bg-white dark:bg-card hover:bg-zinc-50 dark:hover:bg-muted text-zinc-700 dark:text-foreground font-bold text-xs inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+          >
+            <FileSearch className="w-4 h-4 shrink-0 text-[#6B1F2E] dark:text-[#FF7F6B]" />
+            <span>Nhật ký ({mergedAuditLogs.length})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleExportSettingsCsv}
+            className="px-3.5 py-2.5 rounded-2xl border border-zinc-200 dark:border-border bg-white dark:bg-card hover:bg-zinc-50 dark:hover:bg-muted text-zinc-700 dark:text-foreground font-bold text-xs inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+          >
+            <Download className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+            <span>Xuất CSV</span>
+          </button>
+
+          {activeTab === "services" && (
+            <>
+              <button
+                type="button"
+                onClick={() => setBulkAdjustSignal((n) => n + 1)}
+                className="px-3.5 py-2.5 rounded-2xl border border-zinc-200 dark:border-border bg-white dark:bg-card hover:bg-zinc-50 dark:hover:bg-muted text-zinc-700 dark:text-foreground font-bold text-xs inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+              >
+                <Percent className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                <span>Chỉnh giá %</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setAddServiceSignal((n) => n + 1)}
+                className="px-4 py-2.5 rounded-2xl bg-[#6B1F2E] hover:bg-[#8C2B3E] text-white font-bold text-xs inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-md cursor-pointer transition-colors"
+              >
+                <Plus className="w-4 h-4 shrink-0" />
+                <span>Thêm dịch vụ</span>
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* 2. 4 Thẻ KPI bấm điều hướng 1 hàng ngang (lg:grid-cols-4) */}
+      <SettingsKpiStrip
+        activeTab={activeTab}
+        totalServicesCount={kpiStats.totalServicesCount}
+        activeServicesCount={kpiStats.activeServicesCount}
+        vetServicesCount={kpiStats.vetServicesCount}
+        spaServicesCount={kpiStats.spaServicesCount}
+        customizedPolicyCount={kpiStats.customizedPolicyCount}
+        enabledPaymentMethodsCount={kpiStats.enabledPaymentMethodsCount}
+        payosEnvironment={settings.payment.payosEnvironment}
+        payosStatus={settings.payment.payosConnectionStatus}
+        totalAuditCount={mergedAuditLogs.length}
+        onSelectTab={setActiveTab}
+        onOpenAuditDrawer={() => setIsAuditOpen(true)}
+      />
+
+      {/* 3. Thanh 4 Tab gọn 1 hàng */}
+      <div className="overflow-x-auto">
+        <TabsList className="h-auto! inline-flex flex-nowrap gap-1.5 bg-[#FBF6F7] dark:bg-muted/80 p-1.5 rounded-2xl border border-zinc-200/70 dark:border-border">
           <TabsTrigger
             value="services"
-            className="px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer text-zinc-600 dark:text-muted-foreground hover:text-zinc-900 dark:hover:text-foreground data-active:bg-[#6B1F2E]! data-active:text-white! dark:data-active:bg-primary! dark:data-active:text-primary-foreground! data-active:shadow-sm"
+            className="px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap inline-flex items-center gap-1.5 transition-all cursor-pointer text-zinc-600 dark:text-muted-foreground hover:text-zinc-900 dark:hover:text-foreground data-active:bg-[#6B1F2E]! data-active:text-white! dark:data-active:bg-primary! dark:data-active:text-primary-foreground! data-active:shadow-sm"
           >
-            Cấu hình Dịch vụ
+            <Scale className="w-3.5 h-3.5" />
+            <span>Bảng giá &amp; Dịch vụ</span>
           </TabsTrigger>
           <TabsTrigger
-            value="cancellation"
-            className="px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer text-zinc-600 dark:text-muted-foreground hover:text-zinc-900 dark:hover:text-foreground data-active:bg-[#6B1F2E]! data-active:text-white! dark:data-active:bg-primary! dark:data-active:text-primary-foreground! data-active:shadow-sm"
+            value="policies"
+            className="px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap inline-flex items-center gap-1.5 transition-all cursor-pointer text-zinc-600 dark:text-muted-foreground hover:text-zinc-900 dark:hover:text-foreground data-active:bg-[#6B1F2E]! data-active:text-white! dark:data-active:bg-primary! dark:data-active:text-primary-foreground! data-active:shadow-sm"
           >
-            Chính sách hủy lịch (50%)
+            <ShieldCheck className="w-3.5 h-3.5" />
+            <span>Chính sách Vận hành (19)</span>
           </TabsTrigger>
           <TabsTrigger
-            value="system"
-            className="px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer text-zinc-600 dark:text-muted-foreground hover:text-zinc-900 dark:hover:text-foreground data-active:bg-[#6B1F2E]! data-active:text-white! dark:data-active:bg-primary! dark:data-active:text-primary-foreground! data-active:shadow-sm"
+            value="payment"
+            className="px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap inline-flex items-center gap-1.5 transition-all cursor-pointer text-zinc-600 dark:text-muted-foreground hover:text-zinc-900 dark:hover:text-foreground data-active:bg-[#6B1F2E]! data-active:text-white! dark:data-active:bg-primary! dark:data-active:text-primary-foreground! data-active:shadow-sm"
           >
-            Hệ thống & Liên hệ
+            <CreditCard className="w-3.5 h-3.5" />
+            <span>Thanh toán &amp; PayOS</span>
+          </TabsTrigger>
+          <TabsTrigger
+            value="clinic"
+            className="px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap inline-flex items-center gap-1.5 transition-all cursor-pointer text-zinc-600 dark:text-muted-foreground hover:text-zinc-900 dark:hover:text-foreground data-active:bg-[#6B1F2E]! data-active:text-white! dark:data-active:bg-primary! dark:data-active:text-primary-foreground! data-active:shadow-sm"
+          >
+            <Building className="w-3.5 h-3.5" />
+            <span>Phòng khám &amp; Liên hệ</span>
           </TabsTrigger>
         </TabsList>
       </div>
 
-      {/* TAB 1: CẤU HÌNH DỊCH VỤ & BẬT/TẮT TRẢ SAU */}
-      <TabsContent value="services" className="space-y-4">
-        <div className="p-4 sm:p-6 rounded-3xl border border-zinc-200/80 dark:border-border bg-white dark:bg-card shadow-sm overflow-hidden space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <h3 className="text-base font-bold text-zinc-900 dark:text-foreground flex items-center gap-2">
-                <Scissors className="w-5 h-5 text-[#FF7F6B]" />
-                Danh Mục Dịch Vụ & Tùy Chọn Thanh Toán Trả Sau
-              </h3>
-              <p className="text-xs text-zinc-400 mt-0.5">
-                Quản trị viên có thể bật hoặc tắt quyền "Thanh toán sau tại quầy (Pay Later)" cho từng gói dịch vụ đặc thù
-              </p>
-            </div>
-          </div>
-
-          <Table className="w-full text-left text-xs">
-            <TableHeader className="bg-[#FBF6F7] dark:bg-muted/60 border-b border-zinc-200 dark:border-border">
-              <TableRow className="hover:bg-transparent border-zinc-200 dark:border-border">
-                <TableHead className="py-3 px-4 text-zinc-500 dark:text-muted-foreground uppercase tracking-wider font-semibold text-[11px]">Tên dịch vụ</TableHead>
-                <TableHead className="py-3 px-4 text-zinc-500 dark:text-muted-foreground uppercase tracking-wider font-semibold text-[11px]">Phân loại</TableHead>
-                <TableHead className="py-3 px-4 text-right text-zinc-500 dark:text-muted-foreground uppercase tracking-wider font-semibold text-[11px]">Đơn giá niêm yết</TableHead>
-                <TableHead className="py-3 px-4 text-center text-zinc-500 dark:text-muted-foreground uppercase tracking-wider font-semibold text-[11px]">Thời lượng dự kiến</TableHead>
-                <TableHead className="py-3 px-4 text-center text-zinc-500 dark:text-muted-foreground uppercase tracking-wider font-semibold text-[11px]">Cho phép trả sau tại quầy</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody className="divide-y divide-zinc-100 dark:divide-border/60 text-zinc-700 dark:text-foreground/80">
-              {services.map((s) => (
-                <TableRow key={s.id} className="hover:bg-zinc-50 dark:hover:bg-muted/40 border-zinc-100 dark:border-border/60 transition-colors">
-                  <TableCell className="py-3.5 px-4 font-bold text-zinc-900 dark:text-foreground text-sm whitespace-normal">
-                    {s.name}
-                  </TableCell>
-                  <TableCell className="py-3.5 px-4 text-zinc-500 font-medium">{s.category}</TableCell>
-                  <TableCell className="py-3.5 px-4 text-right font-extrabold text-[#6B1F2E] dark:text-[#FF7F6B]">
-                    {s.price.toLocaleString("vi-VN")}₫
-                  </TableCell>
-                  <TableCell className="py-3.5 px-4 text-center font-semibold text-zinc-600 dark:text-muted-foreground">
-                    {s.durationMinutes} phút
-                  </TableCell>
-                  <TableCell className="py-3.5 px-4 text-center">
-                    <div className="inline-flex items-center justify-center gap-2.5">
-                      <Switch
-                        checked={s.allowPayLater}
-                        onCheckedChange={(checked) => handleTogglePayLater(s.id, Boolean(checked))}
-                      />
-                      <Badge
-                        variant="outline"
-                        className={`h-auto px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
-                          s.allowPayLater
-                            ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20"
-                            : "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20"
-                        }`}
-                      >
-                        {s.allowPayLater ? "Bật (Cho phép)" : "Tắt (Bắt buộc trả trước)"}
-                      </Badge>
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
+      {/* TAB 1: BẢNG GIÁ & DỊCH VỤ */}
+      <TabsContent value="services" className="mt-0">
+        <ServiceConfigTab
+          addSignal={addServiceSignal}
+          bulkAdjustSignal={bulkAdjustSignal}
+          portalMode="admin"
+          hideInternalAddButton={true}
+          actorName="Quản trị viên (Admin)"
+        />
       </TabsContent>
 
-      {/* TAB 2: CHÍNH SÁCH HỦY LỊCH (50% FEE) */}
-      <TabsContent value="cancellation" className="w-full">
-        <div className="max-w-3xl mx-auto space-y-6">
-          <div className="p-6 rounded-3xl border border-zinc-200/80 dark:border-border bg-white dark:bg-card shadow-sm space-y-5">
-            <div>
-              <h3 className="text-base font-bold text-zinc-900 dark:text-foreground flex items-center gap-2">
-                <ShieldAlert className="w-5 h-5 text-rose-600" />
-                Khung Thời Gian & Mức Phí Phạt Hủy Lịch
-              </h3>
-              <p className="text-xs text-zinc-500 mt-1">
-                Animora áp dụng quy tắc khấu trừ minh bạch nhằm bảo vệ ca làm của bác sĩ và chuyên viên spa.
-              </p>
-            </div>
-
-            <div className="space-y-3.5 text-xs">
-              {tiers.map((tier) => (
-                <div
-                  key={tier.id}
-                  className={`p-4 rounded-2xl border space-y-2 ${
-                    tier.feePercent === 50
-                      ? "bg-rose-50/50 dark:bg-rose-950/20 border-rose-200 dark:border-rose-900/50"
-                      : "bg-zinc-50 dark:bg-muted/50 border-zinc-200 dark:border-border"
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-bold text-zinc-900 dark:text-foreground text-sm">
-                      {tier.timeframe}
-                    </span>
-                    <Badge
-                      className={`h-auto px-3 py-1 rounded-xl font-extrabold text-xs border-0 ${
-                        tier.feePercent === 50
-                          ? "bg-rose-600 text-white"
-                          : tier.feePercent === 0
-                          ? "bg-emerald-600 text-white"
-                          : "bg-amber-500 text-white"
-                      }`}
-                    >
-                      Khấu trừ {tier.feePercent}% phí
-                    </Badge>
-                  </div>
-                  <p className="text-zinc-600 dark:text-muted-foreground">{tier.description}</p>
-                </div>
-              ))}
-            </div>
-
-            <div className="pt-2 flex justify-end">
-              <button
-                type="button"
-                onClick={handleSavePolicy}
-                className="px-5 py-2.5 rounded-2xl bg-[#6B1F2E] hover:bg-[#8C2B3E] text-white font-bold text-xs flex items-center gap-2 cursor-pointer shadow-md"
-              >
-                <Save className="w-4 h-4" />
-                <span>Lưu thay đổi chính sách</span>
-              </button>
-            </div>
-          </div>
-        </div>
+      {/* TAB 2: CHÍNH SÁCH VẬN HÀNH (19 THAM SỐ CHUẨN) */}
+      <TabsContent value="policies" className="mt-0">
+        <OperationalPoliciesTab
+          settings={settings}
+          actorName="Quản trị viên (Admin)"
+          onSaved={setSettings}
+        />
       </TabsContent>
 
-      {/* TAB 3: HỆ THỐNG & LIÊN HỆ */}
-      <TabsContent value="system" className="w-full">
-        <div className="max-w-2xl mx-auto p-6 rounded-3xl border border-zinc-200/80 dark:border-border bg-white dark:bg-card shadow-sm space-y-5">
-          <div>
-            <h3 className="text-base font-bold text-zinc-900 dark:text-foreground flex items-center gap-2">
-              <Building className="w-5 h-5 text-[#FF7F6B]" />
-              Thông Tin Liên Hệ Hiển Thị Trên Website
-            </h3>
-            <p className="text-xs text-zinc-500 mt-1">
-              Thông tin đường dây nóng, email hỗ trợ khách hàng và địa chỉ cơ sở phòng khám chính
-            </p>
-          </div>
-
-          <form onSubmit={handleSaveContact} className="space-y-4 text-xs">
-            <div>
-              <label className="font-semibold text-zinc-500 block mb-1">Hotline CSKH & Cấp cứu 24/7:</label>
-              <div className="relative">
-                <Phone className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={hotline}
-                  onChange={(e) => setHotline(e.target.value)}
-                  className="w-full pl-9 pr-4 py-2.5 rounded-xl border border-zinc-200 dark:border-border bg-zinc-50 dark:bg-muted"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="font-semibold text-zinc-500 block mb-1">Email hỗ trợ khách hàng:</label>
-              <div className="relative">
-                <Mail className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="email"
-                  value={supportEmail}
-                  onChange={(e) => setSupportEmail(e.target.value)}
-                  className="w-full pl-9 pr-4 py-2.5 rounded-xl border border-zinc-200 dark:border-border bg-zinc-50 dark:bg-muted"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="font-semibold text-zinc-500 block mb-1">Địa chỉ phòng khám chính:</label>
-              <div className="relative">
-                <MapPin className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={clinicAddress}
-                  onChange={(e) => setClinicAddress(e.target.value)}
-                  className="w-full pl-9 pr-4 py-2.5 rounded-xl border border-zinc-200 dark:border-border bg-zinc-50 dark:bg-muted"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="font-semibold text-zinc-500 block mb-1">Giờ mở cửa đón khách:</label>
-              <div className="relative">
-                <Clock className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={openingHours}
-                  onChange={(e) => setOpeningHours(e.target.value)}
-                  className="w-full pl-9 pr-4 py-2.5 rounded-xl border border-zinc-200 dark:border-border bg-zinc-50 dark:bg-muted"
-                />
-              </div>
-            </div>
-
-            <div className="pt-2">
-              <button
-                type="submit"
-                className="w-full py-3 rounded-2xl bg-[#6B1F2E] hover:bg-[#8C2B3E] text-white font-bold text-xs flex items-center justify-center gap-2 cursor-pointer shadow-md"
-              >
-                <Save className="w-4 h-4" />
-                <span>Cập nhật thông tin hệ thống</span>
-              </button>
-            </div>
-          </form>
-        </div>
+      {/* TAB 3: THANH TOÁN & CỔNG PAYOS */}
+      <TabsContent value="payment" className="mt-0">
+        <PaymentPayosTab
+          settings={settings}
+          actorName="Quản trị viên (Admin)"
+          onSaved={setSettings}
+        />
       </TabsContent>
+
+      {/* TAB 4: PHÒNG KHÁM & LIÊN HỆ */}
+      <TabsContent value="clinic" className="mt-0">
+        <ClinicContactTab
+          settings={settings}
+          actorName="Quản trị viên (Admin)"
+          onSaved={setSettings}
+          onGoToPoliciesTab={() => setActiveTab("policies")}
+        />
+      </TabsContent>
+
+      {/* Drawer Nhật ký Cấu hình bất biến (4 phân nhóm + Xuất CSV) */}
+      <SettingsAuditDrawer
+        open={isAuditOpen}
+        onOpenChange={setIsAuditOpen}
+        logs={mergedAuditLogs}
+      />
     </Tabs>
   );
 }
-

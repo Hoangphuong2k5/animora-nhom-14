@@ -58,7 +58,6 @@ export const ROUTES = {
   EXPERT_PROFILE: "/expert/profile",
   SUPPLIER: "/supplier",
   SUPPLIER_CATALOG: "/supplier/catalog",
-  SUPPLIER_RECONCILIATION: "/supplier/reconciliation",
   SUPPLIER_PROFILE: "/supplier/profile",
   RECEPTIONIST: "/receptionist",
   RECEPTIONIST_BOOKING: "/receptionist/booking",

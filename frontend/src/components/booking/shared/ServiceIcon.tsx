@@ -2,8 +2,6 @@ import React from 'react';
 import {
   BriefcaseMedical,
   Flower2,
-  GraduationCap,
-  Home,
   ShieldPlus,
   Stethoscope,
   Syringe,
@@ -18,8 +16,6 @@ export const SERVICE_ICON_MAP: Record<
   vaccine: Syringe,
   deworm: ShieldPlus,
   spa: Flower2,
-  training: GraduationCap,
-  boarding: Home,
   dental: Stethoscope,
 };
 

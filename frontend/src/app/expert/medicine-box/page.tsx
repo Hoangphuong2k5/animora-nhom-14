@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { BriefcaseMedical, Plus } from "lucide-react";
+import React, { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { BriefcaseMedical, Plus, Stethoscope, X } from "lucide-react";
 import { toast } from "sonner";
 import { useExpert } from "@/components/expert/ExpertProvider";
 import { VetRouteGuard } from "@/components/expert/VetOnly";
@@ -16,6 +17,7 @@ import { MedicineUsageLedgerCard } from "@/components/expert/medicine-box/Medici
 import { MedicineUsageModal } from "@/components/expert/medicine-box/MedicineUsageModal";
 import { MedicineRequestModal } from "@/components/expert/medicine-box/MedicineRequestModal";
 import type {
+  ExpertAppointment,
   MedicineBoxCategory,
   MedicineBoxItem,
   MedicineBoxLogEntry,
@@ -32,9 +34,14 @@ import {
   reportOutOfStockToManager,
   submitMedicineBoxRequest,
 } from "@/utils/medicineBoxSync";
+import { STOCK_LEDGER_SYNC_EVENT } from "@/utils/stockLedger";
+import { ORDERS_SYNC_EVENT } from "@/utils/orderSync";
 
-export default function ExpertMedicineBoxPage() {
+function ExpertMedicineBoxContent() {
   const { profile, store, allPets } = useExpert();
+  const searchParams = useSearchParams();
+  const queryApptCode = searchParams.get("appointmentCode")?.trim() || "";
+  const [contextApptCode, setContextApptCode] = useState<string>(queryApptCode);
 
   const [items, setItems] = useState<MedicineBoxItem[]>([]);
   const [requests, setRequests] = useState<MedicineBoxRequest[]>([]);
@@ -68,10 +75,8 @@ export default function ExpertMedicineBoxPage() {
     const nextReqs = readMedicineBoxRequests().filter(
       (r) => r.expertId === profile.id
     );
-    // Đọc sổ cái xuất dùng của bác sĩ kèm các bản ghi nhập PO kho chung để bác sĩ đối chiếu
-    const nextLogs = readMedicineBoxLogs().filter(
-      (l) => l.expertId === profile.id || l.expertId === "warehouse"
-    );
+    // Đọc sổ cái hợp nhất SSOT (stock_movements + log quản trị) để BS đối chiếu cả xuất dùng lẫn biến động kho chung
+    const nextLogs = readMedicineBoxLogs();
     setItems(nextItems);
     setRequests(nextReqs);
     setLogs(nextLogs);
@@ -83,17 +88,25 @@ export default function ExpertMedicineBoxPage() {
   useEffect(() => {
     const id = window.setTimeout(syncData, 0);
     window.addEventListener(MEDICINE_BOX_SYNC_EVENT, syncData);
+    window.addEventListener(STOCK_LEDGER_SYNC_EVENT, syncData);
+    window.addEventListener(ORDERS_SYNC_EVENT, syncData);
     window.addEventListener("storage", syncData);
     return () => {
       window.clearTimeout(id);
       window.removeEventListener(MEDICINE_BOX_SYNC_EVENT, syncData);
+      window.removeEventListener(STOCK_LEDGER_SYNC_EVENT, syncData);
+      window.removeEventListener(ORDERS_SYNC_EVENT, syncData);
       window.removeEventListener("storage", syncData);
     };
   }, [syncData]);
 
   const stats = useMemo(() => {
-    const inStockTypes = items.filter((i) => i.warehouseStock > 0).length;
-    const totalWarehouseUnits = items.reduce((s, i) => s + i.warehouseStock, 0);
+    const activeItems = items.filter((i) => !i.isHidden);
+    const inStockTypes = activeItems.filter((i) => i.warehouseStock > 0).length;
+    const totalWarehouseUnits = activeItems.reduce(
+      (s, i) => s + i.warehouseStock,
+      0
+    );
     const totalUsedByMe = items.reduce(
       (s, i) => s + (i.usedByDoctorCount ?? 0),
       0
@@ -101,11 +114,11 @@ export default function ExpertMedicineBoxPage() {
     const usedTypesByMe = items.filter(
       (i) => (i.usedByDoctorCount ?? 0) > 0
     ).length;
-    const lowWarehouseCount = items.filter(
-      (i) => !i.isHidden && i.warehouseStock < i.minShelfThreshold
+    const lowWarehouseCount = activeItems.filter(
+      (i) => i.warehouseStock < i.minShelfThreshold
     ).length;
-    const safeWarehouseCount = items.filter(
-      (i) => !i.isHidden && i.warehouseStock >= i.minShelfThreshold
+    const safeWarehouseCount = activeItems.filter(
+      (i) => i.warehouseStock >= i.minShelfThreshold
     ).length;
     const pendingRequestsCount = requests.filter(
       (r) => r.status === "pending"
@@ -114,7 +127,7 @@ export default function ExpertMedicineBoxPage() {
     const vaccineCount = items.filter((i) => i.itemType === "vaccine").length;
     return {
       inStockTypes,
-      totalTypes: items.length,
+      totalTypes: activeItems.length,
       totalWarehouseUnits,
       totalUsedByMe,
       usedTypesByMe,
@@ -159,19 +172,36 @@ export default function ExpertMedicineBoxPage() {
     [items, selectedProductId]
   );
 
-  const activeDoctorAppointments = useMemo(
-    () =>
-      store.appointments.filter(
+  const activeDoctorAppointments = useMemo(() => {
+    const rank = (a: ExpertAppointment) => {
+      if (a.status === "in_progress") return 0;
+      if (a.status === "upcoming" && a.checkedInAt) return 1;
+      if (a.status === "completed") return 2;
+      return 3;
+    };
+    return store.appointments
+      .filter(
         (a) =>
           a.status === "in_progress" ||
-          a.status === "upcoming" ||
-          a.status === "completed"
-      ),
+          a.status === "completed" ||
+          a.status === "upcoming"
+      )
+      .sort((a, b) => {
+        const diff = rank(a) - rank(b);
+        return diff !== 0 ? diff : b.startAt.localeCompare(a.startAt);
+      });
+  }, [store.appointments]);
+
+  const cancelledAppointmentCodes = useMemo(
+    () =>
+      store.appointments
+        .filter((a) => a.status === "cancelled")
+        .map((a) => a.code.trim().toUpperCase()),
     [store.appointments]
   );
 
   const openRequestModal = (
-    type: "add" | "discontinue",
+    type: MedicineBoxRequestType,
     item?: MedicineBoxItem,
     proposeNew = false
   ) => {
@@ -188,7 +218,7 @@ export default function ExpertMedicineBoxPage() {
     setModalOpen(true);
   };
 
-  const handleSwitchReqType = (nextType: "add" | "discontinue") => {
+  const handleSwitchReqType = (nextType: MedicineBoxRequestType) => {
     setReqType(nextType);
     setIsNewProposal(false);
     setQuantity(nextType === "add" ? 10 : 1);
@@ -225,6 +255,8 @@ export default function ExpertMedicineBoxPage() {
     toast.success(
       reqType === "add"
         ? "Đã gửi yêu cầu bổ sung / đề xuất thuốc mới tới Quản lý duyệt!"
+        : reqType === "remove"
+        ? "Đã gửi đề xuất báo hỏng / hết hạn (xuất hủy) tới Quản lý duyệt!"
         : "Đã gửi đề xuất ngừng kinh doanh thuốc khỏi Shop tới Quản lý!"
     );
     setModalOpen(false);
@@ -247,16 +279,23 @@ export default function ExpertMedicineBoxPage() {
   const handleOpenUsage = (item: MedicineBoxItem) => {
     setUsageTarget(item);
     setUsageQty(1);
-    setUsageRefCode(activeDoctorAppointments[0]?.code || "");
+    setUsageRefCode(contextApptCode || activeDoctorAppointments[0]?.code || "");
     setUsageNote("");
   };
 
   const handleConfirmUsage = (e: React.FormEvent) => {
     e.preventDefault();
     if (!usageTarget) return;
-    if (!usageRefCode.trim()) {
+    const cleanCode = usageRefCode.trim();
+    if (!cleanCode) {
       toast.error(
-        "Vui lòng chọn hoặc nhập mã lịch hẹn / ca khám để ghi sổ cái kho chung!"
+        "Vui lòng chọn hoặc nhập mã lịch hẹn / ca khám để lưu vào lịch sử kho chung!"
+      );
+      return;
+    }
+    if (cancelledAppointmentCodes.includes(cleanCode.toUpperCase())) {
+      toast.error(
+        `Chặn xuất dùng: Mã ca khám ${cleanCode} đã ở trạng thái Đã hủy, không thể ghi xuất thuốc.`
       );
       return;
     }
@@ -265,7 +304,7 @@ export default function ExpertMedicineBoxPage() {
       expertName: profile.fullName,
       shopProductId: usageTarget.shopProductId,
       quantity: Math.trunc(usageQty),
-      referenceCode: usageRefCode.trim(),
+      referenceCode: cleanCode,
       note: usageNote,
       preventDuplicateForReference: true,
     });
@@ -317,7 +356,7 @@ export default function ExpertMedicineBoxPage() {
                 Kho Thuốc Chung &amp; Sổ Xuất Dùng ({profile.fullName})
               </h1>
               <span className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-[#6B1F2E]/10 text-[#6B1F2E] dark:bg-[#FF7F6B]/20 dark:text-[#FF7F6B]">
-                Kho chung v1.4 • Ghi mã bác sĩ &amp; lịch hẹn mỗi lần xuất dùng
+                Kho chung v1.5 • Ghi mã bác sĩ &amp; lịch hẹn mỗi lần xuất dùng
               </span>
             </div>
             <p className="text-xs text-zinc-500 mt-1">
@@ -342,6 +381,28 @@ export default function ExpertMedicineBoxPage() {
 
         <MedicineWarehouseStats doctorName={profile.fullName} stats={stats} />
 
+        {contextApptCode && (
+          <div className="p-3.5 rounded-2xl border border-[#6B1F2E]/25 dark:border-[#FF7F6B]/35 bg-[#FFF4E8]/80 dark:bg-[#4D1B2A]/40 flex items-center justify-between gap-3 text-xs">
+            <div className="flex items-center gap-2 text-[#6B1F2E] dark:text-[#FF7F6B] font-bold">
+              <Stethoscope className="w-4 h-4 shrink-0" />
+              <span>
+                Đang mở từ ca khám{" "}
+                <strong className="font-mono">{contextApptCode}</strong> — bấm{" "}
+                <strong>Xuất dùng</strong> ở bất kỳ thuốc/vắc-xin nào bên dưới sẽ
+                tự điền sẵn mã ca khám này.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setContextApptCode("")}
+              className="p-1 rounded-lg text-zinc-500 hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer shrink-0"
+              title="Bỏ ghim mã ca khám"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
         <MedicineWarehouseTable
           items={items}
           filteredItems={filteredItems}
@@ -362,7 +423,11 @@ export default function ExpertMedicineBoxPage() {
           onCancelRequest={handleCancelRequest}
         />
 
-        <MedicineUsageLedgerCard doctorName={profile.fullName} logs={logs} />
+        <MedicineUsageLedgerCard
+          expertId={profile.id}
+          doctorName={profile.fullName}
+          logs={logs}
+        />
 
         <MedicineUsageModal
           usageTarget={usageTarget}
@@ -373,6 +438,7 @@ export default function ExpertMedicineBoxPage() {
           usageNote={usageNote}
           onChangeNote={setUsageNote}
           activeAppointments={activeDoctorAppointments}
+          cancelledAppointmentCodes={cancelledAppointmentCodes}
           allPets={allPets}
           onClose={() => setUsageTarget(null)}
           onConfirm={handleConfirmUsage}
@@ -406,5 +472,19 @@ export default function ExpertMedicineBoxPage() {
         />
       </div>
     </VetRouteGuard>
+  );
+}
+
+export default function ExpertMedicineBoxPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="p-8 text-center text-xs text-zinc-400">
+          Đang tải Kho thuốc chung &amp; Sổ xuất dùng...
+        </div>
+      }
+    >
+      <ExpertMedicineBoxContent />
+    </Suspense>
   );
 }

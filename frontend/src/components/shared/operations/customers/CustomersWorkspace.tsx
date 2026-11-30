@@ -1,6 +1,9 @@
 "use client";
 
-export { AdminCustomersPage as CustomersWorkspace } from "@/components/admin/customers/AdminCustomersPage";
+export {
+  AdminCustomersPage as CustomersWorkspace,
+  type AdminCustomersPageProps as CustomersWorkspaceProps,
+} from "@/components/admin/customers/AdminCustomersPage";
 export type {
   CustomerBookingHistory,
   CustomerOrderHistory,
@@ -8,3 +11,7 @@ export type {
   CustomerProfile,
   CustomerReview,
 } from "@/components/admin/customers/customersData";
+export type {
+  CustomerWorkspaceMode,
+  UnifiedCustomerProfile,
+} from "@/utils/customerPolicy";

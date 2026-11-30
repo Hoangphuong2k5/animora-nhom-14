@@ -3,53 +3,57 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
+  Bell,
   CalendarOff,
   CheckCircle2,
   Clock,
-  Info,
   Lock,
   Send,
   Trash2,
+  UserCheck,
   XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
-  RECEPTIONIST_LEAVE_TYPE_LABELS,
   RECEPTIONIST_SYNC_EVENT,
   cancelReceptionistLeaveRequest,
   evaluateReceptionistMonthlyLeaveQuota,
+  getMinReceptionistLeaveDateIso,
+  markAllReceptionistNotificationsRead,
   readReceptionistLeaveRequests,
+  readReceptionistNotifications,
   submitReceptionistLeaveRequest,
+  validateReceptionistRegularLeaveDate,
   type ReceptionistLeaveRequest,
-  type ReceptionistLeaveType,
+  type ReceptionistNotification,
 } from "@/data/receptionistOpsData";
 import { useReceptionistActor } from "@/hooks/receptionist/useReceptionistActor";
 import { getTodayLocalIso } from "@/data/serviceBookingData";
-import {
-  getCurrentWeekMondayIso,
-  isDateInPastWeek,
-} from "@/utils/expertPolicy";
 import { formatDateDdMmYyyy } from "@/utils/dateFormat";
 
 export default function ReceptionistLeavePage() {
   const actor = useReceptionistActor();
   const todayIso = useMemo(() => getTodayLocalIso(), []);
   const minAllowedDate = useMemo(
-    () => getCurrentWeekMondayIso(todayIso),
+    () => getMinReceptionistLeaveDateIso(todayIso),
     [todayIso]
   );
 
   const [requests, setRequests] = useState<ReceptionistLeaveRequest[]>(() =>
     typeof window !== "undefined" ? readReceptionistLeaveRequests() : []
   );
-  const [date, setDate] = useState<string>(todayIso);
-  const [leaveType, setLeaveType] =
-    useState<ReceptionistLeaveType>("rotational");
+  const [notifications, setNotifications] = useState<ReceptionistNotification[]>(() =>
+    typeof window !== "undefined" ? readReceptionistNotifications(actor.actorId) : []
+  );
+  const [date, setDate] = useState<string>(minAllowedDate);
   const [reason, setReason] = useState<string>("");
 
   const reload = useCallback(() => {
     setRequests(readReceptionistLeaveRequests());
-  }, []);
+    setNotifications(readReceptionistNotifications(actor.actorId));
+  }, [actor.actorId]);
+
+  const unreadCount = notifications.filter((n) => n.unread).length;
 
   useEffect(() => {
     window.addEventListener(RECEPTIONIST_SYNC_EVENT, reload);
@@ -79,8 +83,10 @@ export default function ReceptionistLeavePage() {
     [requests, actor.actorId, targetMonthIso]
   );
 
-  const isPastWeek = isDateInPastWeek(date, todayIso);
-  const isSunday = Boolean(date && new Date(`${date}T00:00:00`).getDay() === 0);
+  const dateValidation = useMemo(
+    () => validateReceptionistRegularLeaveDate(date, todayIso),
+    [date, todayIso]
+  );
   const isDuplicateDate = myRequests.some(
     (r) => r.date === date && r.status !== "rejected"
   );
@@ -96,7 +102,6 @@ export default function ReceptionistLeavePage() {
       staffName: actor.actorName,
       staffEmail: actor.actorEmail,
       date,
-      leaveType,
       reason,
       referenceDateIso: todayIso,
     });
@@ -105,7 +110,9 @@ export default function ReceptionistLeavePage() {
       return;
     }
     toast.success(
-      "Đã gửi đơn xin nghỉ phép tới Quản lý (không ảnh hưởng lịch hẹn khách hàng)."
+      res.request?.exceedsMonthlyLeaveLimit
+        ? "Đã gửi đơn xin nghỉ phép (gắn cờ Vượt hạn mức — Nghỉ không lương) tới Quản lý."
+        : "Đã gửi đơn xin nghỉ phép tới Quản lý (không ảnh hưởng lịch hẹn khách hàng)."
     );
     setReason("");
     reload();
@@ -146,7 +153,53 @@ export default function ReceptionistLeavePage() {
         </div>
       </div>
 
-      {/* Quota Summary Cards */}
+      {/* Thông báo 2 chiều từ Quản lý (BR-STF-03 / Câu 6 Option C) */}
+      {notifications.length > 0 && (
+        <div className="p-4 rounded-2xl bg-sky-50/70 dark:bg-sky-950/25 border border-sky-200/80 dark:border-sky-900 space-y-2.5 text-xs">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2 font-bold text-sky-900 dark:text-sky-200">
+              <Bell className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
+              <span>
+                Thông báo phản hồi từ Quản lý ({notifications.length}
+                {unreadCount > 0 ? ` • ${unreadCount} chưa đọc` : ""})
+              </span>
+            </div>
+            {unreadCount > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  markAllReceptionistNotificationsRead(actor.actorId);
+                  reload();
+                }}
+                className="text-[11px] font-bold text-sky-700 dark:text-sky-300 hover:underline cursor-pointer"
+              >
+                Đánh dấu đã đọc
+              </button>
+            )}
+          </div>
+          <div className="space-y-1.5">
+            {notifications.slice(0, 3).map((n) => (
+              <div
+                key={n.id}
+                className={`p-2.5 rounded-xl border flex flex-col gap-0.5 ${
+                  n.unread
+                    ? "bg-white dark:bg-card border-sky-300 dark:border-sky-800"
+                    : "bg-white/60 dark:bg-card/60 border-zinc-200/70 dark:border-border"
+                }`}
+              >
+                <div className="font-bold text-zinc-900 dark:text-foreground">
+                  {n.title}
+                </div>
+                <div className="text-[11px] text-zinc-600 dark:text-zinc-300">
+                  {n.body}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Quota Summary Cards (4 nhóm khớp 100% v1.5) */}
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
         <div className="p-4 rounded-2xl bg-white dark:bg-card border border-zinc-200/80 dark:border-border shadow-xs space-y-2">
           <div className="flex items-center justify-between text-xs text-zinc-500">
@@ -169,45 +222,44 @@ export default function ReceptionistLeavePage() {
               style={{ width: `${usedPercent}%` }}
             />
           </div>
-          <p className="text-[11px] text-zinc-400">
-            Còn lại {quota.remainingDays} ngày • Reset ngày 01 hàng tháng
+          <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+            Đã duyệt {quota.approvedDays} • Chờ duyệt {quota.pendingDays} • Còn
+            lại {quota.remainingDays} ngày
+          </p>
+        </div>
+
+        <div className="p-4 rounded-2xl bg-white dark:bg-card border border-zinc-200/80 dark:border-border shadow-xs">
+          <div className="text-xs font-semibold text-zinc-500">Đã duyệt</div>
+          <div className="text-2xl font-extrabold text-emerald-600 dark:text-emerald-400 mt-1">
+            {quota.approvedDays}{" "}
+            <span className="text-xs font-semibold text-zinc-500">ngày</span>
+          </div>
+          <p className="text-[11px] text-zinc-400 mt-1">
+            Đơn nghỉ đã được Quản lý xác nhận
+          </p>
+        </div>
+
+        <div className="p-4 rounded-2xl bg-white dark:bg-card border border-zinc-200/80 dark:border-border shadow-xs">
+          <div className="text-xs font-semibold text-zinc-500">Chờ duyệt</div>
+          <div className="text-2xl font-extrabold text-amber-600 dark:text-amber-400 mt-1">
+            {quota.pendingDays}{" "}
+            <span className="text-xs font-semibold text-zinc-500">ngày</span>
+          </div>
+          <p className="text-[11px] text-zinc-400 mt-1">
+            Đang chờ Quản lý phản hồi (có thể tự hủy)
           </p>
         </div>
 
         <div className="p-4 rounded-2xl bg-white dark:bg-card border border-zinc-200/80 dark:border-border shadow-xs">
           <div className="text-xs font-semibold text-zinc-500">
-            Nghỉ luân phiên
+            Nghỉ gấp (QL tạo hộ)
           </div>
-          <div className="text-2xl font-extrabold text-zinc-900 dark:text-foreground mt-1">
-            {quota.rotationalDays}{" "}
+          <div className="text-2xl font-extrabold text-rose-600 dark:text-rose-400 mt-1">
+            {quota.emergencyDays}{" "}
             <span className="text-xs font-semibold text-zinc-500">ngày</span>
           </div>
           <p className="text-[11px] text-zinc-400 mt-1">
-            Nghỉ định kỳ ~1 ngày/tuần
-          </p>
-        </div>
-
-        <div className="p-4 rounded-2xl bg-white dark:bg-card border border-zinc-200/80 dark:border-border shadow-xs">
-          <div className="text-xs font-semibold text-zinc-500">Nghỉ ốm</div>
-          <div className="text-2xl font-extrabold text-zinc-900 dark:text-foreground mt-1">
-            {quota.sickDays}{" "}
-            <span className="text-xs font-semibold text-zinc-500">ngày</span>
-          </div>
-          <p className="text-[11px] text-zinc-400 mt-1">
-            Tính chung vào quỹ 4 ngày/tháng
-          </p>
-        </div>
-
-        <div className="p-4 rounded-2xl bg-white dark:bg-card border border-zinc-200/80 dark:border-border shadow-xs">
-          <div className="text-xs font-semibold text-zinc-500">
-            Nghỉ không lương
-          </div>
-          <div className="text-2xl font-extrabold text-zinc-900 dark:text-foreground mt-1">
-            {quota.unpaidDays}{" "}
-            <span className="text-xs font-semibold text-zinc-500">ngày</span>
-          </div>
-          <p className="text-[11px] text-zinc-400 mt-1">
-            Vượt 4 ngày tự gắn cờ không lương
+            Quản lý tạo hộ khi phát sinh gấp trong ngày
           </p>
         </div>
       </div>
@@ -228,18 +280,9 @@ export default function ReceptionistLeavePage() {
             </p>
           </div>
 
-          <div className="p-3 rounded-xl bg-sky-50 dark:bg-sky-950/30 border border-sky-200/70 dark:border-sky-900 text-xs text-sky-800 dark:text-sky-300 flex items-start gap-2">
-            <Info className="w-4 h-4 shrink-0 mt-0.5" />
-            <span>
-              Đơn nghỉ của Lễ tân <strong>không khóa slot đặt lịch</strong> của
-              khách hàng và không bị chặn bởi lịch khám. Khi gửi đơn, Quản lý sẽ
-              nhận cảnh báo <strong>bố trí người trực quầy thay thế</strong>.
-            </span>
-          </div>
-
           <div className="space-y-1.5">
             <label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
-              Ngày xin nghỉ (nguyên ngày)
+              Ngày xin nghỉ (ngày trong tương lai, nguyên ngày)
             </label>
             <input
               type="date"
@@ -249,47 +292,16 @@ export default function ReceptionistLeavePage() {
               required
               className="w-full h-10 px-3 rounded-xl border border-zinc-200 dark:border-border bg-white dark:bg-background text-sm font-medium"
             />
-            {isPastWeek && (
+            {!dateValidation.valid && dateValidation.error && (
               <p className="text-[11px] text-rose-600 font-semibold">
-                Không thể tạo đơn cho các tuần đã qua (tối thiểu từ{" "}
-                {formatDateDdMmYyyy(minAllowedDate)}).
+                {dateValidation.error}
               </p>
             )}
-            {isSunday && (
-              <p className="text-[11px] text-rose-600 font-semibold">
-                Chủ Nhật là ngày nghỉ cố định của phòng khám (Thứ 2 – Thứ 7),
-                không cần gửi đơn xin nghỉ.
-              </p>
-            )}
-            {isDuplicateDate && (
+            {dateValidation.valid && isDuplicateDate && (
               <p className="text-[11px] text-rose-600 font-semibold">
                 Bạn đã có đơn xin nghỉ phép cho ngày {formatDateDdMmYyyy(date)}.
               </p>
             )}
-          </div>
-
-          <div className="space-y-1.5">
-            <label className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
-              Loại nghỉ phép
-            </label>
-            <select
-              value={leaveType}
-              onChange={(e) =>
-                setLeaveType(e.target.value as ReceptionistLeaveType)
-              }
-              className="w-full h-10 px-3 rounded-xl border border-zinc-200 dark:border-border bg-white dark:bg-background text-sm font-medium"
-            >
-              {(
-                Object.entries(RECEPTIONIST_LEAVE_TYPE_LABELS) as [
-                  ReceptionistLeaveType,
-                  string
-                ][]
-              ).map(([key, label]) => (
-                <option key={key} value={key}>
-                  {label}
-                </option>
-              ))}
-            </select>
           </div>
 
           <div className="space-y-1.5">
@@ -299,9 +311,9 @@ export default function ReceptionistLeavePage() {
             <textarea
               value={reason}
               onChange={(e) => setReason(e.target.value)}
-              rows={3}
+              rows={4}
               required
-              placeholder="Ví dụ: Việc gia đình, khám sức khỏe định kỳ, đăng ký ngày nghỉ luân phiên..."
+              placeholder="Tự viết lý do xin nghỉ của bạn (ví dụ: Bận việc gia đình, khám sức khỏe, có việc cá nhân...)"
               className="w-full p-3 rounded-xl border border-zinc-200 dark:border-border bg-white dark:bg-background text-sm resize-none"
             />
           </div>
@@ -316,7 +328,7 @@ export default function ReceptionistLeavePage() {
           <button
             type="submit"
             disabled={
-              isPastWeek || isSunday || isDuplicateDate || reason.trim().length < 4
+              !dateValidation.valid || isDuplicateDate || reason.trim().length < 4
             }
             className="w-full h-10 rounded-xl bg-[#6B1F2E] hover:bg-[#581825] disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
           >
@@ -353,12 +365,9 @@ export default function ReceptionistLeavePage() {
                         {formatDateDdMmYyyy(req.date)}
                       </span>
                       <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-zinc-200/70 dark:bg-muted text-zinc-700 dark:text-zinc-300">
-                        Cả ngày •{" "}
-                        {req.leaveType === "rotational"
-                          ? "Nghỉ luân phiên"
-                          : req.leaveType === "sick"
-                          ? "Nghỉ ốm"
-                          : "Nghỉ không lương"}
+                        {req.leaveType === "emergency"
+                          ? "Nghỉ gấp (QL tạo hộ)"
+                          : "Nghỉ cả ngày"}
                       </span>
                       {req.status === "pending" && (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
@@ -380,6 +389,13 @@ export default function ReceptionistLeavePage() {
                     <p className="text-xs text-zinc-700 dark:text-zinc-300">
                       {req.reason}
                     </p>
+
+                    {req.coverStaffName && (
+                      <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
+                        <UserCheck className="w-3.5 h-3.5" />
+                        Người trực quầy thay thế: {req.coverStaffName}
+                      </div>
+                    )}
 
                     {req.exceedsMonthlyLeaveLimit && (
                       <div className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-600 dark:text-rose-400">

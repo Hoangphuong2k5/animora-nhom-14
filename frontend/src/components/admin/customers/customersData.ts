@@ -1,9 +1,20 @@
+import { normalizeVietnamPhone } from "@/data/receptionist/customerPetOps";
+
 export interface CustomerPet {
   id: string;
   name: string;
   species: string;
   breed: string;
   age: string;
+  weightLabel?: string;
+  weightLocked?: boolean;
+  allergies?: string;
+  isHidden?: boolean;
+  hiddenAt?: string;
+  hiddenReason?: string;
+  restoredAt?: string;
+  restoredBy?: string;
+  restoredReason?: string;
 }
 
 export interface CustomerBookingHistory {
@@ -63,8 +74,26 @@ export const INITIAL_CUSTOMERS: CustomerProfile[] = [
     totalSpent: 4850000,
     status: "active",
     pets: [
-      { id: "p1", name: "Bơ", species: "Chó", breed: "Corgi Pembroke", age: "1.5 tuổi" },
-      { id: "p2", name: "Sữa", species: "Mèo", breed: "British Shorthair", age: "2 tuổi" },
+      {
+        id: "p1",
+        name: "Bơ",
+        species: "Chó",
+        breed: "Corgi Pembroke",
+        age: "1.5 tuổi",
+        weightLabel: "11.2 kg",
+        weightLocked: true,
+        allergies: "Không ghi nhận",
+      },
+      {
+        id: "p2",
+        name: "Sữa",
+        species: "Mèo",
+        breed: "British Shorthair",
+        age: "2 tuổi",
+        weightLabel: "4.3 kg",
+        weightLocked: true,
+        allergies: "Nhạy cảm sữa bò",
+      },
     ],
     bookingHistory: [
       { id: "b1", code: "BK-9821", service: "Spa Cắt Tỉa & Tắm Thảo Dược", date: "2026-11-01", total: 450000, status: "Hoàn thành" },
@@ -115,9 +144,36 @@ export const INITIAL_CUSTOMERS: CustomerProfile[] = [
     totalSpent: 8900000,
     status: "active",
     pets: [
-      { id: "p4", name: "Rex", species: "Chó", breed: "Golden Retriever", age: "3 tuổi" },
-      { id: "p5", name: "Max", species: "Chó", breed: "Poodle", age: "8 tháng" },
-      { id: "p6", name: "Lulu", species: "Mèo", breed: "Mèo Mướp", age: "2 tuổi" },
+      {
+        id: "p4",
+        name: "Rex",
+        species: "Chó",
+        breed: "Golden Retriever",
+        age: "3 tuổi",
+        weightLabel: "26.4 kg",
+        weightLocked: true,
+      },
+      {
+        id: "p5",
+        name: "Max",
+        species: "Chó",
+        breed: "Poodle",
+        age: "8 tháng",
+        weightLabel: "4.1 kg",
+        weightLocked: false,
+      },
+      {
+        id: "p6",
+        name: "Lulu",
+        species: "Mèo",
+        breed: "Mèo Mướp",
+        age: "2 tuổi",
+        weightLabel: "3.9 kg",
+        weightLocked: true,
+        isHidden: true,
+        hiddenAt: "2026-11-08T10:00:00.000Z",
+        hiddenReason: "Khách tạm gửi bé về quê cùng gia đình",
+      },
     ],
     bookingHistory: [
       { id: "b4", code: "BK-9790", service: "Spa Combo VIP Chăm Sóc Toàn Diện", date: "2026-10-20", total: 750000, status: "Hoàn thành" },
@@ -178,22 +234,47 @@ export const INITIAL_CUSTOMERS: CustomerProfile[] = [
       { id: "r5", serviceOrProduct: "Spa Cắt Tỉa", rating: 5, comment: "Dịch vụ 5 sao, Kuro cắt lông tròn xoe như gấu bông!", date: "2026-10-30" },
     ],
   },
+  {
+    id: "cus-6",
+    fullName: "Đặng Quốc Minh",
+    avatar:
+      "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&auto=format&fit=crop&q=80",
+    email: "dangquocminh@gmail.com",
+    phone: "0988123990",
+    registeredDate: "2026-06-10",
+    petCount: 2,
+    bookingsCount: 3,
+    totalSpent: 0,
+    status: "active",
+    pets: [
+      { id: "p10", name: "Rocky", species: "Chó", breed: "Bull Pháp", age: "2 tuổi", weightLabel: "12 kg" },
+      { id: "p11", name: "Kem", species: "Thỏ", breed: "Thỏ Holland Lop", age: "1 tuổi", weightLabel: "1.8 kg" },
+    ],
+    bookingHistory: [],
+    orderHistory: [],
+    reviews: [],
+  },
 ];
 
-/** Filters customers by account status and search query (name, email, phone). */
+/** Filters customers by account status and search query (name, email, normalized phone). */
 export function filterCustomers(
   customers: CustomerProfile[],
   filterStatus: "all" | "active" | "locked",
   searchQuery: string
 ): CustomerProfile[] {
   const q = searchQuery.toLowerCase().trim();
+  const normPhoneQ = normalizeVietnamPhone(searchQuery);
+  const digitsQ = searchQuery.replace(/\D/g, "");
   return customers.filter((c) => {
     const matchStatus = filterStatus === "all" ? true : c.status === filterStatus;
+    const normPhone = normalizeVietnamPhone(c.phone);
     const matchSearch =
       !q ||
       c.fullName.toLowerCase().includes(q) ||
       c.email.toLowerCase().includes(q) ||
-      c.phone.includes(q);
+      c.phone.includes(q) ||
+      (normPhoneQ.length >= 3 && normPhone.includes(normPhoneQ)) ||
+      (digitsQ.length >= 3 && normPhone.includes(digitsQ));
     return matchStatus && matchSearch;
   });
 }

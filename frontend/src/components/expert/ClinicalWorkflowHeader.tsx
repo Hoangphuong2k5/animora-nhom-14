@@ -1,34 +1,31 @@
+/* eslint-disable @next/next/no-img-element */
 "use client";
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
+  Building2,
   CalendarCheck,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   ChevronUp,
+  Phone,
   Pill,
   Scale,
   Search,
   Stethoscope,
   UserCheck,
+  UserRound,
 } from "lucide-react";
 import {
   ExpertAppointment,
   ExpertPet,
   ExpertPetOwner,
-  PetSpeciesCode,
 } from "@/types/expert.type";
+import { PET_SPECIES_LABELS } from "@/constants/expert.constant";
 import { ROUTES } from "@/constants/config.constant";
-
-const SPECIES_LABELS: Record<PetSpeciesCode, string> = {
-  dog: "Chó",
-  cat: "Mèo",
-  rabbit: "Thỏ",
-  hamster: "Hamster",
-};
 
 interface ClinicalWorkflowHeaderProps {
   activeStage: "exam" | "prescription";
@@ -39,6 +36,10 @@ interface ClinicalWorkflowHeaderProps {
   onSelectPet: (id: string) => void;
   selectedApptId: string;
   onSelectAppt: (id: string) => void;
+  showAllClinicPets?: boolean;
+  onToggleShowAllClinicPets?: (next: boolean) => void;
+  scopedPetsCount?: number;
+  allClinicPetsCount?: number;
 }
 
 export function ClinicalWorkflowHeader({
@@ -50,6 +51,10 @@ export function ClinicalWorkflowHeader({
   onSelectPet,
   selectedApptId,
   onSelectAppt,
+  showAllClinicPets = false,
+  onToggleShowAllClinicPets,
+  scopedPetsCount,
+  allClinicPetsCount,
 }: ClinicalWorkflowHeaderProps) {
   const [isSwitcherOpen, setIsSwitcherOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -63,17 +68,43 @@ export function ClinicalWorkflowHeader({
     (a) => !selectedPetId || a.petId === selectedPetId
   );
 
-  const filteredPets = pets.filter((p) => {
-    if (!searchQuery.trim()) return true;
-    const q = searchQuery.toLowerCase().trim();
-    const owner = owners.find((o) => o.id === p.ownerId);
-    return (
-      p.name.toLowerCase().includes(q) ||
-      p.breed.toLowerCase().includes(q) ||
-      (owner?.fullName || "").toLowerCase().includes(q) ||
-      (owner?.phone || "").toLowerCase().includes(q)
-    );
-  });
+  const filteredPets = useMemo(
+    () =>
+      pets.filter((p) => {
+        if (!searchQuery.trim()) return true;
+        const q = searchQuery.toLowerCase().trim();
+        const owner = owners.find((o) => o.id === p.ownerId);
+        return (
+          p.name.toLowerCase().includes(q) ||
+          p.breed.toLowerCase().includes(q) ||
+          (owner?.fullName || "").toLowerCase().includes(q) ||
+          (owner?.phone || "").toLowerCase().includes(q) ||
+          (owner?.email || "").toLowerCase().includes(q)
+        );
+      }),
+    [pets, owners, searchQuery]
+  );
+
+  // Nhóm thú cưng đi kèm từng Chủ nuôi trong danh sách đổi bệnh nhân
+  const groupedFilteredPets = useMemo(() => {
+    const map = new Map<
+      string,
+      { owner: ExpertPetOwner; pets: ExpertPet[] }
+    >();
+    for (const p of filteredPets) {
+      const owner: ExpertPetOwner =
+        owners.find((o) => o.id === p.ownerId) ?? {
+          id: p.ownerId || "unknown-owner",
+          fullName: "Chủ nuôi chưa cập nhật",
+          phone: "",
+          email: "",
+        };
+      const existing = map.get(owner.id) ?? { owner, pets: [] };
+      existing.pets.push(p);
+      map.set(owner.id, existing);
+    }
+    return Array.from(map.values());
+  }, [filteredPets, owners]);
 
   // Build query string to preserve context when switching between Exam and Prescription
   const contextQuery = new URLSearchParams();
@@ -217,7 +248,7 @@ export function ClinicalWorkflowHeader({
                     {selectedPet.name}
                   </span>
                   <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300">
-                    {SPECIES_LABELS[selectedPet.species]} • {selectedPet.breed}
+                    {PET_SPECIES_LABELS[selectedPet.species]} • {selectedPet.breed}
                   </span>
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900">
                     <Scale className="w-3 h-3" />
@@ -301,64 +332,114 @@ export function ClinicalWorkflowHeader({
           </div>
         </div>
 
-        {/* Collapsible Pet Switcher Drawer (Only visible when clicked!) */}
+        {/* Collapsible Pet Switcher Drawer (Nhóm theo Chủ nuôi + tùy chọn mở rộng toàn phòng khám) */}
         {isSwitcherOpen && (
           <div className="p-3.5 border-t border-[#EBCFC6]/80 dark:border-[#6E2E40] bg-white/95 dark:bg-[#2A0C14]/95 rounded-b-2xl space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-bold text-zinc-600 dark:text-[#E5BFC4]">
-                Chọn thú cưng khác ({filteredPets.length} hồ sơ):
-              </span>
-              <div className="relative w-60">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-xs font-bold text-zinc-600 dark:text-[#E5BFC4]">
+                  {showAllClinicPets
+                    ? `Toàn bộ thú cưng phòng khám (${filteredPets.length} bé • ${groupedFilteredPets.length} chủ)`
+                    : `Bệnh nhân của bạn (${filteredPets.length} bé • ${groupedFilteredPets.length} chủ)`}
+                </span>
+
+                {onToggleShowAllClinicPets && (
+                  <button
+                    type="button"
+                    onClick={() => onToggleShowAllClinicPets(!showAllClinicPets)}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                      showAllClinicPets
+                        ? "bg-[#6B1F2E] text-white border-[#6B1F2E] dark:bg-[#FF7F6B] dark:text-[#2A0C14] dark:border-[#FF7F6B]"
+                        : "bg-[#FFF4E8]/70 dark:bg-[#4D1B2A]/60 text-[#6B1F2E] dark:text-[#FF7F6B] border-[#EBCFC6] dark:border-[#6E2E40] hover:border-[#6B1F2E]/60"
+                    }`}
+                  >
+                    <Building2 className="w-3 h-3" />
+                    <span>
+                      {showAllClinicPets
+                        ? `Thu gọn về bệnh nhân của tôi (${scopedPetsCount ?? 0})`
+                        : `Mở rộng toàn phòng khám (${allClinicPetsCount ?? pets.length})`}
+                    </span>
+                  </button>
+                )}
+              </div>
+
+              <div className="relative w-full sm:w-64">
                 <Search className="w-3.5 h-3.5 text-zinc-400 dark:text-[#E5BFC4]/70 absolute left-2.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Tìm tên bé, giống, SĐT chủ..."
+                  placeholder="Tìm tên bé, giống, tên hoặc SĐT chủ..."
                   className="w-full pl-8 pr-2.5 py-1 rounded-lg border border-[#EBCFC6]/90 dark:border-[#6E2E40] bg-[#FAF6F0]/60 dark:bg-[#4D1B2A]/60 text-xs text-zinc-900 dark:text-[#FFF4E8] outline-none focus:border-[#6B1F2E] dark:focus:border-[#FF7F6B]"
                 />
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-48 overflow-y-auto pr-1">
-              {filteredPets.map((p) => {
-                const owner = owners.find((o) => o.id === p.ownerId);
-                const isSelected = p.id === selectedPetId;
-                return (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => {
-                      onSelectPet(p.id);
-                      setIsSwitcherOpen(false);
-                    }}
-                    className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between gap-2 ${
-                      isSelected
-                        ? "border-[#6B1F2E] dark:border-[#FF7F6B] bg-[#FBE3E3]/55 dark:bg-[#5A2031]/65"
-                        : "border-[#EBCFC6]/70 dark:border-[#6E2E40] hover:border-[#6B1F2E]/40 dark:hover:border-[#FF7F6B]/50 bg-[#FFF4E8]/40 dark:bg-[#4D1B2A]/45"
-                    }`}
+            <div className="space-y-2.5 max-h-60 overflow-y-auto pr-1">
+              {groupedFilteredPets.length === 0 ? (
+                <div className="p-4 text-center text-xs text-zinc-400">
+                  Không tìm thấy thú cưng phù hợp.
+                </div>
+              ) : (
+                groupedFilteredPets.map(({ owner, pets: ownerPets }) => (
+                  <div
+                    key={owner.id}
+                    className="rounded-xl border border-[#EBCFC6]/70 dark:border-[#6E2E40] bg-[#FAF6F0]/50 dark:bg-[#4D1B2A]/25 p-2 space-y-1.5"
                   >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <img
-                        src={p.photo}
-                        alt={p.name}
-                        className="w-8 h-8 rounded-lg object-cover shrink-0"
-                      />
-                      <div className="min-w-0">
-                        <div className="font-bold text-xs text-zinc-900 dark:text-zinc-100 truncate">
-                          {p.name} ({SPECIES_LABELS[p.species]} • {p.weightKg}kg)
-                        </div>
-                        <div className="text-[10px] text-zinc-500 truncate">
-                          Chủ: {owner?.fullName}
-                        </div>
-                      </div>
+                    <div className="flex items-center justify-between gap-2 px-1 text-[11px]">
+                      <span className="inline-flex items-center gap-1.5 font-extrabold text-[#6B1F2E] dark:text-[#FF7F6B] truncate">
+                        <UserRound className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">{owner.fullName}</span>
+                      </span>
+                      {owner.phone && (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-zinc-500 dark:text-zinc-400 shrink-0">
+                          <Phone className="w-3 h-3" />
+                          <span>{owner.phone}</span>
+                        </span>
+                      )}
                     </div>
-                    {isSelected && (
-                      <CheckCircle2 className="w-4 h-4 text-[#6B1F2E] dark:text-[#FF7F6B] shrink-0" />
-                    )}
-                  </button>
-                );
-              })}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
+                      {ownerPets.map((p) => {
+                        const isSelected = p.id === selectedPetId;
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() => {
+                              onSelectPet(p.id);
+                              setIsSwitcherOpen(false);
+                            }}
+                            className={`p-2 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between gap-2 ${
+                              isSelected
+                                ? "border-[#6B1F2E] dark:border-[#FF7F6B] bg-[#FBE3E3]/70 dark:bg-[#5A2031]/75"
+                                : "border-[#EBCFC6]/70 dark:border-[#6E2E40] hover:border-[#6B1F2E]/40 dark:hover:border-[#FF7F6B]/50 bg-white dark:bg-[#2A0C14]/70"
+                            }`}
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <img
+                                src={p.photo}
+                                alt={p.name}
+                                className="w-8 h-8 rounded-lg object-cover shrink-0"
+                              />
+                              <div className="min-w-0">
+                                <div className="font-bold text-xs text-zinc-900 dark:text-zinc-100 truncate">
+                                  {p.name}
+                                </div>
+                                <div className="text-[10px] text-zinc-500 truncate">
+                                  {PET_SPECIES_LABELS[p.species]} • {p.breed} • {p.weightKg}kg
+                                </div>
+                              </div>
+                            </div>
+                            {isSelected && (
+                              <CheckCircle2 className="w-4 h-4 text-[#6B1F2E] dark:text-[#FF7F6B] shrink-0" />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))
+              )}
             </div>
           </div>
         )}

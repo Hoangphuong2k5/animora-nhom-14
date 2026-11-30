@@ -35,6 +35,26 @@ const KNOWN_EXPERT_IDS = new Set([
   "exp-spa-02",
 ]);
 
+function buildCustomExpertId(
+  prefix: "exp-vet" | "exp-spa",
+  user: SessionLikeUser
+): string {
+  const idRaw = user.id != null ? String(user.id).trim() : "";
+  if (idRaw.startsWith("exp-vet-") || idRaw.startsWith("exp-spa-")) {
+    return idRaw;
+  }
+  const emailRaw = String(user.email || "").trim().toLowerCase();
+  const seed = (idRaw || emailRaw)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48);
+  if (!seed) {
+    return prefix === "exp-vet" ? "exp-vet-01" : "exp-spa-01";
+  }
+  return `${prefix}-custom-${seed}`;
+}
+
 /**
  * Hàm thuần ánh xạ thông tin phiên đăng nhập (từ Server Action hoặc localStorage)
  * sang `expertId` và `identityOverride` (nếu là tài khoản Backend ngoài danh sách demo).
@@ -69,7 +89,7 @@ export function resolveExpertIdentityFromSession(
     rawRole === "spa"
   ) {
     return {
-      expertId: "exp-spa-01",
+      expertId: buildCustomExpertId("exp-spa", user),
       identityOverride: {
         fullName: user.fullName || undefined,
         email: user.email || undefined,
@@ -80,7 +100,7 @@ export function resolveExpertIdentityFromSession(
 
   if (rawExpertType === "vet" || rawRole === "doctor" || rawRole === "vet") {
     return {
-      expertId: "exp-vet-01",
+      expertId: buildCustomExpertId("exp-vet", user),
       identityOverride: {
         fullName: user.fullName || undefined,
         email: user.email || undefined,

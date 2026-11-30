@@ -1,6 +1,11 @@
 import type { Booking } from "@/types";
+import { readLiveSystemSettings } from "@/utils/systemSettingsPolicy";
 import { normalizeVietnamPhone } from "./customerPetOps";
-import type { CustomerViolationAssessment } from "./types";
+import type {
+  CustomerPrepaidUnlockRef,
+  CustomerViolationAssessment,
+  CustomerViolationBookingRef,
+} from "./types";
 
 function parseBookingTimestampMs(b: Booking): number {
   const datePart = b.date || "2026-01-01";
@@ -32,11 +37,13 @@ function isViolationBookingRecord(b: Booking): {
   }
 
   if (b.status === "Đã hủy") {
-    // Mục 5: Hủy trong vòng 3 giờ đối với đơn Trả sau tính 1 violation
+    // Hủy dưới mốc giờ quy định đối với đơn Trả sau tính 1 violation
+    const thresholdHours =
+      readLiveSystemSettings().policies.lateCancelThresholdHours;
     const apptMs = parseBookingTimestampMs(b);
     const cancelMs = b.cancelledAt ? new Date(b.cancelledAt).getTime() : 0;
     const cancelledUnder3h =
-      (cancelMs > 0 && (apptMs - cancelMs) / 3_600_000 < 3) ||
+      (cancelMs > 0 && (apptMs - cancelMs) / 3_600_000 < thresholdHours) ||
       Boolean(b.cancellationFee && b.cancellationFee > 0);
     if (cancelledUnder3h && (b.paymentTiming || "postpaid") === "postpaid") {
       return {
@@ -92,15 +99,25 @@ export function evaluateCustomerViolationStatus(
       noShowCount: 0,
       prepaidCompletedSinceLock: 0,
       isPostpaidLocked: false,
+      lockedAt: null,
       postpaidUnlockedAt: null,
       hasWarning: false,
       warningMessage: null,
       lockReasonMessage: null,
+      violatingBookings: [],
+      qualifyingPrepaidBookings: [],
     };
   }
 
-  const MS_90_DAYS = 90 * 24 * 60 * 60 * 1000;
-  const windowStartMs = now.getTime() - MS_90_DAYS;
+  const livePolicies = readLiveSystemSettings().policies;
+  const windowDays = livePolicies.violationWindowDays;
+  const lockThreshold = livePolicies.violationLockThresholdCount;
+  const unlockThreshold = livePolicies.violationUnlockPrepaidCount;
+  const thresholdHours = livePolicies.lateCancelThresholdHours;
+  const graceMinutes = livePolicies.checkinGraceMinutes;
+
+  const MS_WINDOW = windowDays * 24 * 60 * 60 * 1000;
+  const windowStartMs = now.getTime() - MS_WINDOW;
 
   const customerBookings = bookings.filter(
     (b) => normalizeVietnamPhone(b.phone) === normPhone
@@ -109,6 +126,7 @@ export function evaluateCustomerViolationStatus(
   const violationsInWindow: Array<{
     kind: "late_cancel" | "no_show";
     timestampMs: number;
+    ref: CustomerViolationBookingRef;
   }> = [];
 
   for (const b of customerBookings) {
@@ -122,18 +140,43 @@ export function evaluateCustomerViolationStatus(
       violationsInWindow.push({
         kind: check.kind,
         timestampMs: check.timestampMs,
+        ref: {
+          bookingId: b.id,
+          code: b.code || b.id,
+          date: b.date,
+          timeSlot: b.timeSlot,
+          service: b.service,
+          petName: b.petName,
+          kind: check.kind,
+          occurredAt: new Date(check.timestampMs).toISOString(),
+          reason:
+            b.cancelReason ||
+            (check.kind === "no_show"
+              ? `Không đến quá ${graceMinutes} phút ân hạn`
+              : `Hủy đơn Trả sau muộn (< ${thresholdHours} giờ trước giờ hẹn)`),
+        },
       });
     }
   }
 
   const timelineEvents: Array<
-    | { type: "violation"; kind: "late_cancel" | "no_show"; ts: number }
-    | { type: "prepaid_completed"; ts: number }
+    | {
+        type: "violation";
+        kind: "late_cancel" | "no_show";
+        ts: number;
+        ref: CustomerViolationBookingRef;
+      }
+    | {
+        type: "prepaid_completed";
+        ts: number;
+        ref: CustomerPrepaidUnlockRef;
+      }
   > = [
     ...violationsInWindow.map((v) => ({
       type: "violation" as const,
       kind: v.kind,
       ts: v.timestampMs,
+      ref: v.ref,
     })),
     ...customerBookings
       .filter(
@@ -141,37 +184,64 @@ export function evaluateCustomerViolationStatus(
           isQualifiedPrepaidForUnlock(b) &&
           parseBookingTimestampMs(b) >= windowStartMs
       )
-      .map((b) => ({
-        type: "prepaid_completed" as const,
-        ts: b.completedAt
+      .map((b) => {
+        const ts = b.completedAt
           ? new Date(b.completedAt).getTime()
-          : parseBookingTimestampMs(b),
-      })),
+          : parseBookingTimestampMs(b);
+        const amount = Number(
+          (b as Booking & { price?: number }).price ?? b.estimatedPrice ?? 0
+        );
+        return {
+          type: "prepaid_completed" as const,
+          ts,
+          ref: {
+            bookingId: b.id,
+            code: b.code || b.id,
+            date: b.date,
+            service: b.service,
+            completedAt: new Date(ts).toISOString(),
+            amount,
+          },
+        };
+      }),
   ].sort((a, b) => a.ts - b.ts);
 
   let activeViolationCount = 0;
   let activeLateCancelCount = 0;
   let activeNoShowCount = 0;
   let isLocked = false;
+  let lockedAtMs: number | null = null;
   let prepaidCompletedWhileLocked = 0;
   let lastUnlockedAtMs: number | null = null;
+  let activeViolationRefs: CustomerViolationBookingRef[] = [];
+  let activePrepaidRefs: CustomerPrepaidUnlockRef[] = [];
 
   for (const ev of timelineEvents) {
     if (ev.type === "violation") {
+      // Sau khi đã chạm ngưỡng 2/2 và bị khóa Trả sau, khách không thể tiếp tục đặt Trả sau để nhảy lên 3/2
+      if (isLocked) {
+        continue;
+      }
       activeViolationCount += 1;
       if (ev.kind === "late_cancel") activeLateCancelCount += 1;
       if (ev.kind === "no_show") activeNoShowCount += 1;
-      if (activeViolationCount >= 2) {
+      activeViolationRefs.push(ev.ref);
+      if (activeViolationCount >= lockThreshold) {
         isLocked = true;
+        lockedAtMs = ev.ts;
       }
     } else if (ev.type === "prepaid_completed" && isLocked) {
       prepaidCompletedWhileLocked += 1;
-      if (prepaidCompletedWhileLocked >= 2) {
+      activePrepaidRefs.push(ev.ref);
+      if (prepaidCompletedWhileLocked >= unlockThreshold) {
         isLocked = false;
+        lockedAtMs = null;
         activeViolationCount = 0;
         activeLateCancelCount = 0;
         activeNoShowCount = 0;
         prepaidCompletedWhileLocked = 0;
+        activeViolationRefs = [];
+        activePrepaidRefs = [];
         lastUnlockedAtMs = ev.ts;
       }
     }
@@ -179,11 +249,11 @@ export function evaluateCustomerViolationStatus(
 
   const hasWarning = activeViolationCount > 0;
   const warningMessage = hasWarning
-    ? `Khách hàng có ${activeViolationCount} vi phạm trong 90 ngày qua (${activeNoShowCount} lần không đến, ${activeLateCancelCount} lần hủy dưới 3h). Lễ tân vẫn được phép đặt lịch giúp.`
+    ? `Khách hàng có ${activeViolationCount} vi phạm trong ${windowDays} ngày qua (${activeNoShowCount} lần không đến, ${activeLateCancelCount} lần hủy dưới ${thresholdHours}h). Lễ tân vẫn được phép đặt lịch giúp.`
     : null;
 
   const lockReasonMessage = isLocked
-    ? `Khách hàng đang bị khóa lựa chọn "Trả sau" do đạt ${activeViolationCount}/2 lần vi phạm trong 90 ngày. Cần thanh toán trả trước online (hoặc thanh toán ngay tại quầy trước khi làm — đã hoàn thành ${prepaidCompletedWhileLocked}/2 ca trả trước hợp lệ để mở khóa lại).`
+    ? `Khách hàng đang bị khóa lựa chọn "Trả sau" do đạt ${activeViolationCount}/${lockThreshold} lần vi phạm trong ${windowDays} ngày. Cần thanh toán trả trước online (hoặc thanh toán ngay tại quầy trước khi làm — đã hoàn thành ${prepaidCompletedWhileLocked}/${unlockThreshold} ca trả trước hợp lệ để mở khóa lại).`
     : null;
 
   return {
@@ -193,11 +263,14 @@ export function evaluateCustomerViolationStatus(
     noShowCount: activeNoShowCount,
     prepaidCompletedSinceLock: prepaidCompletedWhileLocked,
     isPostpaidLocked: isLocked,
+    lockedAt: lockedAtMs ? new Date(lockedAtMs).toISOString() : null,
     postpaidUnlockedAt: lastUnlockedAtMs
       ? new Date(lastUnlockedAtMs).toISOString()
       : null,
     hasWarning,
     warningMessage,
     lockReasonMessage,
+    violatingBookings: activeViolationRefs,
+    qualifyingPrepaidBookings: activePrepaidRefs,
   };
 }

@@ -13,6 +13,8 @@ import {
   getTodayLocalIso,
 } from '@/data/serviceBookingData';
 import { CareRecord, CareRecordType, offsetDaysIso } from '@/data/petProfilesData';
+import { assessBookingCancellationPolicy } from './bookingPolicy';
+import { readLiveSystemSettings } from './systemSettingsPolicy';
 
 export const CANCEL_HOURS = 3;
 export const LATE_CANCEL_FEE_HOURS = 3;
@@ -20,8 +22,38 @@ export const LATE_CANCEL_FEE_PERCENT = 30;
 export const MAX_LOOKUP_ATTEMPTS_PER_MINUTE = 5;
 export const LOOKUP_WINDOW_MS = 60 * 1000;
 
-export type BookingTabCategory = 'upcoming' | 'past' | 'cancelled';
+export type BookingTabCategory = 'upcoming' | 'past' | 'reviews' | 'cancelled';
 export type BookingSortOrder = 'nearest' | 'farthest';
+
+export function isBookingEligibleForReview(booking: Booking): boolean {
+  return booking.status === 'Hoàn thành';
+}
+
+export function splitBookingsForReviews(bookings: Booking[]): {
+  pending: Booking[];
+  reviewed: Booking[];
+} {
+  const pending: Booking[] = [];
+  const reviewed: Booking[] = [];
+  for (const bk of bookings) {
+    if (!isBookingEligibleForReview(bk)) continue;
+    if (bk.review) {
+      reviewed.push(bk);
+    } else {
+      pending.push(bk);
+    }
+  }
+  const byNewest = (a: Booking, b: Booking) =>
+    (b.completedAt || b.date || '').localeCompare(a.completedAt || a.date || '');
+  const byReviewNewest = (a: Booking, b: Booking) =>
+    (b.review?.createdAt || b.date || '').localeCompare(
+      a.review?.createdAt || a.date || ''
+    );
+  return {
+    pending: pending.sort(byNewest),
+    reviewed: reviewed.sort(byReviewNewest),
+  };
+}
 
 export interface CancelReasonOption {
   id: string;
@@ -113,11 +145,12 @@ export function computeBookingEstimatedPrice(booking: Booking): number {
 }
 
 /**
- * Evaluates full reschedule & cancellation policy per Animora ver1.4.1 (Mục 5):
- * - Hủy trước >= 3 giờ: miễn phí (0%), đơn trả trước hoàn 100%.
+ * Evaluates full reschedule & cancellation policy per Animora v1.5 (SSOT: delegates to `assessBookingCancellationPolicy`):
+ * - Đổi lịch Online: chỉ cho phép khi còn >= 3 giờ (miễn phí, 0 violation). Còn < 3 giờ -> chặn đổi giờ online.
+ * - Hủy trước >= 3 giờ: miễn phí (0%), đơn trả trước hoàn 100%, 0 violation.
  * - Hủy trong vòng < 3 giờ:
- *   - Đơn trả trước đã thanh toán: giữ 30% giá trị đơn (hoàn 70%), trừ ngoại lệ cancelWithoutPenalty.
- *   - Đơn trả sau: không phạt tiền (0đ), ghi nhận 1 violation ở bộ đếm vi phạm.
+ *   - Đơn trả trước đã thanh toán: giữ 30% giá trị đơn (hoàn 70%), 0 violation.
+ *   - Đơn trả sau: 0đ, ghi nhận +1 violation (2 lần/90 ngày khóa Trả sau).
  */
 export function getBookingModificationPolicy(
   booking: Booking,
@@ -125,15 +158,34 @@ export function getBookingModificationPolicy(
 ): {
   canReschedule: boolean;
   canCancel: boolean;
-  reason?: 'status' | 'within_24h' | 'under_3h_fee_30' | 'under_3h_fee_50' | 'past' | 'overdue';
+  reason?:
+    | 'status'
+    | 'within_24h'
+    | 'under_3h_fee_30'
+    | 'under_3h_postpaid_violation'
+    | 'past'
+    | 'overdue';
   hoursRemaining: number;
   feePercent: number;
   feeAmount: number;
+  addsViolation: boolean;
   estimatedPrice: number;
 } {
   const status: BookingStatus = booking.status || 'Mới';
   const hoursRemaining = getHoursUntilBooking(booking, now);
   const estimatedPrice = computeBookingEstimatedPrice(booking);
+
+  if (status === 'Giữ chỗ' || status === 'Cần điều phối') {
+    return {
+      canReschedule: false,
+      canCancel: true,
+      hoursRemaining,
+      feePercent: 0,
+      feeAmount: 0,
+      addsViolation: false,
+      estimatedPrice,
+    };
+  }
 
   if (status !== 'Mới' && status !== 'Đã xác nhận') {
     return {
@@ -143,37 +195,46 @@ export function getBookingModificationPolicy(
       hoursRemaining,
       feePercent: 0,
       feeAmount: 0,
+      addsViolation: false,
       estimatedPrice,
     };
   }
 
   if (hoursRemaining <= 0) {
-    // Chưa hoàn thành dù đã quá giờ hẹn: cho đổi giờ / hủy miễn phí.
     return {
-      canReschedule: true,
-      canCancel: true,
+      canReschedule: false,
+      canCancel: false,
       reason: 'overdue',
       hoursRemaining,
       feePercent: 0,
       feeAmount: 0,
+      addsViolation: false,
       estimatedPrice,
     };
   }
 
-  const isUnder3Hours = hoursRemaining < LATE_CANCEL_FEE_HOURS;
-  const isPrepaidPaid =
-    booking.paymentTiming === 'prepaid' && booking.paymentState === 'paid';
+  const assessment = assessBookingCancellationPolicy({
+    startDateTime: getBookingDateTime(booking),
+    paymentTiming: booking.paymentTiming ?? 'postpaid',
+    isPaid: booking.paymentState === 'paid',
+    price: estimatedPrice,
+    cancelWithoutPenalty: booking.cancelWithoutPenalty,
+    now,
+  });
 
-  if (isUnder3Hours && isPrepaidPaid && !booking.cancelWithoutPenalty) {
-    const feePercent = LATE_CANCEL_FEE_PERCENT;
-    const feeAmount = Math.round((estimatedPrice * feePercent) / 100);
+  const liveCancelThreshold =
+    readLiveSystemSettings().policies.lateCancelThresholdHours;
+  const isUnder3Hours = hoursRemaining < liveCancelThreshold;
+
+  if (isUnder3Hours) {
     return {
-      canReschedule: true,
+      canReschedule: false,
       canCancel: true,
-      reason: 'under_3h_fee_30',
+      reason: assessment.feeAmount > 0 ? 'under_3h_fee_30' : 'under_3h_postpaid_violation',
       hoursRemaining,
-      feePercent,
-      feeAmount,
+      feePercent: assessment.feePercent,
+      feeAmount: assessment.feeAmount,
+      addsViolation: assessment.addsViolation,
       estimatedPrice,
     };
   }
@@ -184,20 +245,17 @@ export function getBookingModificationPolicy(
     hoursRemaining,
     feePercent: 0,
     feeAmount: 0,
+    addsViolation: false,
     estimatedPrice,
   };
 }
 
 /**
- * Computes the financial outcome of cancelling a booking right now.
- * - free: no fee, nothing to refund
- * - fee_due: 50% fee payable at the counter (postpaid / unpaid)
- * - refund_full: prepaid & paid, free cancellation -> full refund
- * - refund_partial: prepaid & paid, cancel < 3h -> refund (price - 50% fee)
+ * Computes the financial & violation outcome of cancelling a booking right now (SSOT via `assessBookingCancellationPolicy`).
  */
 export type CancellationOutcomeKind =
   | 'free'
-  | 'fee_due'
+  | 'postpaid_violation'
   | 'refund_full'
   | 'refund_partial';
 
@@ -208,25 +266,27 @@ export function getCancellationOutcome(
   feePercent: number;
   feeAmount: number;
   refundAmount: number;
+  addsViolation: boolean;
   estimatedPrice: number;
   kind: CancellationOutcomeKind;
 } {
   const policy = getBookingModificationPolicy(booking, now);
   const price = policy.estimatedPrice;
-  const fee = policy.feePercent > 0 ? policy.feeAmount : 0;
+  const fee = policy.feeAmount;
   const prepaidPaid =
     booking.paymentTiming === 'prepaid' && booking.paymentState === 'paid';
   const kind: CancellationOutcomeKind = prepaidPaid
     ? fee > 0
       ? 'refund_partial'
       : 'refund_full'
-    : fee > 0
-    ? 'fee_due'
+    : policy.addsViolation
+    ? 'postpaid_violation'
     : 'free';
   return {
     feePercent: policy.feePercent,
     feeAmount: fee,
     refundAmount: prepaidPaid ? Math.max(price - fee, 0) : 0,
+    addsViolation: policy.addsViolation,
     estimatedPrice: price,
     kind,
   };
@@ -330,17 +390,16 @@ export function formatBookingDateWithWeekday(
  */
 export function getBookingTabCategory(
   booking: Booking,
-  now: Date = getSafeNow()
+  _now: Date = getSafeNow()
 ): BookingTabCategory {
+  void _now;
   const status: BookingStatus = booking.status || 'Mới';
-  if (status === 'Đã hủy') {
+  if (status === 'Đã hủy' || status === 'Hết hạn giữ chỗ') {
     return 'cancelled';
   }
   if (status === 'Hoàn thành' || status === 'Không đến') {
     return 'past';
   }
-  // Chưa hoàn thành (Mới / Đã xác nhận) => luôn nằm ở "Sắp tới",
-  // kể cả khi đã quá giờ hẹn (hiển thị nhãn "Quá giờ hẹn").
   return 'upcoming';
 }
 
@@ -600,10 +659,19 @@ export function parseMyBookingsUrl(
   detailCode: string | null;
   queryCode: string | null;
   action: MyBookingsAction;
+  initialTab?: BookingTabCategory;
 } {
   const cleanPath = pathname.replace(/\/+$/, '') || '/';
   const params = new URLSearchParams(search);
   const queryCode = params.get('code')?.trim().toUpperCase() || null;
+  const rawTab = params.get('tab')?.trim().toLowerCase();
+  const initialTab: BookingTabCategory | undefined =
+    rawTab === 'reviews' ||
+    rawTab === 'past' ||
+    rawTab === 'cancelled' ||
+    rawTab === 'upcoming'
+      ? rawTab
+      : undefined;
 
   if (cleanPath === '/lich-hen') {
     return {
@@ -611,6 +679,7 @@ export function parseMyBookingsUrl(
       detailCode: null,
       queryCode,
       action: 'list',
+      ...(initialTab ? { initialTab } : {}),
     };
   }
 

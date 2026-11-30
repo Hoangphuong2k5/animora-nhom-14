@@ -1,142 +1,197 @@
-import { EntitySchema } from 'typeorm';
+import { EntitySchema } from "typeorm";
 
-const PetSpeciesEntity = new EntitySchema({
-  name: 'PetSpecies',
-  tableName: 'PetSpecies',
+/**
+ * 📌 CHỖ NÀY LÀM GÌ: Ánh xạ bảng dbo.pet_species (Tầng 1 - CSDL Animora v1.5)
+ * Hệ thống cố định chỉ hỗ trợ 4 loài: DOG, CAT, RODENT, RABBIT
+ */
+export const PetSpeciesEntity = new EntitySchema({
+  name: "PetSpecies",
+  tableName: "pet_species",
   columns: {
-    SpeciesID: { type: 'int', primary: true, generated: 'increment' },
-    SpeciesName: { type: 'nvarchar', length: 100, unique: true, nullable: false },
-    Description: { type: 'nvarchar', length: 500, nullable: true },
+    species_id: { type: "int", primary: true, generated: "increment" },
+    species_code: {
+      type: "nvarchar",
+      length: 20,
+      unique: true,
+      nullable: false,
+    },
+    species_name: {
+      type: "nvarchar",
+      length: 50,
+      unique: true,
+      nullable: false,
+    },
+    is_active: { type: "bit", default: true },
   },
 });
 
-const PetBreedEntity = new EntitySchema({
-  name: 'PetBreed',
-  tableName: 'PetBreeds',
+/**
+ * 📌 CHỖ NÀY LÀM GÌ: Ánh xạ bảng dbo.pet_breeds (Tầng 2 - CSDL Animora v1.5)
+ * Giống thú cưng tương ứng theo từng loài
+ */
+export const PetBreedEntity = new EntitySchema({
+  name: "PetBreed",
+  tableName: "pet_breeds",
   columns: {
-    BreedID: { type: 'int', primary: true, generated: 'increment' },
-    SpeciesID: { type: 'int', nullable: false },
-    BreedName: { type: 'nvarchar', length: 120, nullable: false },
-    Description: { type: 'nvarchar', length: 500, nullable: true },
+    breed_id: { type: "int", primary: true, generated: "increment" },
+    species_id: { type: "int", nullable: false },
+    breed_name: { type: "nvarchar", length: 120, nullable: false },
+    is_active: { type: "bit", default: true },
   },
 });
 
-const PetEntity = new EntitySchema({
-  name: 'Pet',
-  tableName: 'Pets',
+/**
+ * 📌 CHỖ NÀY LÀM GÌ: Ánh xạ bảng dbo.pets (Tầng 4 - CSDL Animora v1.5)
+ * Lưu trữ đầy đủ hồ sơ thú cưng, 4 trường y tế, cờ medical_locked và cơ chế xóa mềm is_hidden
+ */
+export const PetEntity = new EntitySchema({
+  name: "Pet",
+  tableName: "pets",
   columns: {
-    PetID: { type: 'bigint', primary: true, generated: 'increment' },
-    SpeciesID: { type: 'int', nullable: false },
-    BreedID: { type: 'int', nullable: true },
-    PetName: { type: 'nvarchar', length: 120, nullable: false },
-    BirthDate: { type: 'date', nullable: true },
-    Gender: { type: 'nvarchar', length: 20, nullable: true },
-    CurrentOwnerType: { type: 'nvarchar', length: 30, nullable: false },
-    CustomerID: { type: 'bigint', nullable: true },
-    Color: { type: 'nvarchar', length: 80, nullable: true },
-    WeightKg: { type: 'decimal', precision: 6, scale: 2, nullable: true },
-    MicrochipNumber: { type: 'nvarchar', length: 100, nullable: true },
-    GeneralNotes: { type: 'nvarchar', length: 1000, nullable: true },
-    IsActive: { type: 'bit', default: true },
-    CreatedAt: { type: 'datetime2', precision: 0, createDate: true },
-    UpdatedAt: { type: 'datetime2', precision: 0, nullable: true },
+    pet_id: { type: "bigint", primary: true, generated: "increment" },
+    pet_code: { type: "nvarchar", length: 30, unique: true, nullable: false },
+    customer_id: { type: "bigint", nullable: false },
+    species_id: { type: "int", nullable: false },
+    breed_id: { type: "int", nullable: true },
+    custom_breed_name: { type: "nvarchar", length: 120, nullable: true },
+    pet_name: { type: "nvarchar", length: 120, nullable: false },
+    gender: { type: "nvarchar", length: 15, default: "UNKNOWN" },
+    birth_date: { type: "date", nullable: true },
+    estimated_age_months: { type: "int", nullable: true },
+    coat_color: { type: "nvarchar", length: 100, nullable: true },
+    avatar_url: { type: "nvarchar", length: 1000, nullable: true },
+
+    // 4 trường y tế trọng yếu
+    weight_kg: { type: "decimal", precision: 6, scale: 2, nullable: true },
+    weight_source: {
+      type: "nvarchar",
+      length: 30,
+      default: "CUSTOMER_DECLARED",
+    },
+    allergies: { type: "nvarchar", length: "MAX", nullable: true },
+    special_behaviors: { type: "nvarchar", length: "MAX", nullable: true },
+    neutered_status: { type: "nvarchar", length: 20, default: "UNKNOWN" },
+    medical_locked: { type: "bit", default: false },
+    medical_locked_by: { type: "bigint", nullable: true },
+    medical_locked_at: { type: "datetime2", precision: 0, nullable: true },
+
+    // Xóa mềm: Ẩn thú cưng (chỉ KH) & Khôi phục (chỉ QL)
+    is_hidden: { type: "bit", default: false },
+    hidden_reason: { type: "nvarchar", length: 500, nullable: true },
+    hidden_by_user_id: { type: "bigint", nullable: true },
+    hidden_at: { type: "datetime2", precision: 0, nullable: true },
+    restored_by_user_id: { type: "bigint", nullable: true },
+    restored_at: { type: "datetime2", precision: 0, nullable: true },
+
+    row_version: { type: "int", default: 1 },
+    created_by_user_id: { type: "bigint", nullable: false },
+    created_at: { type: "datetime2", precision: 0, createDate: true },
+    updated_at: { type: "datetime2", precision: 0, updateDate: true },
   },
 });
 
-const PetImageEntity = new EntitySchema({
-  name: 'PetImage',
-  tableName: 'PetImages',
+/**
+ * 📌 CHỖ NÀY LÀM GÌ: Ánh xạ bảng dbo.pet_customer_notes (Ghi chú bổ sung từ khách)
+ */
+export const PetCustomerNoteEntity = new EntitySchema({
+  name: "PetCustomerNote",
+  tableName: "pet_customer_notes",
   columns: {
-    PetImageID: { type: 'bigint', primary: true, generated: 'increment' },
-    PetID: { type: 'bigint', nullable: false },
-    ImageUrl: { type: 'nvarchar', length: 1000, nullable: false },
-    IsPrimary: { type: 'bit', default: false },
-    UploadedAt: { type: 'datetime2', precision: 0, createDate: true },
+    customer_note_id: { type: "bigint", primary: true, generated: "increment" },
+    pet_id: { type: "bigint", nullable: false },
+    content: { type: "nvarchar", length: 1000, nullable: false },
+    created_by_user_id: { type: "bigint", nullable: false },
+    created_at: { type: "datetime2", precision: 0, createDate: true },
+    is_confirmed_by_doctor: { type: "bit", default: false },
+    merged_target_field: { type: "nvarchar", length: 20, nullable: true },
+    confirmed_by_doctor_id: { type: "bigint", nullable: true },
+    confirmed_at: { type: "datetime2", precision: 0, nullable: true },
   },
 });
 
-const MedicalRecordEntity = new EntitySchema({
-  name: 'MedicalRecord',
-  tableName: 'MedicalRecords',
+/**
+ * 📌 CHỖ NÀY LÀM GÌ: Ánh xạ bảng dbo.pet_weight_logs (Nhật ký biến thiên cân nặng)
+ */
+export const PetWeightLogEntity = new EntitySchema({
+  name: "PetWeightLog",
+  tableName: "pet_weight_logs",
   columns: {
-    MedicalRecordID: { type: 'bigint', primary: true, generated: 'increment' },
-    PetID: { type: 'bigint', nullable: false },
-    AppointmentID: { type: 'bigint', nullable: true },
-    DoctorEmployeeID: { type: 'bigint', nullable: false },
-    RecordDate: { type: 'datetime2', precision: 0, createDate: true },
-    Symptoms: { type: 'nvarchar', length: 'MAX', nullable: true },
-    ExaminationNotes: { type: 'nvarchar', length: 'MAX', nullable: true },
-    TreatmentPlan: { type: 'nvarchar', length: 'MAX', nullable: true },
-    SeverityClass: { type: 'nvarchar', length: 10, nullable: true },
-    FollowUpDate: { type: 'date', nullable: true },
-    RecordStatus: { type: 'nvarchar', length: 30, default: 'Completed' },
-    CreatedAt: { type: 'datetime2', precision: 0, createDate: true },
-    UpdatedAt: { type: 'datetime2', precision: 0, nullable: true },
+    weight_log_id: { type: "bigint", primary: true, generated: "increment" },
+    pet_id: { type: "bigint", nullable: false },
+    appointment_id: { type: "bigint", nullable: true },
+    weight_kg: { type: "decimal", precision: 6, scale: 2, nullable: false },
+    measurement_source: { type: "nvarchar", length: 30, nullable: false },
+    recorded_by_user_id: { type: "bigint", nullable: false },
+    recorded_by_role: { type: "nvarchar", length: 10, nullable: false },
+    note: { type: "nvarchar", length: 500, nullable: true },
+    recorded_at: { type: "datetime2", precision: 0, createDate: true },
   },
 });
 
-const VaccinationRecordEntity = new EntitySchema({
-  name: 'VaccinationRecord',
-  tableName: 'VaccinationRecords',
+/**
+ * 📌 CHỖ NÀY LÀM GÌ: Ánh xạ bảng dbo.pet_health_schedules (Sổ sức khỏe, lịch tiêm / tẩy giun / tái khám)
+ */
+export const PetHealthScheduleEntity = new EntitySchema({
+  name: "PetHealthSchedule",
+  tableName: "pet_health_schedules",
   columns: {
-    VaccinationRecordID: { type: 'bigint', primary: true, generated: 'increment' },
-    PetID: { type: 'bigint', nullable: false },
-    MedicalRecordID: { type: 'bigint', nullable: true },
-    VaccineName: { type: 'nvarchar', length: 200, nullable: false },
-    VaccinatedAt: { type: 'date', nullable: false },
-    NextDueDate: { type: 'date', nullable: true },
-    BatchNumber: { type: 'nvarchar', length: 100, nullable: true },
-    Notes: { type: 'nvarchar', length: 1000, nullable: true },
+    health_schedule_id: {
+      type: "bigint",
+      primary: true,
+      generated: "increment",
+    },
+    pet_id: { type: "bigint", nullable: false },
+    medical_record_id: { type: "bigint", nullable: true },
+    schedule_type: { type: "nvarchar", length: 20, nullable: false },
+    title: { type: "nvarchar", length: 200, nullable: false },
+    performed_date: { type: "date", nullable: true },
+    next_due_date: { type: "date", nullable: true },
+    reminder_status: { type: "nvarchar", length: 20, default: "PENDING" },
+    notes: { type: "nvarchar", length: 1000, nullable: true },
+    created_by_user_id: { type: "bigint", nullable: false },
+    created_at: { type: "datetime2", precision: 0, createDate: true },
   },
 });
 
-const DewormingRecordEntity = new EntitySchema({
-  name: 'DewormingRecord',
-  tableName: 'DewormingRecords',
+/**
+ * 📌 CHỖ NÀY LÀM GÌ: Ánh xạ bảng dbo.pet_medical_update_proposals (Đề xuất sửa y tế khi medical_locked = 1)
+ */
+export const PetMedicalUpdateProposalEntity = new EntitySchema({
+  name: "PetMedicalUpdateProposal",
+  tableName: "pet_medical_update_proposals",
   columns: {
-    DewormingRecordID: { type: 'bigint', primary: true, generated: 'increment' },
-    PetID: { type: 'bigint', nullable: false },
-    MedicalRecordID: { type: 'bigint', nullable: true },
-    ProductName: { type: 'nvarchar', length: 200, nullable: false },
-    DewormedAt: { type: 'date', nullable: false },
-    NextDueDate: { type: 'date', nullable: true },
-    Dosage: { type: 'nvarchar', length: 100, nullable: true },
-    Notes: { type: 'nvarchar', length: 1000, nullable: true },
+    proposal_id: { type: "bigint", primary: true, generated: "increment" },
+    pet_id: { type: "bigint", nullable: false },
+    customer_id: { type: "bigint", nullable: false },
+    proposed_field: { type: "nvarchar", length: 30, nullable: false },
+    proposed_value: { type: "nvarchar", length: 1000, nullable: false },
+    customer_note: { type: "nvarchar", length: 500, nullable: true },
+    is_confirmed_by_doctor: { type: "bit", default: false },
+    merged_target_field: { type: "nvarchar", length: 30, nullable: true },
+    confirmed_by_doctor_id: { type: "bigint", nullable: true },
+    confirmed_at: { type: "datetime2", precision: 0, nullable: true },
+    rejection_reason: { type: "nvarchar", length: 500, nullable: true },
+    rejected_by_doctor_id: { type: "bigint", nullable: true },
+    rejected_at: { type: "datetime2", precision: 0, nullable: true },
+    created_at: { type: "datetime2", precision: 0, createDate: true },
   },
 });
 
-const PetReminderEntity = new EntitySchema({
-  name: 'PetReminder',
-  tableName: 'PetReminders',
-  columns: {
-    PetReminderID: { type: 'bigint', primary: true, generated: 'increment' },
-    PetID: { type: 'bigint', nullable: false },
-    CustomerID: { type: 'bigint', nullable: false },
-    ReminderTypeID: { type: 'int', nullable: false },
-    ReminderTitle: { type: 'nvarchar', length: 200, nullable: false },
-    ReminderDescription: { type: 'nvarchar', length: 1000, nullable: true },
-    RemindAt: { type: 'datetime2', precision: 0, nullable: false },
-    ReminderStatus: { type: 'nvarchar', length: 30, default: 'Pending' },
-    IsRecurring: { type: 'bit', default: false },
-    RecurrenceRule: { type: 'nvarchar', length: 200, nullable: true },
-    CreatedAt: { type: 'datetime2', precision: 0, createDate: true },
-  },
-});
+// Alias tương thích ngược
+export const PetImageEntity = PetEntity;
+export const MedicalRecordEntity = PetHealthScheduleEntity;
+export const VaccinationRecordEntity = PetHealthScheduleEntity;
+export const DewormingRecordEntity = PetHealthScheduleEntity;
+export const PetReminderEntity = PetHealthScheduleEntity;
 
-export {
-  PetSpeciesEntity,
-  PetBreedEntity,
-  PetEntity,
-  PetImageEntity,
-  MedicalRecordEntity,
-  VaccinationRecordEntity,
-  DewormingRecordEntity,
-  PetReminderEntity,
-};
 export default {
   PetSpeciesEntity,
   PetBreedEntity,
   PetEntity,
+  PetCustomerNoteEntity,
+  PetWeightLogEntity,
+  PetHealthScheduleEntity,
+  PetMedicalUpdateProposalEntity,
   PetImageEntity,
   MedicalRecordEntity,
   VaccinationRecordEntity,

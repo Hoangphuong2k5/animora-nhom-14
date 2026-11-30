@@ -1,3 +1,4 @@
+// Author: ToanNgoDev & Animora Team (Group 14)
 import defaultBookingService from '../services/booking.service.js';
 import asyncHandler from '../utils/asyncHandler.js';
 import { successResponse, paginatedResponse } from '../utils/apiResponse.js';
@@ -58,4 +59,3 @@ class BookingController {
 const defaultBookingController = new BookingController();
 export { defaultBookingController, BookingController };
 export default defaultBookingController;
-

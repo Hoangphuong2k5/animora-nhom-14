@@ -1,4 +1,4 @@
-// Author: TrungQuanDev & Animora Team (Group 14)
+// Author: ToanNgoDev & Animora Team (Group 14)
 import { OAuth2Client } from 'google-auth-library';
 import { env } from '../config/environment.js';
 import ApiError from '../utils/ApiError.js';

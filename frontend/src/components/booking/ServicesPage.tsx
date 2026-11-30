@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Booking, Language, PageId } from '@/types';
+import { Booking, Language, PageId, UserAccount } from '@/types';
 import {
   ServiceCategoryId,
   ServiceEntity,
@@ -12,7 +12,10 @@ import { ServiceCatalogView } from './services/ServiceCatalogView';
 interface ServicesPageProps {
   lang: Language;
   bookings: Booking[];
+  currentUser?: UserAccount | null;
   onAddBooking: (booking: Booking) => void;
+  onUpdateBooking?: (booking: Booking) => void;
+  onShowToast?: (text: string) => void;
   onNavigate: (page: PageId) => void;
   onBookService: (serviceSlug?: string) => void;
   initialSelectedService?: string;
@@ -25,6 +28,10 @@ function parseSlugFromPath(pathname: string): string | null {
 
 export const ServicesPage = ({
   lang,
+  bookings,
+  currentUser = null,
+  onUpdateBooking,
+  onShowToast,
   onBookService,
 }: ServicesPageProps) => {
   const [activeSlug, setActiveSlug] = useState<string | null>(() =>
@@ -84,6 +91,10 @@ export const ServicesPage = ({
       <ServiceDetailView
         lang={lang}
         activeService={activeService}
+        bookings={bookings}
+        currentUser={currentUser}
+        onUpdateBooking={onUpdateBooking}
+        onShowToast={onShowToast}
         onBackToList={handleBackToList}
         onBookFromDetail={handleBookFromDetail}
         onOpenServiceDetail={handleOpenServiceDetail}
@@ -94,6 +105,7 @@ export const ServicesPage = ({
   return (
     <ServiceCatalogView
       lang={lang}
+      bookings={bookings}
       selectedCategory={selectedCategory}
       filteredServices={filteredServices}
       onSelectCategory={setSelectedCategory}

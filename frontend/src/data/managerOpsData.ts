@@ -88,9 +88,6 @@ export interface EmployeeCertificate {
   name: string;
   issuer: string;
   issuedAt: string;
-  status: ApprovalStatus;
-  reviewedAt?: string;
-  rejectReason?: string;
 }
 
 export interface ManagerEmployee {
@@ -125,8 +122,8 @@ export const SEED_EMPLOYEES: ManagerEmployee[] = [
     completedAppointments: 48,
     rating: 4.95,
     certificates: [
-      { id: "c-1", name: "Bằng Bác sĩ Thú y CKI", issuer: "ĐH Nông Lâm TP.HCM", issuedAt: "2018-06-20", status: "approved", reviewedAt: "2026-01-05" },
-      { id: "c-2", name: "Chứng chỉ Siêu âm & X-Quang thú nhỏ (ISFM)", issuer: "ISFM", issuedAt: "2025-09-12", status: "pending" },
+      { id: "c-1", name: "Bằng Bác sĩ Thú y CKI", issuer: "ĐH Nông Lâm TP.HCM", issuedAt: "2018-06-20" },
+      { id: "c-2", name: "Chứng chỉ Siêu âm & X-Quang thú nhỏ (ISFM)", issuer: "ISFM", issuedAt: "2025-09-12" },
     ],
   },
   {
@@ -142,8 +139,8 @@ export const SEED_EMPLOYEES: ManagerEmployee[] = [
     completedAppointments: 35,
     rating: 4.7,
     certificates: [
-      { id: "c-3", name: "Bằng Bác sĩ Thú y", issuer: "Học viện Nông nghiệp Việt Nam", issuedAt: "2020-07-01", status: "approved", reviewedAt: "2026-01-05" },
-      { id: "c-4", name: "Chứng chỉ Kiểm soát Dịch bệnh (CDC VET)", issuer: "CDC VET", issuedAt: "2026-10-02", status: "pending" },
+      { id: "c-3", name: "Bằng Bác sĩ Thú y", issuer: "Học viện Nông nghiệp Việt Nam", issuedAt: "2020-07-01" },
+      { id: "c-4", name: "Chứng chỉ Kiểm soát Dịch bệnh (CDC VET)", issuer: "CDC VET", issuedAt: "2026-10-02" },
     ],
   },
   {
@@ -159,7 +156,7 @@ export const SEED_EMPLOYEES: ManagerEmployee[] = [
     completedAppointments: 0,
     rating: 4.9,
     certificates: [
-      { id: "c-5", name: "Chứng chỉ Grooming quốc tế (IPG)", issuer: "International Professional Groomers", issuedAt: "2022-03-15", status: "approved", reviewedAt: "2026-01-06" },
+      { id: "c-5", name: "Chứng chỉ Grooming quốc tế (IPG)", issuer: "International Professional Groomers", issuedAt: "2022-03-15" },
     ],
   },
   {
@@ -175,7 +172,7 @@ export const SEED_EMPLOYEES: ManagerEmployee[] = [
     completedAppointments: 0,
     rating: 4.6,
     certificates: [
-      { id: "c-6", name: "Chứng chỉ Spa thú cưng cơ bản", issuer: "Animora Academy", issuedAt: "2026-10-20", status: "pending" },
+      { id: "c-6", name: "Chứng chỉ Spa thú cưng cơ bản", issuer: "Animora Academy", issuedAt: "2026-10-20" },
     ],
   },
   {
@@ -191,7 +188,7 @@ export const SEED_EMPLOYEES: ManagerEmployee[] = [
     completedAppointments: 0,
     rating: 4.5,
     certificates: [
-      { id: "c-7", name: "Chứng chỉ Chăm sóc thú cưng nội trú", issuer: "Animora Academy", issuedAt: "2026-11-01", status: "pending" },
+      { id: "c-7", name: "Chứng chỉ Chăm sóc thú cưng cơ bản", issuer: "Animora Academy", issuedAt: "2026-11-01" },
     ],
   },
 ];
@@ -385,24 +382,31 @@ export function parseBookingStart(date: string, timeSlot?: string): Date | null 
 }
 
 /**
- * Chính sách hủy/đổi lịch:
- * - Hủy trước giờ hẹn: miễn phí 100% (không phạt phí).
- * - Đơn thanh toán trước: hoàn tiền 100%.
- * - Đơn thanh toán sau: hủy trực tiếp tại quầy 0đ.
+ * Chính sách hủy/đổi lịch chuẩn Animora v1.5 (Module 3.2):
+ * - Hủy trước ≥ 3 giờ: miễn phí 100% (trả trước hoàn 100%, trả sau 0đ / 0 violation).
+ * - Hủy < 3 giờ: đơn trả trước giữ 30% (hoàn 70%); đơn trả sau 0đ + 1 violation.
  */
 export function assessCancellation(start: Date | null, now: Date = new Date()): CancellationAssessment {
   if (!start) {
     return { hoursBefore: Infinity, zone: "free", feePercent: 0, label: "Không xác định giờ hẹn – miễn phí" };
   }
   const hoursBefore = (start.getTime() - now.getTime()) / 3_600_000;
+  if (hoursBefore >= 3) {
+    return { hoursBefore, zone: "free", feePercent: 0, label: "Hủy trước ≥ 3 giờ – Miễn phí 100% (0đ, 0 violation)" };
+  }
   if (hoursBefore > 0) {
-    return { hoursBefore, zone: "free", feePercent: 0, label: "Hủy trước giờ hẹn – Miễn phí 100% (0đ)" };
+    return {
+      hoursBefore,
+      zone: "penalty",
+      feePercent: 30,
+      label: "Hủy trong vòng < 3 giờ – Trả trước giữ 30% (hoàn 70%); Trả sau 0đ + 1 violation",
+    };
   }
   return {
     hoursBefore,
     zone: "exception",
-    feePercent: 0,
-    label: "Đã qua giờ hẹn – Quản lý xem xét",
+    feePercent: 30,
+    label: "Đã qua giờ hẹn – Áp dụng chính sách hủy muộn (< 3 giờ) / Không đến",
   };
 }
 
@@ -411,22 +415,26 @@ export function assessCancellation(start: Date | null, now: Date = new Date()): 
 /* ------------------------------------------------------------------ */
 
 export type PurchaseOrderStatus =
+  | "draft"
   | "sent"
   | "supplier_confirmed"
-  | "supplier_adjusted"
   | "supplier_rejected"
   | "delivering"
+  | "received_at_dock"
   | "received_partial"
+  | "closed_short"
   | "received";
 
 export const PO_STATUS_LABEL: Record<PurchaseOrderStatus, string> = {
+  draft: "Nháp (Chưa gửi)",
   sent: "Đã gửi NCC",
   supplier_confirmed: "NCC đã xác nhận",
-  supplier_adjusted: "NCC điều chỉnh SL",
   supplier_rejected: "NCC từ chối",
   delivering: "Đang giao hàng",
-  received_partial: "Nhập thiếu (Đối soát)",
-  received: "Đã nhập kho",
+  received_at_dock: "Đã nhận hàng (Chờ kiểm đếm)",
+  received_partial: "Giao thiếu (Chờ giao bù)",
+  closed_short: "Đóng đơn (Chốt thực nhận)",
+  received: "Đã nhập kho đủ",
 };
 
 export interface NewProductPOMeta {
@@ -442,11 +450,55 @@ export interface PurchaseOrderLine {
   quantity: number;
   /** Số lượng NCC xác nhận (nếu điều chỉnh) */
   confirmedQuantity?: number;
-  /** Số lượng thực nhận tại kho sau kiểm đếm */
+  /** Tổng số lượng ĐẠT CHUẨN đã kiểm đếm nhập vào tồn bán */
   receivedQuantity?: number;
+  /** Tổng số lượng HÀNG LỖI / HƯ HỎNG phát hiện lúc nhập PO (ghi Sổ hàng lỗi, 0 vào tồn bán) */
+  receivedDefectiveQuantity?: number;
   unitCost: number;
   /** Thông tin SKU mới nếu mặt hàng chưa có trong kho */
   newProductMeta?: NewProductPOMeta;
+}
+
+export type PurchaseOrderLogEventType =
+  | "created_draft"
+  | "updated_draft"
+  | "sent"
+  | "supplier_confirmed"
+  | "supplier_rejected"
+  | "manager_cancelled"
+  | "delivering"
+  | "backorder_delivering"
+  | "received_at_dock"
+  | "counted_short"
+  | "counted_backorder"
+  | "counted_full"
+  | "closed_short";
+
+export interface PurchaseOrderLogItemDetail {
+  productId: string;
+  productName: string;
+  /** Dùng khi NCC đề xuất điều chỉnh số lượng hoặc QL chấp nhận */
+  fromQty?: number;
+  toQty?: number;
+  /** Dùng khi kiểm đếm / nhập kho / nhập bù từng đợt */
+  goodQty?: number;
+  defectiveQty?: number;
+  remainingQty?: number;
+}
+
+export interface PurchaseOrderLogEntry {
+  id: string;
+  type: PurchaseOrderLogEventType;
+  /** ISO date hoặc datetime (YYYY-MM-DD hoặc YYYY-MM-DDTHH:mm:ss) */
+  at: string;
+  actor: string;
+  actorRole: "manager" | "supplier" | "system";
+  /** Số thứ tự đợt giao/nhận (1, 2, 3...) */
+  batchNo?: number;
+  title: string;
+  summary?: string;
+  note?: string;
+  items?: PurchaseOrderLogItemDetail[];
 }
 
 export interface PurchaseOrder {
@@ -456,11 +508,20 @@ export interface PurchaseOrder {
   lines: PurchaseOrderLine[];
   status: PurchaseOrderStatus;
   createdAt: string;
+  sentAt?: string;
+  supplierRespondedAt?: string;
+  deliveringAt?: string;
   expectedDate: string;
+  receivedAtDockAt?: string;
   receivedAt?: string;
+  managerAcceptedAdjustAt?: string;
+  managerAcceptedAdjustmentAt?: string;
+  closedAt?: string;
   note?: string;
-  /** Ghi chú đối soát khi kiểm đếm thực tế ít hơn số NCC báo giao */
+  /** Ghi chú chênh lệch khi giao thiếu hoặc phát hiện hàng lỗi */
   discrepancyNote?: string;
+  /** Nhật ký sự kiện vòng đời (append-only) ghi chi tiết kiểm đếm thiếu, giao bù, nhập bù... */
+  lifecycleLogs?: PurchaseOrderLogEntry[];
 }
 
 export const SUPPLIER_OPTIONS = [
@@ -474,33 +535,218 @@ export const SEED_PURCHASE_ORDERS: PurchaseOrder[] = [
     id: "po-1",
     code: "PO-202611-001",
     supplierName: "Công ty TNHH Royal Canin Việt Nam",
-    lines: [{ productId: "p-seed-1", productName: "Hạt Royal Canin Mini Adult 2kg", quantity: 30, unitCost: 320000 }],
+    lines: [
+      {
+        productId: "prod-1",
+        productName: "Hạt NutriPet hữu cơ đa loài (2kg)",
+        quantity: 20,
+        confirmedQuantity: 20,
+        unitCost: 210000,
+      },
+      {
+        productId: "prod-2",
+        productName: "Hạt cá hồi hữu cơ Animora Royal cho mèo (1.5kg)",
+        quantity: 15,
+        confirmedQuantity: 15,
+        unitCost: 245000,
+      },
+    ],
     status: "delivering",
-    createdAt: "2026-11-05",
-    expectedDate: "2026-11-13",
+    createdAt: "2026-11-18",
+    sentAt: "2026-11-18",
+    supplierRespondedAt: "2026-11-19",
+    deliveringAt: "2026-11-24",
+    expectedDate: "2026-11-25",
+    note: "Đơn nhập đa dòng thức ăn định kỳ tuần 4",
+    lifecycleLogs: [
+      {
+        id: "seed-log-po1-1",
+        type: "sent",
+        at: "2026-11-18T09:15:00",
+        actor: "Quản lý kho",
+        actorRole: "manager",
+        title: "Gửi đơn đặt hàng tới NCC",
+        summary: "Gửi 2 mặt hàng tới Công ty TNHH Royal Canin Việt Nam · Dự kiến giao 25-11-2026",
+        note: "Đơn nhập thức ăn định kỳ tuần 4",
+      },
+      {
+        id: "seed-log-po1-2",
+        type: "supplier_confirmed",
+        at: "2026-11-19T10:30:00",
+        actor: "Công ty TNHH Royal Canin Việt Nam",
+        actorRole: "supplier",
+        title: "NCC xác nhận đủ số lượng",
+        summary: "Xác nhận đủ 2 mặt hàng · Chốt lịch giao 25-11-2026",
+      },
+      {
+        id: "seed-log-po1-3",
+        type: "delivering",
+        at: "2026-11-24T08:00:00",
+        actor: "Công ty TNHH Royal Canin Việt Nam",
+        actorRole: "supplier",
+        batchNo: 1,
+        title: "NCC xuất giao hàng",
+        summary: "Kiện hàng đang trên đường giao tới kho Animora",
+      },
+    ],
   },
   {
     id: "po-2",
     code: "PO-202611-002",
     supplierName: "Công ty CP Dược Thú Y Vemedim",
     lines: [
-      { productId: "p-seed-2", productName: "Thuốc tẩy giun Vemedim", quantity: 50, confirmedQuantity: 40, unitCost: 45000 },
+      {
+        productId: "prod-rx-02",
+        productName: "Meloxicam Oral Suspension 1.5mg/ml (Metacam)",
+        quantity: 20,
+        confirmedQuantity: 20,
+        unitCost: 115000,
+      },
     ],
-    status: "supplier_adjusted",
-    createdAt: "2026-11-08",
-    expectedDate: "2026-11-15",
-    note: "NCC chỉ còn 40 hộp trong kho",
+    status: "supplier_confirmed",
+    createdAt: "2026-11-20",
+    sentAt: "2026-11-20",
+    supplierRespondedAt: "2026-11-21",
+    expectedDate: "2026-11-27",
+    note: "Đơn nhập bổ sung thuốc giảm đau thú y theo tồn sẵn có tại NCC",
+    lifecycleLogs: [
+      {
+        id: "seed-log-po2-1",
+        type: "sent",
+        at: "2026-11-20T14:20:00",
+        actor: "Quản lý kho",
+        actorRole: "manager",
+        title: "Gửi đơn đặt hàng tới NCC",
+        summary: "Gửi 1 mặt hàng tới Công ty CP Dược Thú Y Vemedim",
+      },
+      {
+        id: "seed-log-po2-2",
+        type: "supplier_confirmed",
+        at: "2026-11-21T09:45:00",
+        actor: "Công ty CP Dược Thú Y Vemedim",
+        actorRole: "supplier",
+        title: "NCC xác nhận đủ số lượng",
+        summary: "Xác nhận đủ 1 mặt hàng · Chốt lịch giao 27-11-2026",
+      },
+    ],
   },
   {
     id: "po-3",
     code: "PO-202611-003",
     supplierName: "Petcare Accessories Co.",
-    lines: [{ productId: "p-seed-3", productName: "Vòng cổ phản quang size M", quantity: 20, unitCost: 65000 }],
+    lines: [
+      {
+        productId: "prod-15",
+        productName: "Bộ dây dắt và yếm ngực da mềm lót đệm thoáng khí Animora",
+        quantity: 15,
+        unitCost: 185000,
+      },
+      {
+        productId: "prod-11",
+        productName: "Tháp trụ cào móng gỗ sồi và nhà nghỉ ấm áp cho mèo",
+        quantity: 8,
+        unitCost: 420000,
+      },
+    ],
     status: "sent",
-    createdAt: "2026-11-11",
-    expectedDate: "2026-11-18",
+    createdAt: "2026-11-22",
+    sentAt: "2026-11-22",
+    expectedDate: "2026-11-28",
+    lifecycleLogs: [
+      {
+        id: "seed-log-po3-1",
+        type: "sent",
+        at: "2026-11-22T11:00:00",
+        actor: "Quản lý kho",
+        actorRole: "manager",
+        title: "Gửi đơn đặt hàng tới NCC",
+        summary: "Gửi 2 mặt hàng tới Petcare Accessories Co. · Dự kiến giao 28-11-2026",
+      },
+    ],
+  },
+  {
+    id: "po-4",
+    code: "PO-202611-004",
+    supplierName: "Công ty CP Dược Thú Y Vemedim",
+    lines: [
+      {
+        productId: "prod-rx-01",
+        productName: "Amoxicillin Clavulanate (Synulox 250mg)",
+        quantity: 100,
+        unitCost: 12000,
+      },
+    ],
+    status: "draft",
+    createdAt: "2026-11-24",
+    expectedDate: "2026-11-30",
+    note: "Bản nháp dự trù thuốc kháng sinh cho tháng 12",
+    lifecycleLogs: [
+      {
+        id: "seed-log-po4-1",
+        type: "created_draft",
+        at: "2026-11-24T16:10:00",
+        actor: "Quản lý kho",
+        actorRole: "manager",
+        title: "Tạo đơn nháp nội bộ",
+        summary: "Lưu nháp 1 mặt hàng cho Công ty CP Dược Thú Y Vemedim (chưa gửi NCC)",
+        note: "Bản nháp dự trù thuốc kháng sinh cho tháng 12",
+      },
+    ],
   },
 ];
+
+const LEGACY_PO_PRODUCT_MIGRATION: Record<
+  string,
+  { productId: string; productName: string }
+> = {
+  "p-seed-1": {
+    productId: "prod-1",
+    productName: "Hạt NutriPet hữu cơ đa loài (2kg)",
+  },
+  "p-seed-2": {
+    productId: "prod-rx-02",
+    productName: "Meloxicam Oral Suspension 1.5mg/ml (Metacam)",
+  },
+  "p-seed-3": {
+    productId: "prod-15",
+    productName: "Bộ dây dắt và yếm ngực da mềm lót đệm thoáng khí Animora",
+  },
+};
+
+/**
+ * EC-SHP-09 + Migration:
+ * - Tự động ánh xạ các PO seed cũ (`p-seed-1..3`) sang mã sản phẩm thật để nhập kho cộng đúng tồn.
+ * - Tự động chuyển các PO cũ còn kẹt ở trạng thái legacy `supplier_adjusted` sang `supplier_confirmed`.
+ */
+export function migrateLegacySeedPurchaseOrders(
+  pos: PurchaseOrder[]
+): { migrated: PurchaseOrder[]; changed: boolean } {
+  let changed = false;
+  const migrated = pos.map((po) => {
+    let poChanged = false;
+    const nextLines = po.lines.map((line) => {
+      const replacement = LEGACY_PO_PRODUCT_MIGRATION[line.productId];
+      if (!replacement) return line;
+      poChanged = true;
+      changed = true;
+      return {
+        ...line,
+        productId: replacement.productId,
+        productName: replacement.productName,
+      };
+    });
+
+    let nextStatus = po.status;
+    if ((po.status as string) === "supplier_adjusted") {
+      nextStatus = "supplier_confirmed";
+      poChanged = true;
+      changed = true;
+    }
+
+    return poChanged ? { ...po, status: nextStatus, lines: nextLines } : po;
+  });
+  return { migrated, changed };
+}
 
 export function poTotal(po: PurchaseOrder): number {
   return po.lines.reduce(

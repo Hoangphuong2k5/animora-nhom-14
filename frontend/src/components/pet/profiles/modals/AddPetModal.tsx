@@ -20,16 +20,11 @@ import {
   toLocalIsoDate,
   translateSpecies,
 } from '@/data/petProfilesData';
-
-const DEFAULT_SPECIES_PHOTOS: Record<PetSpecies, string> = {
-  Chó: '/assets/images/hero_golden_retriever_1793177482877.jpg',
-  Mèo: '/assets/images/about_fluffy_cat_1793177483392.jpg',
-  Thỏ: '/assets/adoption/tuyet-nhung-1.jpg',
-  Hamster: '/assets/adoption/banh-quy-1.jpg',
-  Chim: '/assets/adoption/kiwi-1.jpg',
-  'Bò sát': '/assets/images/about_fluffy_cat_1793177483392.jpg',
-  Khác: '/assets/images/about_fluffy_cat_1793177483392.jpg',
-};
+import {
+  DEFAULT_SPECIES_PHOTOS,
+  STANDARD_PET_SPECIES,
+  getSpeciesSelectItems,
+} from '../petFormShared';
 
 interface AddPetModalProps {
   open: boolean;
@@ -54,7 +49,7 @@ function AddPetFormInner({
   const [newPetBirthDate, setNewPetBirthDate] = useState('2025-04-10');
   const [newPetWeight, setNewPetWeight] = useState('3.2');
   const [newPetAllergies, setNewPetAllergies] = useState('');
-  const [newPetMicrochip, setNewPetMicrochip] = useState('');
+  const [newPetBehavior, setNewPetBehavior] = useState('');
   const [newPetNote, setNewPetNote] = useState('');
   const [newPetNeutered, setNewPetNeutered] = useState(false);
   const birthDateInputRef = useRef<HTMLInputElement | null>(null);
@@ -83,11 +78,13 @@ function AddPetFormInner({
       coatColorEn: '',
       allergies: newPetAllergies.trim() || 'Không có',
       allergiesEn: newPetAllergies.trim() || 'None',
-      microchip: newPetMicrochip.trim() || 'Chưa gắn vi mạch',
+      specialBehavior: newPetBehavior.trim() || undefined,
       note: newPetNote.trim() || undefined,
       photo: DEFAULT_SPECIES_PHOTOS[newPetSpecies],
       neutered: newPetNeutered,
       vaccinated: false,
+      medicalLocked: false,
+      customerNotes: [],
       nextCheckupDate: offsetDaysIso(30, now),
       owner: 'Chủ nuôi Animora',
     };
@@ -135,27 +132,17 @@ function AddPetFormInner({
             onValueChange={(val) => {
               if (val !== null) setNewPetSpecies(val as PetSpecies);
             }}
-            items={{
-              Mèo: lang === 'vi' ? 'Mèo' : 'Cat',
-              Chó: lang === 'vi' ? 'Chó' : 'Dog',
-              Thỏ: lang === 'vi' ? 'Thỏ' : 'Rabbit',
-              Hamster: 'Hamster',
-              Chim: lang === 'vi' ? 'Chim / Vẹt' : 'Bird',
-            }}
+            items={getSpeciesSelectItems(lang)}
           >
             <SelectTrigger className="form-input w-full h-11! cursor-pointer">
               <SelectValue />
             </SelectTrigger>
             <SelectContent className="bg-(--surface) border-(--border) text-(--text)">
-              <SelectItem value="Mèo">{lang === 'vi' ? 'Mèo' : 'Cat'}</SelectItem>
-              <SelectItem value="Chó">{lang === 'vi' ? 'Chó' : 'Dog'}</SelectItem>
-              <SelectItem value="Thỏ">
-                {lang === 'vi' ? 'Thỏ' : 'Rabbit'}
-              </SelectItem>
-              <SelectItem value="Hamster">Hamster</SelectItem>
-              <SelectItem value="Chim">
-                {lang === 'vi' ? 'Chim / Vẹt' : 'Bird'}
-              </SelectItem>
+              {STANDARD_PET_SPECIES.map((sp) => (
+                <SelectItem key={sp} value={sp}>
+                  {translateSpecies(sp, lang)}
+                </SelectItem>
+              ))}
             </SelectContent>
           </Select>
         </div>
@@ -287,13 +274,17 @@ function AddPetFormInner({
             className="text-[13px] font-bold block"
             style={{ color: 'var(--text)' }}
           >
-            {lang === 'vi' ? 'Mã vi mạch' : 'Microchip'}
+            {lang === 'vi' ? 'Hành vi & lưu ý an toàn' : 'Behavior & safety'}
           </label>
           <input
             type="text"
-            value={newPetMicrochip}
-            onChange={(e) => setNewPetMicrochip(e.target.value)}
-            placeholder="VN-900..."
+            value={newPetBehavior}
+            onChange={(e) => setNewPetBehavior(e.target.value)}
+            placeholder={
+              lang === 'vi'
+                ? 'VD: Nhát người lạ, sợ máy sấy...'
+                : 'e.g. Shy, afraid of dryer...'
+            }
             className="form-input w-full"
           />
         </div>

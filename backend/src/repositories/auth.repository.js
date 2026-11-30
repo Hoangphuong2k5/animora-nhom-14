@@ -1,18 +1,18 @@
+import dayjs from 'dayjs';
 import { AppDataSource } from '../config/data-source.js';
 import {
   RoleEntity,
   UserEntity,
-  CustomerProfileEntity,
-  PasswordResetTokenEntity,
+  CustomerEntity,
+  StaffProfileEntity,
+  UserSessionEntity,
 } from '../entities/user.entity.js';
-import { ExpertEntity } from '../entities/expert.entity.js';
-import { SupplierEntity } from '../entities/inventory.entity.js';
 import {
-  DB_ROLES,
-  toDbRoleName,
-  toAppRoleName,
+  ROLES,
+  ROLE_IDS,
+  ROLE_TITLES,
+  toDbRoleCode,
   toDbAccountStatus,
-  toAppAccountStatus,
 } from '../utils/constants.js';
 
 const getRepo = (entity, manager = null) =>
@@ -23,217 +23,299 @@ const runInTransaction = async (manager, work) => {
   return await AppDataSource.transaction(work);
 };
 
-const hydrateUser = async (userRow, manager = null) => {
+/**
+ * Hydrate User row kèm thông tin hồ sơ theo vai trò (Customer / Staff / Supplier)
+ */
+export const hydrateUser = async (userRow, manager = null) => {
   if (!userRow) return null;
 
-  const userId = Number(userRow.UserID);
-  const [roleRow, customerProfile, employeeProfile, supplierProfile] =
-    await Promise.all([
-      getRepo(RoleEntity, manager).findOne({ where: { RoleID: Number(userRow.RoleID) } }),
-      getRepo(CustomerProfileEntity, manager).findOne({ where: { UserID: userId } }),
-      getRepo(ExpertEntity, manager).findOne({ where: { UserID: userId } }),
-      getRepo(SupplierEntity, manager).findOne({ where: { UserID: userId } }),
-    ]);
+  const userId = Number(userRow.user_id);
+  const roleRepo = getRepo(RoleEntity, manager);
+  const roleRow = await roleRepo.findOne({ where: { role_id: Number(userRow.role_id) } });
 
-  const dbRole = roleRow?.RoleName || DB_ROLES.CUSTOMER;
-  const fullName =
-    customerProfile?.FullName ||
-    employeeProfile?.FullName ||
-    supplierProfile?.SupplierName ||
-    userRow.Email.split('@')[0];
-  const avatar = customerProfile?.AvatarUrl || employeeProfile?.AvatarUrl || null;
+  const roleCode = roleRow?.role_code || 'KH';
+  const roleName = roleRow?.role_name || ROLE_TITLES[roleCode] || 'Khách hàng';
+
+  let customerProfile = null;
+  let staffProfile = null;
+  let supplierProfile = null;
+
+  if (roleCode === ROLES.KH) {
+    customerProfile = await getRepo(CustomerEntity, manager).findOne({
+      where: { user_id: userId },
+    });
+  } else if ([ROLES.BS, ROLES.NVCS, ROLES.LT, ROLES.QL].includes(roleCode)) {
+    staffProfile = await getRepo(StaffProfileEntity, manager).findOne({
+      where: { user_id: userId },
+    });
+  } else if (roleCode === ROLES.SUP) {
+    try {
+      const supplierRows = await AppDataSource.query(
+        'SELECT * FROM dbo.suppliers WHERE user_id = @0',
+        [userId]
+      );
+      supplierProfile = supplierRows?.[0] || null;
+    } catch {
+      supplierProfile = null;
+    }
+  }
 
   return {
     id: userId,
-    UserID: userId,
-    RoleID: Number(userRow.RoleID),
-    email: userRow.Email,
-    phone: userRow.PhoneNumber || null,
-    password_hash: userRow.PasswordHash,
-    full_name: fullName,
-    fullName,
-    role: toAppRoleName(dbRole),
-    dbRole,
-    avatar,
-    status: toAppAccountStatus(userRow.AccountStatus),
-    accountStatus: userRow.AccountStatus,
-    is_email_verified: Boolean(userRow.IsEmailVerified),
-    customer_id: customerProfile ? Number(customerProfile.CustomerID) : null,
-    employee_id: employeeProfile ? Number(employeeProfile.EmployeeID) : null,
-    supplier_id: supplierProfile ? Number(supplierProfile.SupplierID) : null,
-    created_at: userRow.CreatedAt,
-    updated_at: userRow.UpdatedAt,
+    user_id: userId,
+    user_code: userRow.user_code,
+    role_id: Number(userRow.role_id),
+    role: roleCode,
+    role_code: roleCode,
+    role_name: roleName,
+    full_name: userRow.full_name,
+    fullName: userRow.full_name,
+    email: userRow.email || null,
+    phone: userRow.phone_number || null,
+    phone_number: userRow.phone_number || null,
+    password_hash: userRow.password_hash,
+    avatar_url: userRow.avatar_url || null,
+    avatar: userRow.avatar_url || null,
+    status: userRow.account_status,
+    account_status: userRow.account_status,
+    is_email_verified: Boolean(userRow.is_email_verified),
+    failed_login_attempts: Number(userRow.failed_login_attempts || 0),
+    locked_until: userRow.locked_until,
+    last_login_at: userRow.last_login_at,
+    created_at: userRow.created_at,
+    updated_at: userRow.updated_at,
+
+    // Profile theo Role
+    customer_id: customerProfile ? Number(customerProfile.customer_id) : null,
+    is_postpaid_locked: Boolean(customerProfile?.is_postpaid_locked),
+    is_walk_in: Boolean(customerProfile?.is_walk_in),
+    date_of_birth: customerProfile?.date_of_birth || null,
+    gender: customerProfile?.gender || null,
+    default_address: customerProfile?.default_address || null,
+    postpaid_lock_reason: customerProfile?.postpaid_lock_reason || null,
+
+    staff_id: staffProfile ? Number(staffProfile.staff_id) : null,
+    staff_code: staffProfile?.staff_code || null,
+    staff_role: staffProfile?.staff_role || null,
+    specialization: staffProfile?.specialization || null,
+    current_salary: staffProfile?.current_salary ? Number(staffProfile.current_salary) : null,
+
+    supplier_id: supplierProfile ? Number(supplierProfile.supplier_id) : null,
+    supplier_code: supplierProfile?.supplier_code || null,
+    supplier_name: supplierProfile?.supplier_name || null,
   };
 };
 
-const findByEmail = async (email, manager = null) => {
+export const findByEmail = async (email, manager = null) => {
+  if (!email) return null;
   const userRow = await getRepo(UserEntity, manager).findOne({
-    where: { Email: email.toLowerCase().trim() },
+    where: { email: email.toLowerCase().trim() },
   });
   return await hydrateUser(userRow, manager);
 };
 
-const findById = async (id, manager = null) => {
+export const findByPhone = async (phone, manager = null) => {
+  if (!phone) return null;
+  const cleanPhone = phone.trim();
   const userRow = await getRepo(UserEntity, manager).findOne({
-    where: { UserID: Number(id) },
+    where: { phone_number: cleanPhone },
   });
   return await hydrateUser(userRow, manager);
 };
 
-const findRoleByName = async (roleName, manager = null) => {
-  const targetName = toDbRoleName(roleName);
+export const findById = async (id, manager = null) => {
+  if (!id) return null;
+  const userRow = await getRepo(UserEntity, manager).findOne({
+    where: { user_id: Number(id) },
+  });
+  return await hydrateUser(userRow, manager);
+};
+
+export const findRoleByCode = async (roleCode, manager = null) => {
+  const code = toDbRoleCode(roleCode);
   return await getRepo(RoleEntity, manager).findOne({
-    where: { RoleName: targetName },
+    where: { role_code: code },
   });
 };
 
-const createProfileForRole = async (dbRole, userRow, userData, manager) => {
-  const userId = Number(userRow.UserID);
-  const fullName = (userData.fullName || userData.full_name || userRow.Email.split('@')[0]).trim();
-  const avatar = userData.avatar || null;
+export const findRoleByName = findRoleByCode;
 
-  if (dbRole === DB_ROLES.CUSTOMER) {
-    const repo = getRepo(CustomerProfileEntity, manager);
-    await repo.save(
-      repo.create({
-        UserID: userId,
-        FullName: fullName,
-        AvatarUrl: avatar,
-      })
-    );
-  } else if (dbRole === DB_ROLES.DOCTOR || dbRole === DB_ROLES.CARE_STAFF) {
-    const repo = getRepo(ExpertEntity, manager);
-    await repo.save(
-      repo.create({
-        UserID: userId,
-        FullName: fullName,
-        EmployeeType: dbRole === DB_ROLES.DOCTOR ? 'Doctor' : 'CareStaff',
-        EmploymentType: 'FullTime',
-        AvatarUrl: avatar,
-        IsActive: true,
-      })
-    );
-  } else if (dbRole === DB_ROLES.SUPPLIER) {
-    const repo = getRepo(SupplierEntity, manager);
-    await repo.save(
-      repo.create({
-        UserID: userId,
-        SupplierName: fullName,
-        PhoneNumber: userRow.PhoneNumber || null,
-        Email: userRow.Email,
-        IsActive: true,
-      })
-    );
-  }
+/**
+ * Sinh mã người dùng ngẫu nhiên hợp lệ (VD: USR-20261124-0001)
+ */
+const generateUserCode = () => {
+  const dateStr = dayjs().format('YYYYMMDD');
+  const rand = Math.floor(1000 + Math.random() * 9000);
+  return `USR-${dateStr}-${rand}`;
 };
 
-const createUser = async (userData, manager = null) => {
-  return await runInTransaction(manager, async (trxManager) => {
-    const dbRole = toDbRoleName(userData.role || DB_ROLES.CUSTOMER);
-    const roleRow = await findRoleByName(dbRole, trxManager);
-    if (!roleRow) {
-      throw new Error(`Role "${dbRole}" does not exist in dbo.Roles`);
+/**
+ * Sinh mã nhân viên ngẫu nhiên (VD: STF-BS-1234)
+ */
+const generateStaffCode = (roleCode) => {
+  const rand = Math.floor(1000 + Math.random() * 9000);
+  return `STF-${roleCode}-${rand}`;
+};
+
+/**
+ * Tạo tài khoản người dùng và hồ sơ tương ứng theo Role trong 1 Transaction
+ */
+export const createUser = async (userData, manager = null) => {
+  return await runInTransaction(manager, async (trx) => {
+    const roleCode = toDbRoleCode(userData.role || userData.role_code || 'KH');
+    const roleRow = await findRoleByCode(roleCode, trx);
+    const roleId = roleRow?.role_id || ROLE_IDS[roleCode] || 1;
+
+    const userCode = userData.user_code || generateUserCode();
+    const fullName = (userData.fullName || userData.full_name || 'Người dùng').trim();
+    const email = userData.email ? userData.email.toLowerCase().trim() : null;
+    const phone = userData.phone || userData.phone_number || null;
+    const status = toDbAccountStatus(userData.status || userData.account_status || 'ACTIVE');
+
+    const userRepo = getRepo(UserEntity, trx);
+    const newUser = userRepo.create({
+      user_code: userCode,
+      role_id: Number(roleId),
+      full_name: fullName,
+      email,
+      phone_number: phone,
+      password_hash: userData.password_hash || null,
+      avatar_url: userData.avatar_url || userData.avatar || null,
+      account_status: status,
+      is_email_verified: Boolean(userData.is_email_verified),
+      failed_login_attempts: 0,
+      created_by_user_id: userData.created_by_user_id ? Number(userData.created_by_user_id) : null,
+    });
+
+    const savedUser = await userRepo.save(newUser);
+    const userId = Number(savedUser.user_id);
+
+    // Tạo hồ sơ liên quan tương ứng với Role
+    if (roleCode === ROLES.KH) {
+      const customerRepo = getRepo(CustomerEntity, trx);
+      await customerRepo.save(
+        customerRepo.create({
+          user_id: userId,
+          is_walk_in: Boolean(userData.is_walk_in),
+          date_of_birth: userData.date_of_birth || null,
+          gender: userData.gender || null,
+          default_address: userData.address || null,
+          is_postpaid_locked: false,
+        })
+      );
+    } else if ([ROLES.BS, ROLES.NVCS, ROLES.LT, ROLES.QL].includes(roleCode)) {
+      const staffRepo = getRepo(StaffProfileEntity, trx);
+      await staffRepo.save(
+        staffRepo.create({
+          user_id: userId,
+          staff_code: userData.staff_code || generateStaffCode(roleCode),
+          staff_role: roleCode,
+          employment_type: userData.employment_type || 'FULL_TIME',
+          specialization: userData.specialization || null,
+          biography: userData.biography || null,
+          current_salary: userData.current_salary !== undefined ? Number(userData.current_salary) : null,
+          is_active: true,
+        })
+      );
+    } else if (roleCode === ROLES.SUP) {
+      const supplierCode = userData.supplier_code || `SUP-${Math.floor(1000 + Math.random() * 9000)}`;
+      await trx.query(
+        `INSERT INTO dbo.suppliers (user_id, supplier_code, supplier_name, contact_person, phone_number, email, is_active)
+         VALUES (@0, @1, @2, @3, @4, @5, 1)`,
+        [
+          userId,
+          supplierCode,
+          userData.supplier_name || fullName,
+          userData.contact_person || fullName,
+          phone,
+          email,
+        ]
+      );
     }
 
-    const userRepo = getRepo(UserEntity, trxManager);
-    const savedUser = await userRepo.save(
-      userRepo.create({
-        RoleID: Number(roleRow.RoleID),
-        Email: userData.email.toLowerCase().trim(),
-        PhoneNumber: userData.phone || null,
-        PasswordHash: userData.password_hash || userData.PasswordHash,
-        AccountStatus: toDbAccountStatus(userData.status || 'Active'),
-        IsEmailVerified: Boolean(userData.isEmailVerified ?? userData.is_email_verified ?? false),
-      })
-    );
-
-    await createProfileForRole(dbRole, savedUser, userData, trxManager);
-    return await hydrateUser(savedUser, trxManager);
+    return await hydrateUser(savedUser, trx);
   });
 };
 
-const updatePassword = async (id, passwordHash, manager = null) => {
+/**
+ * Cập nhật thời gian đăng nhập gần nhất & reset số lần đăng nhập sai
+ */
+export const updateLastLogin = async (userId, manager = null) => {
   const repo = getRepo(UserEntity, manager);
-  await repo.update(
-    { UserID: Number(id) },
-    { PasswordHash: passwordHash, UpdatedAt: new Date() }
+  return await repo.update(
+    { user_id: Number(userId) },
+    {
+      last_login_at: new Date(),
+      failed_login_attempts: 0,
+      locked_until: null,
+    }
   );
-  return true;
 };
 
-const updateLastLogin = async (id, manager = null) => {
+/**
+ * Ghi nhận số lần đăng nhập sai và khóa tài khoản tạm thời nếu quá 5 lần
+ */
+export const incrementFailedAttempts = async (userId, currentAttempts = 0, manager = null) => {
+  const newAttempts = currentAttempts + 1;
+  const updateData = { failed_login_attempts: newAttempts };
+
+  if (newAttempts >= 5) {
+    updateData.account_status = 'LOCKED';
+    updateData.locked_until = dayjs().add(30, 'minute').toDate(); // Khóa tạm 30 phút
+  }
+
   const repo = getRepo(UserEntity, manager);
-  await repo.update({ UserID: Number(id) }, { LastLoginAt: new Date() });
-  return true;
+  await repo.update({ user_id: Number(userId) }, updateData);
+  return updateData;
 };
 
-// [ACC-07] Password reset tokens (AnimoraDB: PasswordResetTokens)
-const createPasswordResetToken = async ({ userId, tokenHash, expiresAt }, manager = null) => {
-  const repo = getRepo(PasswordResetTokenEntity, manager);
-  const tokenRecord = repo.create({
-    UserID: Number(userId),
-    TokenHash: tokenHash,
-    ExpiresAt: expiresAt,
-    UsedAt: null,
+/**
+ * Quản lý phiên đăng nhập (dbo.user_sessions)
+ */
+export const createSession = async ({ user_id, refresh_token_hash, device_info, ip_address, expires_at }, manager = null) => {
+  const repo = getRepo(UserSessionEntity, manager);
+  const session = repo.create({
+    user_id: Number(user_id),
+    refresh_token_hash,
+    device_info: device_info || 'Unknown Device',
+    ip_address: ip_address || '127.0.0.1',
+    expires_at,
+    last_active_at: new Date(),
   });
-  const saved = await repo.save(tokenRecord);
-  return {
-    ...saved,
-    id: Number(saved.PasswordResetTokenID),
-    user_id: Number(saved.UserID),
-    token_hash: saved.TokenHash,
-    expires_at: saved.ExpiresAt,
-    used_at: saved.UsedAt,
-  };
+  return await repo.save(session);
 };
 
-const findValidResetToken = async (tokenHash, manager = null) => {
-  const repo = getRepo(PasswordResetTokenEntity, manager);
-  const record = await repo
-    .createQueryBuilder('token')
-    .where('token.TokenHash = :tokenHash', { tokenHash })
-    .andWhere('token.UsedAt IS NULL')
-    .andWhere('token.ExpiresAt > :now', { now: new Date() })
-    .getOne();
-
-  if (!record) return null;
-  return {
-    ...record,
-    id: Number(record.PasswordResetTokenID),
-    user_id: Number(record.UserID),
-    token_hash: record.TokenHash,
-    expires_at: record.ExpiresAt,
-    used_at: record.UsedAt,
-  };
+export const revokeSession = async (refreshTokenHash, reason = 'USER_LOGOUT', manager = null) => {
+  const repo = getRepo(UserSessionEntity, manager);
+  return await repo.update(
+    { refresh_token_hash: refreshTokenHash },
+    {
+      revoked_at: new Date(),
+      revoke_reason: reason,
+    }
+  );
 };
 
-const markTokenUsed = async (tokenId, manager = null) => {
-  const repo = getRepo(PasswordResetTokenEntity, manager);
-  await repo.update({ PasswordResetTokenID: Number(tokenId) }, { UsedAt: new Date() });
-  return true;
+export const updatePassword = async (userId, newPasswordHash, manager = null) => {
+  const repo = getRepo(UserEntity, manager);
+  return await repo.update(
+    { user_id: Number(userId) },
+    {
+      password_hash: newPasswordHash,
+      updated_at: new Date(),
+    }
+  );
 };
 
-export {
-  hydrateUser,
-  findByEmail,
-  findById,
-  findRoleByName,
-  createUser,
-  updatePassword,
-  updateLastLogin,
-  createPasswordResetToken,
-  findValidResetToken,
-  markTokenUsed,
-};
 export default {
-  hydrateUser,
   findByEmail,
+  findByPhone,
   findById,
-  findRoleByName,
+  findRoleByCode,
   createUser,
-  updatePassword,
   updateLastLogin,
-  createPasswordResetToken,
-  findValidResetToken,
-  markTokenUsed,
+  incrementFailedAttempts,
+  createSession,
+  revokeSession,
+  updatePassword,
 };

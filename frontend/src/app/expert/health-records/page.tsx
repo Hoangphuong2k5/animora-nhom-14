@@ -24,6 +24,7 @@ function HealthRecordsContent() {
     profile,
     isVet,
     scopedPets,
+    allOwners,
     store,
     addHealthEntry,
   } = useExpert();
@@ -37,6 +38,15 @@ function HealthRecordsContent() {
     latestWeightKg,
     weightPoints,
   } = usePetHealthRecords(scopedPets, store, queryPetId);
+
+  const selectedOwner = selectedPet
+    ? allOwners.find((o) => o.id === selectedPet.ownerId) ?? null
+    : null;
+  const selectedSiblingPets = selectedPet
+    ? scopedPets.filter(
+        (p) => p.ownerId === selectedPet.ownerId && p.id !== selectedPet.id
+      )
+    : [];
 
   // Modal state for General Service Note
   const [showNoteModal, setShowNoteModal] = useState(false);
@@ -118,6 +128,7 @@ function HealthRecordsContent() {
       {/* Pet Selector Bar (Sub-Component) */}
       <PetSelectorBar
         pets={scopedPets}
+        owners={allOwners}
         selectedPetId={selectedPetId}
         onSelect={setSelectedPetId}
       />
@@ -141,9 +152,12 @@ function HealthRecordsContent() {
               points={weightPoints}
             />
 
-            {/* Thẻ Hồ Sơ Nhanh (Sub-Component) */}
+            {/* Thẻ Hồ Sơ Nhanh kèm Chủ nuôi (Sub-Component) */}
             <PetQuickProfileCard
               pet={selectedPet}
+              owner={selectedOwner}
+              siblingPets={selectedSiblingPets}
+              onSelectPet={setSelectedPetId}
               latestWeightKg={latestWeightKg}
             />
           </div>

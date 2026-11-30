@@ -1,4 +1,4 @@
-// Author: TrungQuanDev & Animora Team (Group 14)
+// Author: ToanNgoDev & Animora Team (Group 14)
 import { StatusCodes } from 'http-status-codes';
 import { env } from '../config/environment.js';
 import { JwtProvider } from '../providers/jwt.provider.js';

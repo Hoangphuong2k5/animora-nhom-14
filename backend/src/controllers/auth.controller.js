@@ -1,4 +1,4 @@
-// Author: TrungQuanDev & Animora Team (Group 14)
+// Author: ToanNgoDev & Animora Team (Group 14)
 import ms from 'ms';
 import { env } from '../config/environment.js';
 import authService from '../services/auth.service.js';
@@ -21,15 +21,19 @@ const getCookieOptions = () => ({
 
 /**
  * [ACC-01] Đăng ký tài khoản khách hàng mới (Áp dụng cơ chế Auto-Login & HttpOnly Cookie)
- * - Chỗ này làm gì: Nhận yêu cầu đăng ký từ client, gọi Service tạo user & sinh token,
- *   sau đó set 2 HttpOnly Cookie (accessToken & refreshToken) và trả về thông tin user.
- * - Chỗ nào lấy cái gì:
- *   + Lấy req.body đã được Joi validate hợp lệ ở auth.route.js.
- *   + Nhận { user, tokens } trả về từ authService.register().
- * - Xử lí tiếp theo ra sao:
- *   + Lấy cấu hình getCookieOptions() (HttpOnly: true, maxAge: 14 ngày).
- *   + Dùng res.cookie() để gán accessToken và refreshToken vào cookie trình duyệt.
- *   + Dùng successResponse() trả về mã 201 Created và thông tin user (KHÔNG trả token ở body).
+ * 
+ * 📌 CHỖ NÀY LÀM GÌ:
+ *    Nhận yêu cầu đăng ký từ client, gọi Service tạo user (Role KH) & sinh token,
+ *    sau đó set 2 HttpOnly Cookie (accessToken & refreshToken) và trả về thông tin user.
+ * 
+ * 📌 CHỖ NÀO LẤY CÁI GÌ:
+ *    - Lấy req.body đã được Joi validate hợp lệ ở auth.route.js.
+ *    - Nhận { user, tokens } trả về từ authService.register().
+ * 
+ * 📌 XỬ LÍ TIẾP THEO RA SAO:
+ *    - Lấy cấu hình getCookieOptions() (HttpOnly: true, maxAge: 14 ngày).
+ *    - Dùng res.cookie() để gán accessToken và refreshToken vào cookie trình duyệt.
+ *    - Dùng successResponse() trả về mã 201 Created và thông tin user (kèm token cho Postman/Swagger tiện test).
  */
 const register = asyncHandler(async (req, res) => {
   // 1. Gọi sang tầng Service để xử lý tạo tài khoản mới và sinh cặp JWT token
@@ -41,21 +45,45 @@ const register = asyncHandler(async (req, res) => {
   res.cookie('accessToken', tokens.accessToken, cookieOptions);
   res.cookie('refreshToken', tokens.refreshToken, cookieOptions);
 
-  // 3. Chuẩn bảo mật cao nhất: Body CHỈ trả về thông tin user (để hiển thị UI, chào mừng)
-  // Tuyệt đối KHÔNG trả token ở body để tránh việc JS client lưu vào LocalStorage (chống XSS)
+  // 3. Trả về thông tin user & token (hỗ trợ cả Web Cookie lẫn Postman testing)
   return successResponse(
     res,
-    user,
-    'Đăng ký và đăng nhập tài khoản thành công',
+    {
+      user,
+      tokens,
+      accessToken: tokens.accessToken,
+      refreshToken: tokens.refreshToken,
+    },
+    'Đăng ký tài khoản thành công',
     201
   );
 });
 
 /**
  * [ACC-02] Đăng nhập & cấp JWT Tokens (Lưu 100% vào HttpOnly Cookie)
+ * 
+ * 📌 CHỖ NÀY LÀM GÌ:
+ *    Nhận thông tin đăng nhập (email hoặc số điện thoại + mật khẩu), ủy quyền cho tầng Service
+ *    xác thực trong bảng dbo.users, đối chiếu mật khẩu, kiểm tra vai trò (7 roles chuẩn v1.5),
+ *    ghi vết phiên vào dbo.user_sessions, sau đó gán HttpOnly Cookie và trả về data tương ứng từng role.
+ * 
+ * 📌 CHỖ NÀO LẤY CÁI GÌ:
+ *    - req.body: Nhận { email, phone, identifier, password } đã được Joi validate.
+ *    - reqInfo: Lấy IP client (req.ip) và thiết bị (User-Agent header).
+ *    - Nhận { user, tokens } từ authService.login().
+ * 
+ * 📌 XỬ LÍ TIẾP THEO RA SAO:
+ *    - res.cookie('accessToken', tokens.accessToken, cookieOptions);
+ *    - res.cookie('refreshToken', tokens.refreshToken, cookieOptions);
+ *    - successResponse(res, { user, tokens }, `Đăng nhập thành công với vai trò ${user.role_name}`);
  */
 const login = asyncHandler(async (req, res) => {
-  const result = await authService.login(req.body);
+  const reqInfo = {
+    ip: req.ip || req.connection?.remoteAddress,
+    deviceInfo: req.headers?.['user-agent'] || 'Unknown Device',
+  };
+
+  const result = await authService.login(req.body, reqInfo);
   const { tokens, user } = result;
 
   /**
@@ -66,12 +94,15 @@ const login = asyncHandler(async (req, res) => {
   res.cookie('accessToken', tokens.accessToken, cookieOptions);
   res.cookie('refreshToken', tokens.refreshToken, cookieOptions);
 
-  // Chuẩn HttpOnly Cookie: Body CHỈ trả về thông tin user (để hiển thị UI, phân quyền)
-  // Tuyệt đối KHÔNG trả token về body để tránh việc JS client lưu vào LocalStorage
   return successResponse(
     res,
-    user,
-    'Đăng nhập thành công'
+    {
+      user,
+      tokens,
+      accessToken: tokens.accessToken,
+      refreshToken: tokens.refreshToken,
+    },
+    `Đăng nhập thành công với vai trò ${user.role_name} (${user.role_code})`
   );
 });
 
@@ -101,18 +132,37 @@ const googleLogin = asyncHandler(async (req, res) => {
 
   return successResponse(
     res,
-    user,
+    {
+      user,
+      tokens,
+      accessToken: tokens.accessToken,
+      refreshToken: tokens.refreshToken,
+    },
     'Đăng nhập bằng Google thành công'
   );
 });
 
 /**
  * [ACC-03] Đăng xuất tài khoản & Xóa Cookie
+ * 
+ * 📌 CHỖ NÀY LÀM GÌ:
+ *    Nhận yêu cầu đăng xuất từ người dùng, thu hồi phiên làm việc trong dbo.user_sessions
+ *    và xóa sạch 2 cookie accessToken, refreshToken trên trình duyệt.
+ * 
+ * 📌 CHỖ NÀO LẤY CÁI GÌ:
+ *    - req.user: Lấy userId từ middleware xác thực JWT.
+ *    - req.cookies.refreshToken: Lấy token để thu hồi phiên tương ứng.
+ * 
+ * 📌 XỬ LÍ TIẾP THEO RA SAO:
+ *    - Gọi authService.logout(userId, refreshToken).
+ *    - res.clearCookie('accessToken') & res.clearCookie('refreshToken').
+ *    - successResponse(res, null, 'Đăng xuất thành công').
  */
 const logout = asyncHandler(async (req, res) => {
-  const userId = req.user?.id;
+  const userId = req.user?.id || req.user?.user_id;
+  const refreshTokenFromCookie = req.cookies?.refreshToken;
   if (userId) {
-    await authService.logout(userId);
+    await authService.logout(userId, refreshTokenFromCookie);
   }
 
   // Xóa Cookie - đơn giản là làm ngược lại so với việc gán cookie ở hàm login
@@ -126,8 +176,8 @@ const logout = asyncHandler(async (req, res) => {
  * [ACC-09] Làm mới Access Token thông qua Refresh Token trong Cookie
  */
 const refreshToken = asyncHandler(async (req, res) => {
-  // Lấy refreshToken trực tiếp và duy nhất từ HttpOnly Cookie đã đính kèm vào request
-  const refreshTokenFromCookie = req.cookies?.refreshToken;
+  // Lấy refreshToken trực tiếp và duy nhất từ HttpOnly Cookie đã đính kèm vào request (hoặc fallback req.body)
+  const refreshTokenFromCookie = req.cookies?.refreshToken || req.body?.refreshToken;
 
   if (!refreshTokenFromCookie) {
     throw new ApiError(401, 'Không tìm thấy Refresh Token trong Cookie, vui lòng đăng nhập lại!', 'REFRESH_TOKEN_NOT_FOUND');
@@ -138,10 +188,10 @@ const refreshToken = asyncHandler(async (req, res) => {
   // Gán đè accessToken mới vào HttpOnly Cookie cho trình duyệt
   res.cookie('accessToken', result.accessToken, getCookieOptions());
 
-  // Trả về kết quả thành công, không để lộ accessToken ra ngoài JSON body
+  // Trả về kết quả thành công
   return successResponse(
     res,
-    null,
+    { accessToken: result.accessToken },
     'Làm mới Access Token thành công'
   );
 });
@@ -163,7 +213,7 @@ const refreshToken = asyncHandler(async (req, res) => {
  *    - Trả về successResponse() thông báo thành công (200 OK).
  */
 const changePassword = asyncHandler(async (req, res) => {
-  const userId = req.user.id;
+  const userId = req.user.id || req.user.user_id;
   await authService.changePassword(userId, req.body);
 
   // Bảo mật phiên làm việc: Sau khi đổi mật khẩu thành công, xóa sạch cookie phiên cũ
@@ -220,7 +270,7 @@ const resetPassword = asyncHandler(async (req, res) => {
  * Lấy thông tin tài khoản hiện tại (kèm Verify Token từ Cookie)
  */
 const getMe = asyncHandler(async (req, res) => {
-  const userId = req.user.id;
+  const userId = req.user.id || req.user.user_id;
   const result = await authService.getCurrentUser(userId);
   return successResponse(res, result, 'Lấy thông tin tài khoản thành công');
 });

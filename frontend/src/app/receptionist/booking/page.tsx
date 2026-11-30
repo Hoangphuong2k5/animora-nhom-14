@@ -2,14 +2,7 @@
 
 import React from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import {
-  ArrowLeft,
-  CalendarPlus,
-  CheckCircle2,
-  ExternalLink,
-  PlusCircle,
-} from "lucide-react";
+import { ArrowLeft, CalendarPlus, ExternalLink } from "lucide-react";
 import { CounterPosCustomerPetSection } from "@/components/receptionist/pos/CounterPosCustomerPetSection";
 import { CounterPosServiceScheduleSection } from "@/components/receptionist/pos/CounterPosServiceScheduleSection";
 import { CounterPosSummaryTicket } from "@/components/receptionist/pos/CounterPosSummaryTicket";
@@ -17,7 +10,6 @@ import { ROUTES } from "@/constants/config.constant";
 import { useCounterPosBooking } from "@/hooks/receptionist/useCounterPosBooking";
 
 export default function ReceptionistBookingHelpPage() {
-  const router = useRouter();
   const pos = useCounterPosBooking();
 
   return (
@@ -53,51 +45,11 @@ export default function ReceptionistBookingHelpPage() {
         </div>
       </div>
 
-      {/* Quick Success Banner after creating an order */}
-      {pos.lastCreatedBooking && (
-        <div className="p-4 rounded-2xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-          <div className="flex items-start gap-2.5 text-emerald-900 dark:text-emerald-200">
-            <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-            <div>
-              <div className="font-extrabold text-sm">
-                Đã tạo thành công lịch hẹn {pos.lastCreatedBooking.code} (
-                {pos.lastCreatedBooking.status})
-                {pos.lastCreatedBooking.invoiceCode
-                  ? ` • Hóa đơn ${pos.lastCreatedBooking.invoiceCode}`
-                  : ""}
-              </div>
-              <div className="opacity-85 mt-0.5">
-                Khách: <strong>{pos.lastCreatedBooking.fullName}</strong> • Bé:{" "}
-                <strong>{pos.lastCreatedBooking.petName}</strong> • Dịch vụ:{" "}
-                <strong>{pos.lastCreatedBooking.service}</strong> •{" "}
-                <strong>
-                  {(pos.lastCreatedBooking.price || 0).toLocaleString("vi-VN")}đ
-                </strong>
-              </div>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => pos.setLastCreatedBooking(null)}
-              className="px-3 py-1.5 rounded-xl bg-white dark:bg-card border border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 font-bold inline-flex items-center gap-1 cursor-pointer"
-            >
-              <PlusCircle className="w-3.5 h-3.5" /> Tạo đơn mới
-            </button>
-            <button
-              type="button"
-              onClick={() => router.push(ROUTES.RECEPTIONIST)}
-              className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer"
-            >
-              Về Quầy Tiếp Nhận
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Main 2-Column POS Layout */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+      {/* Main 2-Column POS Layout (key={formResetKey} remount sạch toàn bộ form ngay khi tạo đơn xong) */}
+      <div
+        key={pos.formResetKey}
+        className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start"
+      >
         <div className="lg:col-span-8 space-y-4">
           <CounterPosCustomerPetSection
             customers={pos.customers}
@@ -105,6 +57,7 @@ export default function ReceptionistBookingHelpPage() {
             customerPets={pos.customerPets}
             selectedPetId={pos.selectedPetId}
             violationAssessment={pos.violationAssessment}
+            accountLockMeta={pos.selectedCustomerLockMeta}
             phoneSearch={pos.phoneSearch}
             newCustomerName={pos.newCustomerName}
             showQuickPetForm={pos.showQuickPetForm}
@@ -134,17 +87,26 @@ export default function ReceptionistBookingHelpPage() {
           <CounterPosServiceScheduleSection
             services={pos.services}
             selectedServiceIds={pos.selectedServiceIds}
+            sequentialLines={pos.sequentialLines}
+            sequentialError={pos.sequentialError}
             weightRange={pos.weightRange}
+            petType={pos.selectedPetType}
+            petSpecies={pos.selectedPetSpecies}
             bookingMode={pos.bookingMode}
             date={pos.date}
             todayIso={pos.todayIso}
+            maxDateIso={pos.maxDateIso}
             dateValidationError={pos.dateValidationError}
+            isAfterClinicHoursWalkIn={pos.isAfterClinicHoursWalkIn}
             timeSlots={pos.timeSlots}
+            freeStaffLabelsBySlot={pos.freeStaffLabelsBySlot}
             selectedTimeSlot={pos.selectedTimeSlot}
             eligibleStaff={pos.availableStaffForSlot}
             selectedStaffId={pos.selectedStaffId}
             autoAssignedStaff={pos.autoAssignedStaff}
             onToggleService={pos.handleToggleService}
+            onMoveService={pos.handleMoveService}
+            onSelectStaffForService={pos.handleSelectStaffForService}
             onChangeBookingMode={pos.setBookingMode}
             onChangeDate={pos.setDate}
             onSelectTimeSlot={pos.setSelectedTimeSlot}
@@ -157,9 +119,18 @@ export default function ReceptionistBookingHelpPage() {
             selectedCustomer={pos.selectedCustomer}
             selectedPet={pos.selectedPet}
             weightRange={pos.weightRange}
+            petType={pos.selectedPetType}
+            petSpecies={pos.selectedPetSpecies}
             selectedServices={pos.selectedServices}
+            sequentialLines={pos.sequentialLines}
+            sequentialError={pos.sequentialError}
             totalDurationMinutes={pos.totalDurationMinutes}
+            basePrice={pos.basePrice}
+            preferredStaffSurcharge={pos.preferredStaffSurcharge}
             totalPrice={pos.totalPrice}
+            appliedVoucherCode={pos.appliedVoucherCode}
+            voucherDiscountAmount={pos.voucherDiscountAmount}
+            finalTotalPrice={pos.finalTotalPrice}
             bookingMode={pos.bookingMode}
             date={pos.date}
             timeSlot={pos.selectedTimeSlot}
@@ -169,6 +140,8 @@ export default function ReceptionistBookingHelpPage() {
             paymentOption={pos.paymentOption}
             note={pos.note}
             canSubmit={pos.canSubmit}
+            onApplyVoucher={pos.setAppliedVoucherCode}
+            onRemoveVoucher={() => pos.setAppliedVoucherCode("")}
             onChangePaymentOption={pos.setPaymentOption}
             onChangeNote={pos.setNote}
             onSubmit={pos.handleSubmitCounterBooking}

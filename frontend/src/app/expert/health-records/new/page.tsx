@@ -24,12 +24,15 @@ function NewClinicalExamRecordContent() {
 
   const {
     profile,
+    scopedPets,
     allPets,
     allOwners,
     store,
     addMedicalRecord,
     addWeightLog,
   } = useExpert();
+
+  const [showAllClinicPets, setShowAllClinicPets] = useState(false);
 
   const matchedQueryAppt = useMemo(
     () =>
@@ -39,17 +42,43 @@ function NewClinicalExamRecordContent() {
     [queryApptId, store.appointments]
   );
 
-  const initialPetId =
+  const defaultPetId =
     queryPetId ||
     matchedQueryAppt?.petId ||
     store.appointments[0]?.petId ||
+    scopedPets[0]?.id ||
     allPets[0]?.id ||
     "";
 
-  const [selectedPetId, setSelectedPetId] = useState<string>(initialPetId);
-  const [selectedApptId, setSelectedApptId] = useState<string>(
-    matchedQueryAppt ? matchedQueryAppt.id : ""
-  );
+  const [manualSelection, setManualSelection] = useState<{
+    expertId: string;
+    petId: string;
+  } | null>(null);
+  const [manualApptSelection, setManualApptSelection] = useState<{
+    expertId: string;
+    apptId: string;
+  } | null>(null);
+
+  const selectedPetId =
+    manualSelection && manualSelection.expertId === profile.id
+      ? manualSelection.petId
+      : defaultPetId;
+  const selectedApptId =
+    manualApptSelection && manualApptSelection.expertId === profile.id
+      ? manualApptSelection.apptId
+      : matchedQueryAppt
+      ? matchedQueryAppt.id
+      : "";
+
+  const availablePets = useMemo(() => {
+    if (showAllClinicPets) return allPets;
+    const scopedIds = new Set(scopedPets.map((p) => p.id));
+    if (selectedPetId && !scopedIds.has(selectedPetId)) {
+      const deepLinked = allPets.find((p) => p.id === selectedPetId);
+      if (deepLinked) return [deepLinked, ...scopedPets];
+    }
+    return scopedPets;
+  }, [showAllClinicPets, allPets, scopedPets, selectedPetId]);
 
   const pet = useMemo(
     () => allPets.find((p) => p.id === selectedPetId),
@@ -80,23 +109,23 @@ function NewClinicalExamRecordContent() {
   const [loading, setLoading] = useState<boolean>(false);
 
   const handleSelectPet = (newPetId: string) => {
-    setSelectedPetId(newPetId);
+    setManualSelection({ expertId: profile.id, petId: newPetId });
     setWeightKgOverride(null);
     if (selectedApptId) {
       const currentAppt = store.appointments.find((a) => a.id === selectedApptId);
       if (currentAppt && currentAppt.petId !== newPetId) {
-        setSelectedApptId("");
+        setManualApptSelection({ expertId: profile.id, apptId: "" });
       }
     }
   };
 
   const handleSelectAppt = (newApptId: string) => {
-    setSelectedApptId(newApptId);
+    setManualApptSelection({ expertId: profile.id, apptId: newApptId });
     if (newApptId) {
       const matched = store.appointments.find((a) => a.id === newApptId);
       if (matched) {
         if (matched.petId !== selectedPetId) {
-          setSelectedPetId(matched.petId);
+          setManualSelection({ expertId: profile.id, petId: matched.petId });
           setWeightKgOverride(null);
         }
         if (matched.customerNote && !symptoms.trim()) {
@@ -224,13 +253,17 @@ function NewClinicalExamRecordContent() {
       {/* Shared 2-Stage Stepper + Compact 1-Row Patient Strip */}
       <ClinicalWorkflowHeader
         activeStage="exam"
-        pets={allPets}
+        pets={availablePets}
         owners={allOwners}
         appointments={store.appointments}
         selectedPetId={selectedPetId}
         onSelectPet={handleSelectPet}
         selectedApptId={selectedApptId}
         onSelectAppt={handleSelectAppt}
+        showAllClinicPets={showAllClinicPets}
+        onToggleShowAllClinicPets={setShowAllClinicPets}
+        scopedPetsCount={scopedPets.length}
+        allClinicPetsCount={allPets.length}
       />
 
       {/* 8/4 Clinical SOAP Layout */}

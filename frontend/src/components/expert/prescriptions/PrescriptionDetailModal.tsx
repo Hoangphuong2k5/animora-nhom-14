@@ -18,11 +18,13 @@ import {
 
 interface PrescriptionDetailModalProps {
   rx: Prescription;
+  isPaidAtCounter?: boolean;
   onClose: () => void;
 }
 
 export function PrescriptionDetailModal({
   rx,
+  isPaidAtCounter = false,
   onClose,
 }: PrescriptionDetailModalProps) {
   const catalog = useLivePrescriptionCatalog(rx.expertId);
@@ -43,9 +45,17 @@ export function PrescriptionDetailModal({
               <div className="flex items-center gap-2">
                 <Pill className="w-5 h-5 text-[#6B1F2E] dark:text-[#FF7F6B]" />
                 <div className="space-y-0.5">
-                  <DialogTitle className="font-heading font-extrabold text-base text-zinc-900 dark:text-foreground">
-                    Chi Tiết Đơn Thuốc {rx.code}
-                  </DialogTitle>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <DialogTitle className="font-heading font-extrabold text-base text-zinc-900 dark:text-foreground">
+                      Chi Tiết Đơn Thuốc {rx.code}
+                    </DialogTitle>
+                    {isPaidAtCounter && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                        <CheckCircle2 className="w-3 h-3 shrink-0" />
+                        <span>Đã thu tại quầy LT</span>
+                      </span>
+                    )}
+                  </div>
                   <DialogDescription className="text-[10px] text-zinc-400">
                     Ngày kê: {rx.issuedAt}
                   </DialogDescription>

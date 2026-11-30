@@ -1,12 +1,18 @@
 import React from 'react';
-import { PawPrint, ShoppingBag } from 'lucide-react';
+import {
+  PawPrint,
+  RefreshCw,
+  ShieldCheck,
+  ShoppingBag,
+  Truck,
+} from 'lucide-react';
 import { CartItem, Language, Product } from '@/types';
-import { handleSpaLinkClick } from '@/utils/spaNavigation';
 import { SavedForLaterSection } from './SavedForLaterSection';
 import { CartRecommendedGrid } from './CartRecommendedGrid';
 
 interface CartEmptyStateProps {
   lang: Language;
+  darkMode?: boolean;
   savedForLater: CartItem[];
   products: Product[];
   featuredProducts: Product[];
@@ -23,6 +29,7 @@ interface CartEmptyStateProps {
 
 export const CartEmptyState = ({
   lang,
+  darkMode = false,
   savedForLater,
   products,
   featuredProducts,
@@ -36,11 +43,26 @@ export const CartEmptyState = ({
   onOpenProductDetail,
   onNavigateUrl,
 }: CartEmptyStateProps) => {
+  const perks = [
+    {
+      icon: Truck,
+      label: lang === 'vi' ? 'Freeship đơn từ 500K' : 'Free ship from 500K',
+    },
+    {
+      icon: ShieldCheck,
+      label: lang === 'vi' ? '100% chính hãng' : '100% authentic',
+    },
+    {
+      icon: RefreshCw,
+      label: lang === 'vi' ? 'Đổi trả dễ 7 ngày' : '7-day easy returns',
+    },
+  ];
+
   return (
     <div className="space-y-10">
       <div
         data-testid="cart-page-empty-state"
-        className="rounded-[24px] border p-8 sm:p-14 text-center max-w-2xl mx-auto space-y-5"
+        className="relative overflow-hidden rounded-[28px] border p-8 sm:p-12 text-center max-w-2xl mx-auto space-y-5"
         style={{
           backgroundColor: 'var(--surface)',
           borderColor: 'var(--border)',
@@ -48,42 +70,91 @@ export const CartEmptyState = ({
         }}
       >
         <div
-          className="w-20 h-20 rounded-full mx-auto flex items-center justify-center"
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-24 left-1/2 -translate-x-1/2 w-72 h-72 rounded-full blur-3xl opacity-35"
           style={{
-            backgroundColor: 'var(--surface-2)',
-            color: 'var(--primary)',
+            background: darkMode
+              ? 'radial-gradient(circle, var(--primary) 0%, transparent 70%)'
+              : 'radial-gradient(circle, var(--coral) 0%, transparent 70%)',
           }}
-        >
-          <PawPrint className="w-10 h-10" />
-        </div>
-        <h2
-          className="font-heading text-2xl sm:text-3xl font-extrabold"
-          style={{ color: 'var(--primary)' }}
-        >
-          {lang === 'vi'
-            ? 'Giỏ hàng của bạn đang trống'
-            : 'Your cart is empty'}
-        </h2>
-        <p
-          className="text-sm sm:text-base max-w-md mx-auto font-medium"
-          style={{ color: 'var(--text-muted)' }}
-        >
-          {lang === 'vi'
-            ? 'Khám phá hạt hữu cơ, pate tươi, đồ chơi an toàn và sản phẩm chăm sóc sức khỏe cho các bé thú cưng tại Animora.'
-            : 'Discover organic kibble, fresh wet food, safe toys, and veterinary care essentials for your beloved pets.'}
-        </p>
-        <div className="pt-2">
-          <a
-            href="/cua-hang"
-            data-testid="empty-cart-explore-btn"
-            onClick={(e) => handleSpaLinkClick(e, '/cua-hang', onNavigateUrl)}
-            className="btn-primary min-h-[48px] px-8 py-3 rounded-full text-base font-bold inline-flex items-center justify-center gap-2 shadow-md focus-visible:outline-2 focus-visible:outline-[#FF7F6B] cursor-pointer"
+        />
+
+        <div className="relative mx-auto w-20 h-20">
+          <div
+            className="w-20 h-20 rounded-3xl flex items-center justify-center border shadow-sm"
+            style={{
+              backgroundColor:
+                'color-mix(in srgb, var(--primary) 10%, var(--surface))',
+              borderColor:
+                'color-mix(in srgb, var(--primary) 22%, var(--border))',
+              color: 'var(--primary)',
+            }}
           >
-            <ShoppingBag className="w-5 h-5" />
+            <ShoppingBag className="w-9 h-9" />
+          </div>
+          <span
+            className="absolute -bottom-1.5 -right-1.5 w-8 h-8 rounded-full flex items-center justify-center border-2 shadow-sm"
+            style={{
+              backgroundColor: 'var(--coral)',
+              borderColor: 'var(--surface)',
+              color: '#FFFFFF',
+            }}
+          >
+            <PawPrint className="w-4 h-4" />
+          </span>
+        </div>
+
+        <div className="relative space-y-2">
+          <h2
+            className="font-heading text-2xl sm:text-3xl font-extrabold"
+            style={{ color: 'var(--primary)' }}
+          >
+            {lang === 'vi'
+              ? 'Giỏ hàng của bạn đang trống'
+              : 'Your cart is empty'}
+          </h2>
+          <p
+            className="text-sm sm:text-[15px] max-w-md mx-auto font-medium leading-relaxed"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            {lang === 'vi'
+              ? 'Khám phá hạt hữu cơ, pate tươi, đồ chơi an toàn và sản phẩm chăm sóc sức khỏe cho các bé thú cưng tại Animora.'
+              : 'Discover organic kibble, fresh wet food, safe toys, and veterinary care essentials for your beloved pets.'}
+          </p>
+        </div>
+
+        <div className="relative pt-1">
+          <button
+            type="button"
+            data-testid="empty-cart-explore-btn"
+            onClick={() => onNavigateUrl('/cua-hang')}
+            className="btn-primary min-h-[48px] px-8 py-3 rounded-full text-sm sm:text-base font-extrabold inline-flex items-center justify-center gap-2 shadow-md transition-transform active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-[#FF7F6B] cursor-pointer"
+          >
+            <ShoppingBag className="w-4 h-4" />
             <span>
               {lang === 'vi' ? 'Khám phá cửa hàng' : 'Explore shop'}
             </span>
-          </a>
+          </button>
+        </div>
+
+        <div className="relative pt-3 flex flex-wrap items-center justify-center gap-2">
+          {perks.map(({ icon: Icon, label }) => (
+            <span
+              key={label}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold border"
+              style={{
+                backgroundColor: 'var(--bg)',
+                borderColor: 'var(--border)',
+                color: 'var(--text-muted)',
+              }}
+            >
+              <Icon
+                className="w-3.5 h-3.5 shrink-0"
+                style={{ color: 'var(--primary)' }}
+              />
+              <span>{label}</span>
+            </span>
+          ))}
         </div>
       </div>
 
@@ -110,4 +181,3 @@ export const CartEmptyState = ({
     </div>
   );
 };
-

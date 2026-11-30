@@ -51,6 +51,13 @@ export const QuickBooking = ({
   const [phone, setPhone] = useState('');
   const [petType, setPetType] = useState<string>('Chó');
   const [service, setService] = useState<string>(selectedServicePreFill || 'Khám tổng quát');
+  const [prevPreFill, setPrevPreFill] = useState<string>(selectedServicePreFill);
+  if (selectedServicePreFill !== prevPreFill) {
+    setPrevPreFill(selectedServicePreFill);
+    if (selectedServicePreFill) {
+      setService(selectedServicePreFill);
+    }
+  }
   // Ngày mặc định (ngày mai) được tính sau khi mount để Static Shell không phụ thuộc thời gian thực
   const [date, setDate] = useState<string>('');
   const [submitted, setSubmitted] = useState(false);
@@ -58,18 +65,15 @@ export const QuickBooking = ({
   const petTypeItems: Record<string, string> = {
     'Chó': t.dog,
     'Mèo': t.cat,
+    'Chuột': lang === 'vi' ? 'Chuột' : 'Rodent',
     'Thỏ': t.rabbit,
-    Hamster: t.hamster,
-    Chim: t.bird,
-    'Bò sát': t.reptile,
-    'Khác': t.other,
   };
 
   const baseServiceItems: Record<string, string> = {
     'Khám tổng quát': t.generalCheckup,
     'Spa & tắm': t.spa,
     'Tiêm phòng': t.vaccine,
-    'Huấn luyện': t.training,
+    'Nha khoa': lang === 'vi' ? 'Nha khoa' : 'Dental Care',
   };
 
   const serviceItems: Record<string, string> =
@@ -78,14 +82,15 @@ export const QuickBooking = ({
       : baseServiceItems;
 
   useEffect(() => {
-    setDate((prev) => prev || new Date(Date.now() + 86400000).toISOString().split('T')[0]);
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      setDate((prev) => prev || new Date(Date.now() + 86400000).toISOString().split('T')[0]);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, []);
-
-  useEffect(() => {
-    if (selectedServicePreFill) {
-      setService(selectedServicePreFill);
-    }
-  }, [selectedServicePreFill]);
 
   useEffect(() => {
     if (bookingTrigger > 0) {
@@ -359,10 +364,7 @@ export const QuickBooking = ({
                         <SelectItem value="Chó">{t.dog}</SelectItem>
                         <SelectItem value="Mèo">{t.cat}</SelectItem>
                         <SelectItem value="Thỏ">{t.rabbit}</SelectItem>
-                        <SelectItem value="Hamster">{t.hamster}</SelectItem>
-                        <SelectItem value="Chim">{t.bird}</SelectItem>
-                        <SelectItem value="Bò sát">{t.reptile}</SelectItem>
-                        <SelectItem value="Khác">{t.other}</SelectItem>
+                        <SelectItem value="Chuột">{petTypeItems['Chuột']}</SelectItem>
                       </SelectContent>
                     </Select>
                   </div>

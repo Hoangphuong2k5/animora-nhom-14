@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Language, ShippingAddress, UserAccount } from '@/types';
+import { api, isBusinessConflictOrValidationError } from '@/services/animora/apiClient';
 
 interface UseAccountManagementParams {
   lang: Language;
@@ -55,7 +56,7 @@ export function useAccountManagement({
     }
   }
 
-  const handleSaveProfile = (e: React.FormEvent) => {
+  const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentUser) return;
     setErrorMsg('');
@@ -78,6 +79,22 @@ export function useAccountManagement({
       return;
     }
 
+    try {
+      await api('/customers/me', {
+        method: 'PUT',
+        body: JSON.stringify({
+          full_name: editName.trim(),
+          phone: editPhone.trim(),
+        }),
+      });
+    } catch (err) {
+      if (isBusinessConflictOrValidationError(err)) {
+        setErrorMsg(err.message);
+        return;
+      }
+      // Fallback local khi chạy Dev Mode không có phiên Backend
+    }
+
     onUpdateUser({
       ...currentUser,
       fullName: editName.trim(),
@@ -91,7 +108,7 @@ export function useAccountManagement({
     );
   };
 
-  const handleAddAddress = (e: React.FormEvent) => {
+  const handleAddAddress = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentUser) return;
     setErrorMsg('');
@@ -105,12 +122,36 @@ export function useAccountManagement({
       return;
     }
 
+    const resolvedCity =
+      addrLine.split(',').pop()?.trim() || 'TP. Hồ Chí Minh';
+    let createdId = 'addr-' + Date.now();
+    try {
+      const created = await api<{ id?: number | string }>('/customers/me/addresses', {
+        method: 'POST',
+        body: JSON.stringify({
+          label: addrLabel.trim() || (lang === 'vi' ? 'Nhà riêng' : 'Home'),
+          recipient_name: addrRecipient.trim(),
+          phone: addrPhone.trim(),
+          address_line: addrLine.trim(),
+          city: resolvedCity,
+          is_default: currentUser.addresses.length === 0,
+        }),
+      });
+      if (created?.id) createdId = String(created.id);
+    } catch (err) {
+      if (isBusinessConflictOrValidationError(err)) {
+        setErrorMsg(err.message);
+        return;
+      }
+    }
+
     const newAddr: ShippingAddress = {
-      id: 'addr-' + Date.now(),
+      id: createdId,
       label: addrLabel.trim() || (lang === 'vi' ? 'Nhà riêng' : 'Home'),
       recipientName: addrRecipient.trim(),
       phone: addrPhone.trim(),
       addressLine: addrLine.trim(),
+      city: resolvedCity,
       isDefault: currentUser.addresses.length === 0,
     };
 
@@ -126,8 +167,18 @@ export function useAccountManagement({
     );
   };
 
-  const handleSetDefaultAddress = (addrId: string) => {
+  const handleSetDefaultAddress = async (addrId: string) => {
     if (!currentUser) return;
+    if (/^\d+$/.test(addrId)) {
+      try {
+        await api(`/customers/me/addresses/${addrId}`, {
+          method: 'PUT',
+          body: JSON.stringify({ is_default: true }),
+        });
+      } catch {
+        // fallback local
+      }
+    }
     onUpdateUser({
       ...currentUser,
       addresses: currentUser.addresses.map((a) => ({
@@ -137,21 +188,38 @@ export function useAccountManagement({
     });
   };
 
-  const handleDeleteAddress = (addrId: string) => {
+  const handleDeleteAddress = async (addrId: string) => {
     if (!currentUser) return;
+    if (/^\d+$/.test(addrId)) {
+      try {
+        await api(`/customers/me/addresses/${addrId}`, {
+          method: 'DELETE',
+        });
+      } catch {
+        // fallback local
+      }
+    }
     onUpdateUser({
       ...currentUser,
       addresses: currentUser.addresses.filter((a) => a.id !== addrId),
     });
   };
 
-  const handleChangePassword = (e: React.FormEvent) => {
+  const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentUser) return;
     setErrorMsg('');
 
     const isOAuthAccount = currentUser.passwordHash === 'gmail-oauth-verified';
-    if (!isOAuthAccount && currentUser.passwordHash !== currentPassInput) {
+    const isBackendSessionUser =
+      currentUser.passwordHash === 'backend-authenticated' ||
+      currentUser.passwordHash === 'server-session';
+
+    if (
+      !isOAuthAccount &&
+      !isBackendSessionUser &&
+      currentUser.passwordHash !== currentPassInput
+    ) {
       setErrorMsg(
         lang === 'vi'
           ? 'Mật khẩu hiện tại không đúng.'
@@ -178,9 +246,25 @@ export function useAccountManagement({
       return;
     }
 
+    try {
+      await api('/customers/me/password', {
+        method: 'PUT',
+        body: JSON.stringify({
+          currentPassword: currentPassInput,
+          newPassword: newPassInput,
+          confirmPassword: confirmNewPassInput,
+        }),
+      });
+    } catch (err) {
+      if (isBusinessConflictOrValidationError(err)) {
+        setErrorMsg(err.message);
+        return;
+      }
+    }
+
     onUpdateUser({
       ...currentUser,
-      passwordHash: newPassInput,
+      passwordHash: isBackendSessionUser ? currentUser.passwordHash : newPassInput,
     });
     setCurrentPassInput('');
     setNewPassInput('');

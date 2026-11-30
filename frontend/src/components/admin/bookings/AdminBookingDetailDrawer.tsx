@@ -22,6 +22,7 @@ import { BookingStatus } from "@/types";
 import { getWeightRangeLabel } from "@/data/serviceBookingData";
 import { ExtendedBooking } from "@/hooks/admin/useAdminBookings";
 import { formatDateDdMmYyyy } from "@/utils/dateFormat";
+import { useLiveClinicSettings } from "@/hooks/portal/useLiveClinicSettings";
 
 interface AdminBookingDetailDrawerProps {
   selectedBooking: ExtendedBooking | null;
@@ -36,6 +37,8 @@ export const AdminBookingDetailDrawer = ({
   selectedBooking,
   onClose,
 }: AdminBookingDetailDrawerProps) => {
+  const { policies } = useLiveClinicSettings();
+  const refundPct = Math.max(0, 100 - policies.lateCancelFeePct);
   return (
     <Sheet
       open={Boolean(selectedBooking)}
@@ -217,7 +220,7 @@ export const AdminBookingDetailDrawer = ({
                         )}
                         {selectedBooking.cancellationFee ? (
                           <div className="text-[11px] font-bold text-rose-600 mt-0.5">
-                            Khoản phí phạt áp dụng (50%):{" "}
+                            Khoản phí giữ chỗ áp dụng ({policies.lateCancelFeePct}%):{" "}
                             {selectedBooking.cancellationFee.toLocaleString(
                               "vi-VN"
                             )}
@@ -311,10 +314,9 @@ export const AdminBookingDetailDrawer = ({
                     <span>Quy Tắc Hủy Lịch Animora</span>
                   </div>
                   <p className="text-[11px] text-zinc-600 dark:text-muted-foreground">
-                    • Báo trước <strong>24h</strong>: Miễn phí hoàn tiền 100%.
-                    <br />• Hủy <strong>dưới 3h</strong> trước giờ hẹn: Áp dụng
-                    khấu trừ <strong>50% phí dịch vụ</strong> để bù đắp ca làm
-                    của chuyên viên.
+                    • Hủy trước <strong>≥ {policies.lateCancelThresholdHours} giờ</strong>: Miễn phí (hoàn 100% nếu đã trả trước, 0 vi phạm).
+                    <br />• Hủy <strong>dưới {policies.lateCancelThresholdHours} giờ</strong>: Trả trước giữ{" "}
+                    <strong>{policies.lateCancelFeePct}% phí giữ chỗ</strong> (hoàn {refundPct}%); Trả sau 0đ + 1 vi phạm.
                   </p>
                 </div>
 

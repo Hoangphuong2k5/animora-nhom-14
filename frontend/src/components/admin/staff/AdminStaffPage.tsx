@@ -28,7 +28,7 @@ export function AdminStaffPage() {
               Tra Cứu Chuyên Viên &amp; Nhân Sự
             </h1>
             <p className="text-xs text-zinc-500 mt-1">
-              Tra cứu hồ sơ chứng chỉ nhân viên và theo dõi vắng mặt (tối đa 4
+              Tra cứu hồ sơ chuyên môn nhân viên (chỉ đọc) và theo dõi vắng mặt (tối đa 4
               ngày/tháng • Nhân sự Full-time)
             </p>
           </div>
@@ -38,7 +38,7 @@ export function AdminStaffPage() {
               value="directory"
               className="px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer text-zinc-600 dark:text-muted-foreground hover:text-zinc-900 dark:hover:text-foreground data-active:bg-[#6B1F2E]! data-active:text-white! dark:data-active:bg-primary! dark:data-active:text-primary-foreground! data-active:shadow-sm"
             >
-              Đội ngũ &amp; Chứng chỉ
+              Đội ngũ nhân sự
             </TabsTrigger>
             <TabsTrigger
               value="absences"

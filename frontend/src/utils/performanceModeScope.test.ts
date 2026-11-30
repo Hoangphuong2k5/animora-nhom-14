@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 
 export const isInternalPortalPath = (pathname: string | null | undefined): boolean => {
   if (!pathname) return false;
@@ -73,4 +75,25 @@ test('Effects toggle customer pages coverage: all user pages retain Effects togg
     const isUserRoleScreen = true;
     assert.equal(isUserRoleScreen, true, `Page ${page} must retain Effects toggle in Footer`);
   }
+});
+
+test('Performance mode keeps Services marquee slide bar running while still disabling heavy effects', () => {
+  const globalsCssPath = resolve(process.cwd(), 'src/app/globals.css');
+  const css = readFileSync(globalsCssPath, 'utf8');
+
+  // Slide bar (.animate-marquee) must NOT be paused when data-effects="disabled"
+  assert.equal(
+    /html\[data-effects="disabled"\]\s*\.animate-marquee\b/.test(css),
+    false,
+    'globals.css must not pause .animate-marquee under html[data-effects="disabled"]'
+  );
+
+  // Heavy visual effects remain disabled in eco mode
+  assert.match(css, /html\[data-effects="disabled"\]\s*\.glass-card/);
+  assert.match(css, /html\[data-effects="disabled"\]\s*\.animate-float-slow/);
+  assert.match(css, /html\[data-effects="disabled"\]\s*\.animate-hero-zoom/);
+
+  // Interactive pause states (hover, focus-within, touch) remain intact
+  assert.match(css, /\.animate-marquee:hover/);
+  assert.match(css, /\.animate-marquee-paused/);
 });

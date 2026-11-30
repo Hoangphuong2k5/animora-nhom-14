@@ -1,13 +1,20 @@
-import type { Booking } from '@/types/animora.type';
+import type { Booking, ReviewStaffRole } from '@/types/animora.type';
 import type { ServiceEntity } from './servicesData';
-import { readVetStoreSnapshot } from '@/utils/clinicalSync';
+import { resolveServiceBySlugOrName } from './serviceBookingData';
+import { SEED_OWNERS, SEED_REVIEWS, SEED_SERVICES } from './expertPortalData';
+import {
+  readExpertStore,
+  resolveExpertStoreKey,
+} from '@/utils/clinicalSync/expertStorage';
 
 export interface DoctorDirectoryItem {
   id: string;
+  canonicalExpertId: string;
   name: string;
   roleTitleVi: string;
   roleTitleEn: string;
   expertType: 'vet' | 'groomer' | 'trainer';
+  staffRole: ReviewStaffRole;
   avatar: string;
   specialtyVi: string;
   specialtyEn: string;
@@ -22,7 +29,39 @@ export interface DoctorDirectoryItem {
   bioEn: string;
 }
 
-const BASE_DOCTORS: Omit<DoctorDirectoryItem, 'rating' | 'reviewCount'>[] = [
+export interface ResolvedBookingStaffTarget {
+  staffId: string;
+  canonicalExpertId: string;
+  staffName: string;
+  staffRole: ReviewStaffRole;
+  avatar?: string;
+  roleTitleVi: string;
+  roleTitleEn: string;
+  serviceName?: string;
+}
+
+export interface ResolvedBookingStaffInfo {
+  primary: ResolvedBookingStaffTarget;
+  targets: ResolvedBookingStaffTarget[];
+}
+
+export interface StaffPublicReviewItem {
+  id: string;
+  author: string;
+  rating: 1 | 2 | 3 | 4 | 5;
+  serviceRating?: 1 | 2 | 3 | 4 | 5;
+  serviceName: string;
+  petName?: string;
+  tags?: string[];
+  comment: string;
+  date: string;
+  verified: boolean;
+}
+
+const BASE_DOCTORS: Omit<
+  DoctorDirectoryItem,
+  'rating' | 'reviewCount' | 'canonicalExpertId' | 'staffRole'
+>[] = [
   {
     id: 'exp-vet-01',
     name: 'BS. Lê Huy Hoàng',
@@ -42,7 +81,7 @@ const BASE_DOCTORS: Omit<DoctorDirectoryItem, 'rating' | 'reviewCount'>[] = [
     bioEn: 'Specializes in Fear-Free 12-point exams and clinical treatment for dogs, cats & exotics.',
   },
   {
-    id: 'st-1',
+    id: 'exp-vet-03',
     name: 'BS. Nguyễn Thúc Hoàng Phương',
     roleTitleVi: 'Bác sĩ CKI Ngoại khoa & Chẩn đoán hình ảnh',
     roleTitleEn: 'Senior Vet Surgeon & Diagnostics',
@@ -60,7 +99,7 @@ const BASE_DOCTORS: Omit<DoctorDirectoryItem, 'rating' | 'reviewCount'>[] = [
     bioEn: 'Senior specialist with 9 years in veterinary imaging and dentistry.',
   },
   {
-    id: 'st-4',
+    id: 'exp-vet-02',
     name: 'BS. Ngô Phước Toàn',
     roleTitleVi: 'Bác sĩ Nội khoa Thú nhỏ & Tiêm phòng',
     roleTitleEn: 'Small Pet & Exotic Veterinarian',
@@ -91,7 +130,7 @@ const BASE_DOCTORS: Omit<DoctorDirectoryItem, 'rating' | 'reviewCount'>[] = [
     baseRating: 4.92,
     baseReviewCount: 79,
     completedCases: 160,
-    serviceCategories: ['spa', 'training'],
+    serviceCategories: ['spa'],
     bioVi: 'Nhân viên chăm sóc thú cưng toàn thời gian, thực hiện đầy đủ các dịch vụ tắm, spa, cắt tỉa và vệ sinh chuẩn Animora.',
     bioEn: 'Full-time pet care staff performing all Animora bath, spa, grooming, and basic hygiene services.',
   },
@@ -109,29 +148,199 @@ const BASE_DOCTORS: Omit<DoctorDirectoryItem, 'rating' | 'reviewCount'>[] = [
     baseRating: 4.85,
     baseReviewCount: 62,
     completedCases: 95,
-    serviceCategories: ['spa', 'training'],
+    serviceCategories: ['spa'],
     bioVi: 'Nhân viên chăm sóc thú cưng toàn thời gian, thực hiện đầy đủ các dịch vụ tắm, spa, cắt tỉa và vệ sinh chuẩn Animora.',
     bioEn: 'Full-time pet care staff performing all Animora bath, spa, grooming, and basic hygiene services.',
   },
 ];
 
+function findBaseDoctorByIdOrName(
+  doctorId?: string,
+  doctorName?: string,
+  fallbackCategory?: ServiceEntity['category']
+) {
+  if (doctorId) {
+    const direct = BASE_DOCTORS.find((d) => d.id === doctorId);
+    if (direct) return direct;
+    const canonical = resolveExpertStoreKey(doctorId).expertId;
+    const byCanonical = BASE_DOCTORS.find(
+      (d) => resolveExpertStoreKey(d.id).expertId === canonical
+    );
+    if (byCanonical) return byCanonical;
+  }
+  if (doctorName) {
+    const norm = doctorName.trim().toLowerCase();
+    const byName = BASE_DOCTORS.find(
+      (d) =>
+        d.name.toLowerCase() === norm ||
+        d.name.toLowerCase().includes(norm) ||
+        norm.includes(d.name.toLowerCase())
+    );
+    if (byName) return byName;
+  }
+  if (fallbackCategory === 'spa') {
+    return BASE_DOCTORS.find((d) => d.expertType === 'groomer') || BASE_DOCTORS[3];
+  }
+  if (fallbackCategory === 'vet') {
+    return BASE_DOCTORS[0];
+  }
+  return undefined;
+}
+
+function toTarget(
+  doc: (typeof BASE_DOCTORS)[number],
+  serviceName?: string
+): ResolvedBookingStaffTarget {
+  const staffRole: ReviewStaffRole = doc.expertType === 'vet' ? 'vet' : 'care_staff';
+  return {
+    staffId: doc.id,
+    canonicalExpertId: resolveExpertStoreKey(doc.id).expertId,
+    staffName: doc.name,
+    staffRole,
+    avatar: doc.avatar,
+    roleTitleVi: doc.roleTitleVi,
+    roleTitleEn: doc.roleTitleEn,
+    serviceName,
+  };
+}
+
+/**
+ * Chuẩn hóa thông tin Bác sĩ thú y / Nhân viên chăm sóc phụ trách của lịch hẹn
+ * (hỗ trợ cả lịch đơn lẫn lịch combo nhiều dịch vụ trong `booking.items`).
+ */
+export function resolveBookingStaffInfo(booking: Booking): ResolvedBookingStaffInfo {
+  const primaryService = resolveServiceBySlugOrName(
+    booking.serviceSlug || booking.service
+  );
+  const targets: ResolvedBookingStaffTarget[] = [];
+  const seenCanonicals = new Set<string>();
+
+  if (Array.isArray(booking.items) && booking.items.length > 0) {
+    for (const item of booking.items) {
+      const matched = findBaseDoctorByIdOrName(
+        item.doctorId,
+        item.staffName,
+        item.category
+      );
+      if (matched) {
+        const target = toTarget(matched, item.serviceName);
+        if (!seenCanonicals.has(target.canonicalExpertId)) {
+          seenCanonicals.add(target.canonicalExpertId);
+          targets.push(target);
+        }
+      } else {
+        const isCare = item.category === 'spa';
+        const fallbackId = item.doctorId || (isCare ? 'exp-spa-01' : 'exp-vet-01');
+        const canonical = resolveExpertStoreKey(fallbackId).expertId;
+        if (!seenCanonicals.has(canonical)) {
+          seenCanonicals.add(canonical);
+          targets.push({
+            staffId: fallbackId,
+            canonicalExpertId: canonical,
+            staffName:
+              item.staffName ||
+              (isCare ? 'Nhân viên chăm sóc Animora' : 'Bác sĩ thú y Animora'),
+            staffRole: isCare ? 'care_staff' : 'vet',
+            roleTitleVi: isCare ? 'Nhân viên chăm sóc thú cưng' : 'Bác sĩ thú y',
+            roleTitleEn: isCare ? 'Pet Care Staff' : 'Veterinarian',
+            serviceName: item.serviceName,
+          });
+        }
+      }
+    }
+  }
+
+  if (targets.length === 0) {
+    const matched = findBaseDoctorByIdOrName(
+      booking.review?.staffId || booking.doctorId,
+      booking.review?.staffName || booking.doctorName,
+      primaryService.category
+    );
+    if (matched) {
+      targets.push(toTarget(matched, primaryService.name.vi));
+    } else {
+      const isCare =
+        booking.review?.staffRole === 'care_staff' ||
+        primaryService.category === 'spa';
+      const fallbackId = booking.doctorId || (isCare ? 'exp-spa-01' : 'exp-vet-01');
+      targets.push({
+        staffId: fallbackId,
+        canonicalExpertId: resolveExpertStoreKey(fallbackId).expertId,
+        staffName:
+          booking.review?.staffName ||
+          booking.doctorName ||
+          (isCare ? 'Nhân viên chăm sóc Animora' : 'Đội ngũ Bác sĩ Thú y Animora'),
+        staffRole: isCare ? 'care_staff' : 'vet',
+        roleTitleVi: isCare ? 'Nhân viên chăm sóc thú cưng' : 'Bác sĩ thú y',
+        roleTitleEn: isCare ? 'Pet Care Staff' : 'Veterinarian',
+        serviceName: primaryService.name.vi,
+      });
+    }
+  }
+
+  return {
+    primary: targets[0],
+    targets,
+  };
+}
+
+function getBookingRatingForCanonicalExpert(
+  booking: Booking,
+  canonicalExpertId: string
+): 1 | 2 | 3 | 4 | 5 | null {
+  if (!booking.review || booking.review.rating < 1) return null;
+
+  if (Array.isArray(booking.review.staffReviews) && booking.review.staffReviews.length > 0) {
+    const entry = booking.review.staffReviews.find(
+      (s) => resolveExpertStoreKey(s.staffId).expertId === canonicalExpertId
+    );
+    if (entry) return entry.rating;
+    return null;
+  }
+
+  const info = resolveBookingStaffInfo(booking);
+  if (info.primary.canonicalExpertId === canonicalExpertId) {
+    return booking.review.rating;
+  }
+  return null;
+}
+
 export function getDoctorsWithLiveRatings(
   bookings: Booking[] = [],
   serviceCategory?: ServiceEntity['category']
 ): DoctorDirectoryItem[] {
-  const vetStore = typeof window !== 'undefined' ? readVetStoreSnapshot() : null;
+  const list: DoctorDirectoryItem[] = BASE_DOCTORS.map((doc) => {
+    const canonicalExpertId = resolveExpertStoreKey(doc.id).expertId;
+    const staffRole: ReviewStaffRole = doc.expertType === 'vet' ? 'vet' : 'care_staff';
 
-  const list = BASE_DOCTORS.map((doc) => {
     const storeReviews =
-      vetStore && doc.id === 'exp-vet-01' ? vetStore.reviews : [];
-    const bookingReviews = bookings.filter(
-      (b) => b.doctorId === doc.id && b.review && b.review.rating >= 1
+      typeof window !== 'undefined'
+        ? readExpertStore(canonicalExpertId).reviews
+        : SEED_REVIEWS.filter((r) => r.expertId === canonicalExpertId);
+
+    const matchedBookings = bookings
+      .map((b) => ({
+        booking: b,
+        rating: getBookingRatingForCanonicalExpert(b, canonicalExpertId),
+      }))
+      .filter((x): x is { booking: Booking; rating: 1 | 2 | 3 | 4 | 5 } => x.rating !== null);
+
+    // Chống đếm trùng giữa storeReviews (đã sync rev-cust-*) và bookingReviews
+    const bookingKeys = new Set<string>();
+    for (const { booking } of matchedBookings) {
+      bookingKeys.add(booking.id);
+      if (booking.code) bookingKeys.add(`rev-cust-${booking.code}`);
+      bookingKeys.add(`rev-cust-${booking.id}`);
+    }
+
+    const uniqueStoreReviews = storeReviews.filter(
+      (r) => !bookingKeys.has(r.appointmentId) && !bookingKeys.has(r.id)
     );
 
-    const extraCount = storeReviews.length + bookingReviews.length;
+    const extraCount = uniqueStoreReviews.length + matchedBookings.length;
     const extraSum =
-      storeReviews.reduce((s, r) => s + r.rating, 0) +
-      bookingReviews.reduce((s, b) => s + (b.review?.rating ?? 0), 0);
+      uniqueStoreReviews.reduce((s, r) => s + r.rating, 0) +
+      matchedBookings.reduce((s, x) => s + x.rating, 0);
 
     const totalCount = doc.baseReviewCount + extraCount;
     const weightedAvg =
@@ -141,6 +350,8 @@ export function getDoctorsWithLiveRatings(
 
     return {
       ...doc,
+      canonicalExpertId,
+      staffRole,
       rating: Math.round(weightedAvg * 100) / 100,
       reviewCount: totalCount,
     };
@@ -151,4 +362,64 @@ export function getDoctorsWithLiveRatings(
     : list;
 
   return filtered.sort((a, b) => b.rating - a.rating);
+}
+
+/**
+ * Tổng hợp danh sách đánh giá công khai của 1 Bác sĩ / Nhân viên chăm sóc
+ * từ `bookings` thực tế và `ExpertStore` (chống trùng theo appointmentId).
+ */
+export function getStaffPublicReviews(
+  doctorId: string,
+  bookings: Booking[] = []
+): StaffPublicReviewItem[] {
+  const canonicalExpertId = resolveExpertStoreKey(doctorId).expertId;
+  const items: StaffPublicReviewItem[] = [];
+  const seenKeys = new Set<string>();
+
+  for (const b of bookings) {
+    const rating = getBookingRatingForCanonicalExpert(b, canonicalExpertId);
+    if (rating === null || !b.review) continue;
+
+    const entry = b.review.staffReviews?.find(
+      (s) => resolveExpertStoreKey(s.staffId).expertId === canonicalExpertId
+    );
+    seenKeys.add(b.id);
+    if (b.code) seenKeys.add(`rev-cust-${b.code}`);
+    seenKeys.add(`rev-cust-${b.id}`);
+
+    items.push({
+      id: `bk-rev-${b.code || b.id}-${canonicalExpertId}`,
+      author: b.fullName || 'Khách hàng Animora',
+      rating,
+      serviceRating: b.review.serviceRating,
+      serviceName: entry?.serviceName || b.service,
+      petName: b.petName,
+      tags: b.review.tags,
+      comment: b.review.comment,
+      date: (b.review.createdAt || b.date || '').slice(0, 10),
+      verified: true,
+    });
+  }
+
+  const storeReviews =
+    typeof window !== 'undefined'
+      ? readExpertStore(canonicalExpertId).reviews
+      : SEED_REVIEWS.filter((r) => r.expertId === canonicalExpertId);
+
+  for (const r of storeReviews) {
+    if (seenKeys.has(r.appointmentId) || seenKeys.has(r.id)) continue;
+    const owner = SEED_OWNERS.find((o) => o.id === r.ownerId);
+    const srv = SEED_SERVICES.find((s) => s.id === r.serviceId);
+    items.push({
+      id: r.id,
+      author: owner?.fullName || 'Khách hàng Animora',
+      rating: Math.min(5, Math.max(1, Math.round(r.rating))) as 1 | 2 | 3 | 4 | 5,
+      serviceName: srv?.name.vi || 'Dịch vụ chăm sóc Animora',
+      comment: r.comment,
+      date: (r.createdAt || '').slice(0, 10),
+      verified: true,
+    });
+  }
+
+  return items.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
 }

@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
+  AlertCircle,
   ArrowLeft,
   CheckCircle2,
   Clock,
@@ -15,6 +16,11 @@ import { Language } from '@/types';
 import type { CustomerOrder, ReturnRequestType } from '@/types/order.type';
 import { formatVnd } from '@/utils/cartLogic';
 import { getOrderStatusLabel } from '@/utils/orderSync';
+import {
+  ORDER_RETURN_REASONS_EN,
+  ORDER_RETURN_REASONS_VI,
+  evaluateOrderReturnEligibility,
+} from '@/utils/orderReturnPolicy';
 
 interface OrderReturnPageViewProps {
   order: CustomerOrder;
@@ -31,24 +37,6 @@ interface OrderReturnPageViewProps {
   }) => void;
 }
 
-const RETURN_REASONS_VI = [
-  'Sản phẩm bị lỗi / hư hỏng khi vận chuyển',
-  'Giao sai sản phẩm / sai quy cách',
-  'Thú cưng không phù hợp / nhầm kích cỡ',
-  'Đổi ý / Muốn hủy hoặc đổi sang sản phẩm khác',
-  'Hạn sử dụng cận ngày / Bao bì bị hở',
-  'Khác',
-];
-
-const RETURN_REASONS_EN = [
-  'Damaged or defective item during delivery',
-  'Wrong product or package size delivered',
-  'Wrong size / not suitable for pet',
-  'Changed mind / Want to cancel or exchange',
-  'Near expiration date / Unsealed packaging',
-  'Other',
-];
-
 export const OrderReturnPageView = ({
   order,
   eligibleOrders,
@@ -61,9 +49,10 @@ export const OrderReturnPageView = ({
   const [requestType, setRequestType] = useState<ReturnRequestType>('return_refund');
   const [selectedProductIdx, setSelectedProductIdx] = useState<number>(-1);
   const [reasonPreset, setReasonPreset] = useState('');
-  const [refundMethod, setRefundMethod] = useState<'bank' | 'wallet' | 'pickup'>('bank');
+  const [refundMethod, setRefundMethod] = useState<'bank' | 'counter'>('bank');
   const [reasonNote, setReasonNote] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const returnEligibility = evaluateOrderReturnEligibility(order);
 
   const isAllItems = selectedProductIdx === -1 || order.items.length <= 1;
   const targetItem =
@@ -83,30 +72,40 @@ export const OrderReturnPageView = ({
   const getMethodLabel = () => {
     if (requestType === 'exchange') {
       return isVi
-        ? 'Shipper Animora giao sản phẩm mới & thu hồi tận nơi'
-        : 'Courier exchange pickup at shipping address';
+        ? 'Giao sản phẩm thay thế & thu hồi sản phẩm lỗi'
+        : 'Exchange replacement delivery & defective pickup';
     }
-    if (refundMethod === 'wallet') {
+    if (refundMethod === 'counter') {
       return isVi
-        ? 'Hoàn vào Ví Animora (Nhận ngay sau khi duyệt)'
-        : 'Animora Wallet (Instant upon approval)';
+        ? 'Hoàn tiền mặt trực tiếp tại quầy Animora'
+        : 'Cash refund at Animora clinic counter';
     }
     return isVi
-      ? 'Chuyển khoản Ngân hàng (Trong 24h làm việc)'
-      : 'Bank Transfer (Within 24 business hours)';
+      ? 'Chuyển khoản Ngân hàng / VNPay (Trong 24h làm việc)'
+      : 'Bank Transfer / VNPay (Within 24 business hours)';
   };
+
+  const reasonSectionRef = useRef<HTMLElement | null>(null);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!returnEligibility.eligible) {
+      setError(isVi ? returnEligibility.reasonVi : returnEligibility.reasonEn);
+      return;
+    }
     const combinedReason = [reasonPreset, reasonNote.trim()]
       .filter(Boolean)
       .join(' — ');
     if (!combinedReason) {
       setError(
         isVi
-          ? 'Vui lòng chọn hoặc nhập lý do đổi trả / hoàn hàng.'
-          : 'Please select or enter a return/refund reason.'
+          ? 'Vui lòng chọn hoặc nhập lý do đổi trả / hoàn hàng ở mục 4.'
+          : 'Please select or enter a return/refund reason in step 4.'
       );
+      reasonSectionRef.current?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'center',
+      });
       return;
     }
 
@@ -468,10 +467,11 @@ export const OrderReturnPageView = ({
 
           {/* Bước 4: Lý do & Mô tả chi tiết */}
           <section
-            className="rounded-[24px] border p-5 sm:p-6 space-y-5"
+            ref={reasonSectionRef}
+            className="rounded-[24px] border p-5 sm:p-6 space-y-5 transition-colors"
             style={{
               backgroundColor: 'var(--surface)',
-              borderColor: 'var(--border)',
+              borderColor: error ? '#E11D48' : 'var(--border)',
               boxShadow: 'var(--shadow)',
             }}
           >
@@ -489,7 +489,7 @@ export const OrderReturnPageView = ({
                 {isVi ? 'Chọn nhanh lý do đổi trả / hoàn hàng *' : 'Select reason *'}
               </span>
               <div className="flex flex-wrap gap-2">
-                {(isVi ? RETURN_REASONS_VI : RETURN_REASONS_EN).map((opt) => {
+                {(isVi ? ORDER_RETURN_REASONS_VI : ORDER_RETURN_REASONS_EN).map((opt) => {
                   const active = reasonPreset === opt;
                   return (
                     <button
@@ -541,21 +541,21 @@ export const OrderReturnPageView = ({
 
                   <button
                     type="button"
-                    onClick={() => setRefundMethod('wallet')}
+                    onClick={() => setRefundMethod('counter')}
                     className="p-3 rounded-xl border text-left text-xs font-bold cursor-pointer"
                     style={{
                       backgroundColor:
-                        refundMethod === 'wallet' ? 'var(--surface-2)' : 'var(--bg)',
+                        refundMethod === 'counter' ? 'var(--surface-2)' : 'var(--bg)',
                       borderColor:
-                        refundMethod === 'wallet' ? 'var(--primary)' : 'var(--border)',
+                        refundMethod === 'counter' ? 'var(--primary)' : 'var(--border)',
                       color: 'var(--text)',
                     }}
                   >
                     <div className="font-extrabold" style={{ color: 'var(--primary)' }}>
-                      {isVi ? 'Ví chăm sóc Animora' : 'Animora Care Wallet'}
+                      {isVi ? 'Tiền mặt tại quầy Animora' : 'Cash at Clinic Counter'}
                     </div>
                     <div className="text-[11px] font-normal mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                      {isVi ? 'Nhận ngay lập tức sau khi duyệt' : 'Instant credit upon approval'}
+                      {isVi ? 'Nhận trực tiếp tại quầy lễ tân khi mang hàng trả' : 'Receive cash when returning item at counter'}
                     </div>
                   </button>
                 </div>
@@ -672,6 +672,16 @@ export const OrderReturnPageView = ({
                 {formatVnd(Math.min(maxRefund, order.totalAmount))}
               </span>
             </div>
+
+            {error && (
+              <div
+                role="alert"
+                className="p-3 rounded-xl border border-rose-500/40 bg-rose-500/10 text-rose-400 text-xs font-bold flex items-start gap-2"
+              >
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{error}</span>
+              </div>
+            )}
 
             <div className="space-y-2.5 pt-1">
               <button

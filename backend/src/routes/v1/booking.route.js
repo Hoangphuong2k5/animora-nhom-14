@@ -1,3 +1,4 @@
+// Author: ToanNgoDev & Animora Team (Group 14)
 import express from 'express';
 import bookingController from '../../controllers/booking.controller.js';
 import { verifyToken } from '../../middlewares/auth.middleware.js';
@@ -36,4 +37,3 @@ router.patch(
 );
 
 export default router;
-

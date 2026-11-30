@@ -1,4 +1,6 @@
 import type { Language } from '@/types';
+import { CONFIG } from '@/constants/config.constant';
+import { resolveServiceBySlugOrName } from '@/data/serviceBookingData';
 
 export interface AiChatMessage {
   id: string;
@@ -12,15 +14,8 @@ export interface AiChatMessage {
   };
 }
 
-const getApiBaseUrl = () => {
-  return (
-    process.env.NEXT_PUBLIC_SERVER_API ||
-    'http://localhost:5000/api/v1'
-  );
-};
-
 /**
- * Gửi tin nhắn tới API Backend Trợ lý AI (Google Gemini + Guardrails)
+ * Gửi tin nhắn tới API Backend Trợ lý AI (Google Gemini + Guardrails) qua Next.js proxy kèm HttpOnly cookie.
  */
 export async function sendPetCareChatMessage(
   prompt: string,
@@ -28,11 +23,12 @@ export async function sendPetCareChatMessage(
   lang: Language
 ): Promise<Omit<AiChatMessage, 'id' | 'createdAt'>> {
   const isVi = lang === 'vi';
-  const baseUrl = getApiBaseUrl();
+  const baseUrl = CONFIG.PUBLIC_API_URL;
 
   try {
     const response = await fetch(`${baseUrl}/ai/chat`, {
       method: 'POST',
+      credentials: 'include',
       headers: {
         'Content-Type': 'application/json',
       },
@@ -64,10 +60,13 @@ export async function sendPetCareChatMessage(
     let suggestedAction = undefined;
 
     if (firstService) {
+      const resolvedSlug = resolveServiceBySlugOrName(
+        firstService.slug || firstService.name || firstService.kind
+      ).slug;
       suggestedAction = {
         labelVi: `Đặt dịch vụ: ${firstService.name || 'Khám'}`,
         labelEn: `Book: ${firstService.name || 'Exam'}`,
-        path: `/dat-lich?service=${firstService.id || firstService.kind || 'kham-tong-quat'}`,
+        path: `/dat-lich?service=${encodeURIComponent(resolvedSlug)}`,
       };
     } else if (
       resData?.data?.guardrail === 'prescription_request' ||

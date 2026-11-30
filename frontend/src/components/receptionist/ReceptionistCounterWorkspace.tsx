@@ -3,82 +3,108 @@
 import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
-  ArrowRightLeft,
+  Calendar,
   CalendarPlus,
   CheckCircle2,
   Clock,
   ConciergeBell,
   CreditCard,
-  Phone,
-  Scale,
   Search,
-  Undo2,
   UserCheck,
   UserX,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { TablePagination } from "@/components/ui/table-pagination";
 import { ROUTES } from "@/constants/config.constant";
-import { formatDateDdMmYyyy } from "@/utils/dateFormat";
+import { formatDateDdMmYyyy, getTodayLocalIso } from "@/utils/dateFormat";
 import {
   ADMIN_BOOKINGS_SYNC_EVENT,
+  EXPERT_SYNC_EVENT,
   getDoctorWeightLogsForCustomerPet,
+  removeBookingFromExpertStore,
   syncCustomerBookingToExpertStore,
 } from "@/utils/clinicalSync";
 import {
+  autoExpireAndMarkNoShowBookings,
+  evaluateCheckinGraceState,
+  pushCustomerPortalNotification,
+} from "@/utils/bookingPolicy";
+import {
   type ExtendedBooking,
-  getBookingPaymentMeta,
   isBookingPaid,
 } from "@/components/shared/operations/bookings/bookingsTypesAndData";
-import { getWeightRangeLabel } from "@/data/serviceBookingData";
 import {
   appendManualLedger,
   appendReceptionistAuditLog,
   appendServiceInvoice,
   applyWeightPriceDecision,
+  cancelBookingAtCounter,
   checkInCustomerBooking,
   collectBookingPaymentAndIssueInvoice,
+  collectPrescriptionAtCounter,
+  type CounterBookingPrescriptionSummary,
+  createAuditLogEntry,
   createManualRefundOrCompensation,
   delayBookingBy30Minutes,
   dispatchReceptionistSync,
   evaluateCustomerViolationStatus,
   evaluateWeightPriceAdjustment,
+  findPrescriptionsForBooking,
   isBookingOverdue15Min,
   loadReceptionistBookings,
   markBookingNoShow,
   RECEPTIONIST_SYNC_EVENT,
+  rescheduleBookingAtCounter,
+  resolveBookingSpeciesForWeight,
   resolveDeclaredWeightKg,
   saveReceptionistBookings,
+  syncMultiServiceBookingToAllExperts,
+  validatePetWeightForSpecies,
   type ManualRefundCompensationEntry,
   type ReceptionistAuditLogEntry,
   type ServiceInvoiceRecord,
-  undoBookingNoShow,
 } from "@/data/receptionistOpsData";
 import { useReceptionistActor } from "@/hooks/receptionist/useReceptionistActor";
-import { CounterActionModals } from "./modals/CounterActionModals";
+import {
+  CounterActionModals,
+  INVOICE_QUICK_NOTE_OPTIONS,
+} from "./modals/CounterActionModals";
+import { CounterV15ActionModals } from "./modals/CounterV15ActionModals";
+import {
+  CounterBookingRowCard,
+  hasActualWeightRecorded,
+  isClosedOrExpiredBookingStatus,
+} from "./counter/CounterBookingRowCard";
 
-const PAGE_SIZE = 10;
+const PAGE_SIZE = 8;
+
+type CounterTab =
+  | "all"
+  | "waiting_checkin"
+  | "in_clinic"
+  | "unpaid"
+  | "completed"
+  | "noshow";
+type DateScope = "all" | "today";
 
 export function ReceptionistCounterWorkspace() {
   const { actorId, actorName } = useReceptionistActor();
+  const todayIso = useMemo(() => getTodayLocalIso(), []);
+
   const [bookings, setBookings] = useState<ExtendedBooking[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
+  const [dateScope, setDateScope] = useState<DateScope>("all");
   const [currentPage, setCurrentPage] = useState(1);
-  const [activeTab, setActiveTab] = useState<
-    "all" | "waiting_checkin" | "in_clinic" | "unpaid" | "noshow"
-  >("all");
+  const [activeTab, setActiveTab] = useState<CounterTab>("all");
 
   // Modal states
-  const [undoNoShowTarget, setUndoNoShowTarget] =
-    useState<ExtendedBooking | null>(null);
-  const [undoNoShowReason, setUndoNoShowReason] = useState("");
-
   const [weightModalTarget, setWeightModalTarget] =
     useState<ExtendedBooking | null>(null);
   const [actualWeightInput, setActualWeightInput] = useState<string>("5.0");
   const [weightSource, setWeightSource] = useState<
     "vet_measured" | "counter_measured"
-  >("vet_measured");
+  >("counter_measured");
   const [weightDecisionReason, setWeightDecisionReason] = useState("");
 
   const [collectTarget, setCollectTarget] = useState<ExtendedBooking | null>(
@@ -87,7 +113,9 @@ export function ReceptionistCounterWorkspace() {
   const [collectMethod, setCollectMethod] = useState<"cash" | "bank_transfer">(
     "cash"
   );
-  const [collectNote, setCollectNote] = useState("");
+  const [collectNote, setCollectNote] = useState<string>(
+    INVOICE_QUICK_NOTE_OPTIONS[0].value
+  );
 
   const [manualLedgerTarget, setManualLedgerTarget] =
     useState<ExtendedBooking | null>(null);
@@ -103,14 +131,70 @@ export function ReceptionistCounterWorkspace() {
   const [previewInvoice, setPreviewInvoice] =
     useState<ServiceInvoiceRecord | null>(null);
 
+  // v1.5 Modals: Thu đơn thuốc BS theo ca, Đổi lịch tại quầy, Hủy lịch tại quầy
+  const [rxTarget, setRxTarget] = useState<{
+    booking: ExtendedBooking;
+    summary: CounterBookingPrescriptionSummary;
+  } | null>(null);
+  const [rxPaymentMethod, setRxPaymentMethod] = useState<
+    "cash" | "bank_transfer"
+  >("cash");
+  const [rxNote, setRxNote] = useState<string>(
+    INVOICE_QUICK_NOTE_OPTIONS[0].value
+  );
+
+  const [rescheduleTarget, setRescheduleTarget] =
+    useState<ExtendedBooking | null>(null);
+  const [rescheduleDate, setRescheduleDate] = useState("");
+  const [rescheduleTime, setRescheduleTime] = useState("09:00");
+  const [rescheduleReason, setRescheduleReason] = useState("");
+
+  const [cancelTarget, setCancelTarget] = useState<ExtendedBooking | null>(
+    null
+  );
+  const [cancelReason, setCancelReason] = useState("");
+  const [cancelWaivePenalty, setCancelWaivePenalty] = useState(false);
+
+  const [rxSyncTick, setRxSyncTick] = useState(0);
+
   useEffect(() => {
-    const syncBookings = () => setBookings(loadReceptionistBookings());
+    const syncBookings = () => {
+      const loaded = loadReceptionistBookings();
+      const sweep = autoExpireAndMarkNoShowBookings(loaded);
+      if (sweep.changed) {
+        saveReceptionistBookings(sweep.updatedBookings);
+        for (const ns of sweep.autoNoShows) {
+          syncCustomerBookingToExpertStore(ns, "Hệ thống (tự động >15p)");
+          appendReceptionistAuditLog(
+            createAuditLogEntry({
+              action: "booking_noshow",
+              actionLabel: 'Tự động chuyển "Không đến" (>15p ân hạn)',
+              actorId: "system",
+              actorName: "Hệ thống",
+              targetCode: ns.code || ns.id,
+              customerName: ns.fullName,
+              customerPhone: ns.phone,
+              beforeState: "Trạng thái: Đã xác nhận (quá 15p chưa Check-in)",
+              afterState: "Trạng thái: Không đến • Đã nhả slot tự động",
+            })
+          );
+        }
+        setBookings(sweep.updatedBookings);
+      } else {
+        setBookings(loaded);
+      }
+      setRxSyncTick((t) => t + 1);
+    };
     syncBookings();
+    const timer = window.setInterval(syncBookings, 30_000);
     window.addEventListener(ADMIN_BOOKINGS_SYNC_EVENT, syncBookings);
     window.addEventListener(RECEPTIONIST_SYNC_EVENT, syncBookings);
+    window.addEventListener(EXPERT_SYNC_EVENT, syncBookings);
     return () => {
+      window.clearInterval(timer);
       window.removeEventListener(ADMIN_BOOKINGS_SYNC_EVENT, syncBookings);
       window.removeEventListener(RECEPTIONIST_SYNC_EVENT, syncBookings);
+      window.removeEventListener(EXPERT_SYNC_EVENT, syncBookings);
     };
   }, []);
 
@@ -147,7 +231,10 @@ export function ReceptionistCounterWorkspace() {
         b.id === booking.id ? ({ ...b, ...updatedBooking } as ExtendedBooking) : b
       );
       persistUpdate(next, auditLog);
-      syncCustomerBookingToExpertStore(updatedBooking, actorName);
+      syncMultiServiceBookingToAllExperts(
+        updatedBooking as ExtendedBooking,
+        actorName
+      );
       toast.success(
         `Đã Check-in cho khách ${booking.fullName} (Bé ${booking.petName || "cưng"})!`
       );
@@ -177,7 +264,25 @@ export function ReceptionistCounterWorkspace() {
         : b
     );
     persistUpdate(next, res.auditLog);
+    const prevDoctorId = booking.doctorId;
+    const nextDoctorId = res.updatedBooking.doctorId;
+    if (prevDoctorId && nextDoctorId && prevDoctorId !== nextDoctorId) {
+      removeBookingFromExpertStore(
+        prevDoctorId,
+        booking.code || booking.id,
+        `Lễ tân (${actorName}) đã chuyển ca sang ${res.updatedBooking.doctorName || "nhân sự rảnh"} khi dời 30 phút.`
+      );
+    }
     syncCustomerBookingToExpertStore(res.updatedBooking, actorName);
+    pushCustomerPortalNotification({
+      bookingCode: booking.code || booking.id,
+      customerPhone: booking.phone,
+      title: `Dời lịch +30 phút (${booking.code || booking.id})`,
+      body: `Lễ tân đã dời giờ hẹn bé ${booking.petName || "cưng"} sang khung ${res.updatedBooking.timeSlot}${
+        res.reassignedStaffName ? ` (${res.reassignedStaffName})` : ""
+      }.`,
+      kind: "booking_update",
+    });
     toast.success(
       `Đã dời 30 phút sang khung ${res.updatedBooking.timeSlot}${
         res.reassignedStaffName ? ` (Tự gán sang ${res.reassignedStaffName})` : ""
@@ -196,7 +301,10 @@ export function ReceptionistCounterWorkspace() {
         b.id === booking.id ? ({ ...b, ...updatedBooking } as ExtendedBooking) : b
       );
       persistUpdate(next, auditLog);
-      syncCustomerBookingToExpertStore(updatedBooking, actorName);
+      syncMultiServiceBookingToAllExperts(
+        updatedBooking as ExtendedBooking,
+        actorName
+      );
       toast.warning(
         `Đã chuyển đơn ${booking.code || booking.id} sang "Không đến" và nhả slot!`
       );
@@ -207,64 +315,46 @@ export function ReceptionistCounterWorkspace() {
     }
   };
 
-  const handleConfirmUndoNoShow = () => {
-    if (!undoNoShowTarget) return;
-    const res = undoBookingNoShow({
-      booking: undoNoShowTarget,
-      reason: undoNoShowReason,
-      allBookings: bookings,
-      actorId,
-      actorName,
-    });
-    if (!res.ok || !res.updatedBooking) {
-      toast.error(res.error || "Không thể hoàn tác Không đến.");
+  const handleOpenWeightModal = (booking: ExtendedBooking) => {
+    if (hasActualWeightRecorded(booking)) {
+      toast.info("Đơn này đã ghi nhận cân nặng thực tế, không cần nhập lại.");
       return;
     }
-    const next = bookings.map((b) =>
-      b.id === undoNoShowTarget.id
-        ? ({
-            ...b,
-            ...res.updatedBooking,
-            staffName: res.updatedBooking?.doctorName || b.staffName,
-          } as ExtendedBooking)
-        : b
-    );
-    persistUpdate(next, res.auditLog);
-    syncCustomerBookingToExpertStore(res.updatedBooking, actorName);
-    setUndoNoShowTarget(null);
-    setUndoNoShowReason("");
-    toast.success(
-      'Đã hoàn tác "Không đến", khôi phục ca về trạng thái "Đã đến" & ghi Audit Log!'
-    );
-  };
-
-  const handleOpenWeightModal = (booking: ExtendedBooking) => {
     const vetKg = getLatestVetWeightForBooking(booking);
     const declaredKg = resolveDeclaredWeightKg(booking);
     setWeightModalTarget(booking);
     setActualWeightInput(String(vetKg ?? declaredKg));
-    setWeightSource(vetKg ? "vet_measured" : "counter_measured");
+    setWeightSource("counter_measured");
     setWeightDecisionReason("");
   };
 
-  const currentWeightQuote = useMemo(() => {
+  const weightInputValidation = useMemo(() => {
     if (!weightModalTarget) return null;
-    const parsed = parseFloat(actualWeightInput.replace(",", "."));
-    if (!Number.isFinite(parsed) || parsed <= 0) return null;
+    const species = resolveBookingSpeciesForWeight(weightModalTarget);
+    return validatePetWeightForSpecies(species, actualWeightInput);
+  }, [weightModalTarget, actualWeightInput]);
+
+  const currentWeightQuote = useMemo(() => {
+    if (!weightModalTarget || !weightInputValidation?.valid) return null;
+    const parsed = weightInputValidation.weightKg;
+    if (!parsed || parsed <= 0) return null;
     try {
       return evaluateWeightPriceAdjustment(weightModalTarget, parsed);
     } catch {
       return null;
     }
-  }, [weightModalTarget, actualWeightInput]);
+  }, [weightModalTarget, weightInputValidation]);
 
   const handleApplyWeightDecision = (customerAccepted: boolean) => {
     if (!weightModalTarget) return;
-    const parsed = parseFloat(actualWeightInput.replace(",", "."));
-    if (!Number.isFinite(parsed) || parsed <= 0) {
-      toast.error("Vui lòng nhập số cân nặng thực tế hợp lệ (> 0 kg).");
+    if (!weightInputValidation?.valid || !weightInputValidation.weightKg) {
+      toast.error(
+        weightInputValidation?.error ||
+          "Vui lòng nhập cân nặng thực tế nằm trong ngưỡng hợp lệ của loài."
+      );
       return;
     }
+    const parsed = weightInputValidation.weightKg;
     try {
       const res = applyWeightPriceDecision({
         booking: weightModalTarget,
@@ -285,7 +375,21 @@ export function ReceptionistCounterWorkspace() {
           : b
       );
       persistUpdate(next, res.auditLog, res.manualLedgerEntry);
-      syncCustomerBookingToExpertStore(res.updatedBooking, actorName);
+      syncMultiServiceBookingToAllExperts(
+        res.updatedBooking as ExtendedBooking,
+        actorName
+      );
+      pushCustomerPortalNotification({
+        bookingCode: weightModalTarget.code || weightModalTarget.id,
+        customerPhone: weightModalTarget.phone,
+        title: customerAccepted
+          ? `Cập nhật giá theo cân thực tế (${weightModalTarget.code || weightModalTarget.id})`
+          : `Hủy miễn phí do từ chối giá cân mới (${weightModalTarget.code || weightModalTarget.id})`,
+        body: customerAccepted
+          ? `Cân thực tế ${res.quote.newWeightKg}kg — Giá dịch vụ cập nhật thành ${res.quote.newPrice.toLocaleString("vi-VN")}đ.`
+          : `Đã hủy miễn phí (0đ, 0 violation) theo yêu cầu sau khi cân thực tế ${res.quote.newWeightKg}kg.`,
+        kind: "booking_update",
+      });
       setWeightModalTarget(null);
       if (customerAccepted) {
         toast.success(
@@ -324,7 +428,10 @@ export function ReceptionistCounterWorkspace() {
           : b
       );
       persistUpdate(next, res.auditLog, undefined, res.invoice);
-      syncCustomerBookingToExpertStore(res.updatedBooking, actorName);
+      syncMultiServiceBookingToAllExperts(
+        res.updatedBooking as ExtendedBooking,
+        actorName
+      );
       setCollectTarget(null);
       setCollectNote("");
       setPreviewInvoice(res.invoice);
@@ -366,29 +473,150 @@ export function ReceptionistCounterWorkspace() {
     }
   };
 
+  const handleConfirmCollectRx = () => {
+    if (!rxTarget) return;
+    const res = collectPrescriptionAtCounter({
+      booking: rxTarget.booking,
+      summary: rxTarget.summary,
+      paymentMethod: rxPaymentMethod,
+      actorId,
+      actorName,
+      note: rxNote,
+    });
+    if (!res.ok) {
+      toast.error(res.error || "Không thể thu tiền đơn thuốc.");
+      return;
+    }
+    if (res.auditLog) appendReceptionistAuditLog(res.auditLog);
+    if (res.invoice) {
+      appendServiceInvoice(res.invoice);
+      setPreviewInvoice(res.invoice);
+    }
+    dispatchReceptionistSync();
+    setRxSyncTick((t) => t + 1);
+    setRxTarget(null);
+    setRxNote("");
+    toast.success(
+      `Đã thu tiền đơn thuốc ${rxTarget.summary.prescription.code} & trừ kho chung!`
+    );
+  };
+
+  const handleConfirmReschedule = () => {
+    if (!rescheduleTarget) return;
+    const res = rescheduleBookingAtCounter({
+      booking: rescheduleTarget,
+      newDate: rescheduleDate,
+      newStartTime: rescheduleTime,
+      reason: rescheduleReason,
+      allBookings: bookings,
+      actorId,
+      actorName,
+    });
+    if (!res.ok || !res.updatedBooking) {
+      toast.error(res.error || "Không thể đổi lịch tại quầy.");
+      return;
+    }
+    const next = bookings.map((b) =>
+      b.id === rescheduleTarget.id ? res.updatedBooking! : b
+    );
+    persistUpdate(next, res.auditLog);
+    if (
+      res.prevDoctorId &&
+      res.updatedBooking.doctorId &&
+      res.prevDoctorId !== res.updatedBooking.doctorId
+    ) {
+      removeBookingFromExpertStore(
+        res.prevDoctorId,
+        rescheduleTarget.code || rescheduleTarget.id,
+        `Lễ tân (${actorName}) đổi lịch và chuyển ca sang ${res.updatedBooking.doctorName}.`
+      );
+    }
+    syncCustomerBookingToExpertStore(res.updatedBooking, actorName);
+    pushCustomerPortalNotification({
+      bookingCode: rescheduleTarget.code || rescheduleTarget.id,
+      customerPhone: rescheduleTarget.phone,
+      title: `Đổi lịch hẹn tại quầy (${rescheduleTarget.code || rescheduleTarget.id})`,
+      body: `Lịch hẹn bé ${rescheduleTarget.petName || "cưng"} đã được dời sang ${res.updatedBooking.date} lúc ${res.updatedBooking.timeSlot} (miễn phạt).`,
+      kind: "booking_update",
+    });
+    setRescheduleTarget(null);
+    setRescheduleReason("");
+    toast.success(
+      `Đã đổi lịch sang ${res.updatedBooking.date} ${res.updatedBooking.timeSlot} (miễn phạt)!`
+    );
+  };
+
+  const handleConfirmCancel = () => {
+    if (!cancelTarget) return;
+    const res = cancelBookingAtCounter({
+      booking: cancelTarget,
+      reason: cancelReason,
+      waivePenalty: cancelWaivePenalty,
+      actorId,
+      actorName,
+    });
+    if (!res.ok || !res.updatedBooking) {
+      toast.error(res.error || "Không thể hủy lịch tại quầy.");
+      return;
+    }
+    const next = bookings.map((b) =>
+      b.id === cancelTarget.id ? res.updatedBooking! : b
+    );
+    persistUpdate(next, res.auditLog, res.manualLedgerEntry);
+    syncMultiServiceBookingToAllExperts(res.updatedBooking, actorName);
+    pushCustomerPortalNotification({
+      bookingCode: cancelTarget.code || cancelTarget.id,
+      customerPhone: cancelTarget.phone,
+      title: `Hủy lịch hẹn tại quầy (${cancelTarget.code || cancelTarget.id})`,
+      body: `Lịch hẹn bé ${cancelTarget.petName || "cưng"} đã được hủy tại quầy. Lý do: ${cancelReason.trim()}.`,
+      kind: "booking_update",
+    });
+    setCancelTarget(null);
+    setCancelReason("");
+    setCancelWaivePenalty(false);
+    toast.success(
+      `Đã hủy lịch ${cancelTarget.code || cancelTarget.id} tại quầy & ghi Audit Log!`
+    );
+  };
+
+  // Lọc theo phạm vi ngày trước để KPI và Tabs khớp nhau 100%
+  const scopedBookings = useMemo(() => {
+    if (dateScope === "today") {
+      return bookings.filter((b) => b.date === todayIso);
+    }
+    return bookings;
+  }, [bookings, dateScope, todayIso]);
+
   const counts = useMemo(() => {
-    const waitingCheckin = bookings.filter(
-      (b) => b.status === "Mới" || b.status === "Đã xác nhận" || !b.status
-    ).length;
-    const inClinic = bookings.filter(
+    const waitingCheckin = scopedBookings.filter((b) => {
+      const st = b.status || "Mới";
+      return st === "Mới" || st === "Đã xác nhận" || st === "Giữ chỗ";
+    }).length;
+    const inClinic = scopedBookings.filter(
       (b) => b.status === "Đã đến" || b.status === "Đang làm"
     ).length;
-    const unpaid = bookings.filter(
-      (b) =>
-        b.status !== "Đã hủy" && b.status !== "Không đến" && !isBookingPaid(b)
+    const unpaid = scopedBookings.filter((b) => {
+      const st = b.status || "Mới";
+      return !isClosedOrExpiredBookingStatus(st) && !isBookingPaid(b);
+    }).length;
+    const completed = scopedBookings.filter(
+      (b) => b.status === "Hoàn thành"
     ).length;
-    const noshow = bookings.filter((b) => b.status === "Không đến").length;
-    return { waitingCheckin, inClinic, unpaid, noshow };
-  }, [bookings]);
+    const noshow = scopedBookings.filter(
+      (b) => b.status === "Không đến"
+    ).length;
+    return { waitingCheckin, inClinic, unpaid, completed, noshow };
+  }, [scopedBookings]);
 
   const filteredBookings = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
-    return bookings.filter((b) => {
+    return scopedBookings.filter((b) => {
       const status = b.status || "Mới";
       if (
         activeTab === "waiting_checkin" &&
         status !== "Mới" &&
-        status !== "Đã xác nhận"
+        status !== "Đã xác nhận" &&
+        status !== "Giữ chỗ"
       ) {
         return false;
       }
@@ -401,8 +629,11 @@ export function ReceptionistCounterWorkspace() {
       }
       if (
         activeTab === "unpaid" &&
-        (status === "Đã hủy" || status === "Không đến" || isBookingPaid(b))
+        (isClosedOrExpiredBookingStatus(status) || isBookingPaid(b))
       ) {
+        return false;
+      }
+      if (activeTab === "completed" && status !== "Hoàn thành") {
         return false;
       }
       if (activeTab === "noshow" && status !== "Không đến") {
@@ -417,7 +648,7 @@ export function ReceptionistCounterWorkspace() {
         b.service.toLowerCase().includes(q)
       );
     });
-  }, [bookings, activeTab, searchQuery]);
+  }, [scopedBookings, activeTab, searchQuery]);
 
   const totalPages = Math.max(1, Math.ceil(filteredBookings.length / PAGE_SIZE));
   const safePage = Math.min(currentPage, totalPages);
@@ -426,387 +657,381 @@ export function ReceptionistCounterWorkspace() {
     safePage * PAGE_SIZE
   );
 
+  const hasActiveFilter = Boolean(
+    searchQuery.trim() || activeTab !== "all" || dateScope !== "all"
+  );
+
   return (
-    <div className="space-y-6 animate-fade-in pb-12">
-      {/* Header Banner */}
-      <div className="rounded-3xl bg-linear-to-r from-[#6B1F2E] via-[#7E2537] to-[#9E354A] text-white p-6 shadow-xl flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="space-y-1.5">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/15 text-white text-xs font-bold">
-            <ConciergeBell className="w-3.5 h-3.5 text-[#FFD166]" />
-            <span>Quầy Lễ Tân Animora v1.4 • Phiên làm việc: {actorName}</span>
-          </div>
-          <h1 className="text-2xl sm:text-3xl font-heading font-extrabold text-white!">
-            Bàn Tiếp Nhận, Check-in &amp; Thu Ngân Tại Quầy
+    <div className="space-y-5 animate-fade-in pb-12">
+      {/* Compact Header Bar */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl sm:text-2xl font-heading font-extrabold text-zinc-900 dark:text-foreground flex items-center gap-2.5">
+            <ConciergeBell className="w-6 h-6 text-[#6B1F2E] dark:text-[#FF7F6B]" />
+            <span>Quầy Tiếp Nhận &amp; Thu Ngân</span>
           </h1>
-          <p className="text-xs sm:text-sm text-white/90 max-w-2xl">
-            Lễ tân dùng phiên đăng nhập riêng để check-in khách đặt online, dời 30 phút trong thời
-            gian ân hạn, xác nhận giá tự động theo cân nặng thực tế, thu tiền và xuất hóa đơn.
+          <p className="text-xs sm:text-sm text-zinc-500 dark:text-muted-foreground mt-0.5 flex flex-wrap items-center gap-x-2">
+            <span>
+              Ca trực: <strong className="text-zinc-700 dark:text-zinc-300">{actorName}</strong>
+            </span>
+            <span>•</span>
+            <span className="inline-flex items-center gap-1">
+              <Calendar className="w-3.5 h-3.5 text-[#6B1F2E] dark:text-[#FF7F6B]" />
+              Hôm nay: {formatDateDdMmYyyy(todayIso)}
+            </span>
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <Link
             href={ROUTES.RECEPTIONIST_BOOKING}
-            className="px-4 py-2.5 rounded-xl bg-white text-[#6B1F2E] hover:bg-[#FFF4E8] font-extrabold text-xs inline-flex items-center gap-2 shadow-md transition-all"
+            className="px-4 py-2.5 rounded-xl bg-[#6B1F2E] hover:bg-[#581825] text-white font-bold text-xs inline-flex items-center gap-1.5 shadow-sm transition-colors"
           >
-            <CalendarPlus className="w-4 h-4 text-[#FF7F6B]" />
-            <span>Đặt lịch giúp khách tại quầy</span>
+            <CalendarPlus className="w-4 h-4" />
+            <span>Đặt lịch tại quầy</span>
           </Link>
           <Link
             href={ROUTES.RECEPTIONIST_CUSTOMERS}
-            className="px-4 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 text-white font-bold text-xs inline-flex items-center gap-2 transition-all"
+            className="px-3.5 py-2.5 rounded-xl bg-white dark:bg-card hover:bg-zinc-50 dark:hover:bg-muted border border-zinc-200 dark:border-border text-zinc-700 dark:text-foreground font-bold text-xs inline-flex items-center gap-1.5 transition-colors"
           >
-            <UserCheck className="w-4 h-4 text-[#FFD166]" />
-            <span>Khách vãng lai &amp; Tạo TK Web</span>
+            <UserCheck className="w-4 h-4 text-[#6B1F2E] dark:text-[#FF7F6B]" />
+            <span>Khách vãng lai &amp; TK Web</span>
           </Link>
         </div>
       </div>
 
-      {/* KPI Quick Filter Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+      {/* 4 Sleek Interactive KPI Cards */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         {[
           {
             id: "waiting_checkin" as const,
             label: "Chờ Check-in",
             count: counts.waitingCheckin,
-            sub: "Khách hẹn trước sắp đến",
-            color:
-              "text-sky-600 dark:text-sky-400 bg-sky-500/10 border-sky-500/20",
+            sub: "Khách hẹn sắp đến quầy",
+            icon: Clock,
+            iconClass: "text-sky-600 dark:text-sky-400",
           },
           {
             id: "in_clinic" as const,
-            label: "Đã đến / Đang phục vụ",
+            label: "Đang phục vụ",
             count: counts.inClinic,
-            sub: "Có thể đối chiếu cân thực tế",
-            color:
-              "text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 border-emerald-500/20",
+            sub: "Đã đến & đang khám/spa",
+            icon: CheckCircle2,
+            iconClass: "text-emerald-600 dark:text-emerald-400",
           },
           {
             id: "unpaid" as const,
-            label: "Chờ thu tiền tại quầy",
+            label: "Chờ thu tiền",
             count: counts.unpaid,
-            sub: 'Bấm "Đã thu" & xuất hóa đơn',
-            color:
-              "text-amber-600 dark:text-amber-400 bg-amber-500/10 border-amber-500/20",
+            sub: "Đơn hiệu lực chưa thanh toán",
+            icon: CreditCard,
+            iconClass: "text-amber-600 dark:text-amber-400",
           },
           {
             id: "noshow" as const,
-            label: "Không đến (>15 phút)",
+            label: "Không đến (>15p)",
             count: counts.noshow,
-            sub: "Hỗ trợ hoàn tác kèm lý do & log",
-            color:
-              "text-rose-600 dark:text-rose-400 bg-rose-500/10 border-rose-500/20",
+            sub: "Khách quá 15p chưa đến • Đã nhả slot",
+            icon: UserX,
+            iconClass: "text-rose-600 dark:text-rose-400",
           },
-        ].map((card) => (
-          <button
-            key={card.id}
-            type="button"
-            onClick={() => {
-              setActiveTab((prev) => (prev === card.id ? "all" : card.id));
-              setCurrentPage(1);
-            }}
-            className={`p-4 rounded-2xl border text-left transition-all cursor-pointer ${
-              activeTab === card.id
-                ? "ring-2 ring-[#6B1F2E] dark:ring-[#FF7F6B] bg-white dark:bg-card shadow-md"
-                : "bg-white/90 dark:bg-card/90 border-zinc-200/80 dark:border-border hover:border-[#6B1F2E]/40"
-            }`}
-          >
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-zinc-500 dark:text-muted-foreground">
-                {card.label}
-              </span>
-              <span
-                className={`px-2.5 py-0.5 rounded-full text-xs font-extrabold border ${card.color}`}
-              >
-                {card.count} ca
-              </span>
-            </div>
-            <div className="text-2xl font-heading font-extrabold mt-1 text-zinc-900 dark:text-foreground">
-              {card.count}
-            </div>
-            <div className="text-[11px] text-zinc-400 mt-0.5">{card.sub}</div>
-          </button>
-        ))}
-      </div>
-
-      {/* Filter & Search Bar */}
-      <div className="p-4 rounded-3xl border border-zinc-200/80 dark:border-border bg-white dark:bg-card shadow-sm flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-        <div className="relative flex-1 max-w-md">
-          <Search className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => {
-              setSearchQuery(e.target.value);
-              setCurrentPage(1);
-            }}
-            placeholder="Gõ SĐT khách, tên khách, tên thú cưng hoặc mã lịch hẹn..."
-            className="w-full pl-9 pr-4 py-2 rounded-xl text-xs border border-zinc-200 dark:border-border bg-zinc-50 dark:bg-muted text-zinc-900 dark:text-foreground focus:outline-none focus:ring-2 focus:ring-[#FF7F6B]"
-          />
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5">
-          {[
-            { id: "all" as const, label: `Tất cả (${bookings.length})` },
-            {
-              id: "waiting_checkin" as const,
-              label: `Chờ Check-in (${counts.waitingCheckin})`,
-            },
-            { id: "in_clinic" as const, label: `Đã đến (${counts.inClinic})` },
-            { id: "unpaid" as const, label: `Chờ thu tiền (${counts.unpaid})` },
-            { id: "noshow" as const, label: `Không đến (${counts.noshow})` },
-          ].map((t) => (
+        ].map((card) => {
+          const Icon = card.icon;
+          const isSelected = activeTab === card.id;
+          return (
             <button
-              key={t.id}
+              key={card.id}
               type="button"
               onClick={() => {
-                setActiveTab(t.id);
+                setActiveTab((prev) => (prev === card.id ? "all" : card.id));
                 setCurrentPage(1);
               }}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                activeTab === t.id
-                  ? "bg-[#6B1F2E] text-white dark:bg-[#FF7F6B] dark:text-zinc-950"
-                  : "bg-zinc-100 dark:bg-muted text-zinc-600 dark:text-muted-foreground hover:bg-zinc-200"
+              className={`p-4 rounded-2xl border text-left transition-all cursor-pointer shadow-xs ${
+                isSelected
+                  ? "border-[#6B1F2E] dark:border-[#FF7F6B] ring-2 ring-[#6B1F2E]/10 dark:ring-[#FF7F6B]/15 bg-white dark:bg-card"
+                  : "bg-white dark:bg-card border-zinc-200/80 dark:border-border hover:border-zinc-300"
               }`}
             >
-              {t.label}
+              <div className="flex items-center justify-between text-xs text-zinc-500">
+                <span className="font-semibold">{card.label}</span>
+                <Icon className={`w-4 h-4 ${card.iconClass}`} />
+              </div>
+              <div className="text-2xl font-heading font-extrabold mt-1.5 text-zinc-900 dark:text-foreground">
+                {card.count}{" "}
+                <span className="text-xs font-semibold text-zinc-400">ca</span>
+              </div>
+              <div className="text-[11px] text-zinc-400 mt-0.5 truncate">
+                {card.sub}
+              </div>
             </button>
-          ))}
-        </div>
+          );
+        })}
       </div>
 
-      {/* Counter Bookings List */}
-      <div className="space-y-3">
-        {paginatedBookings.map((b) => {
-          const status = b.status || "Đã xác nhận";
-          const paid = isBookingPaid(b);
-          const paymentMeta = getBookingPaymentMeta(b);
-          const price = b.adjustedPrice ?? b.estimatedPrice ?? b.price ?? 350000;
-          const declaredKg = resolveDeclaredWeightKg(b);
-          const vetKg = getLatestVetWeightForBooking(b);
-          const violationInfo = evaluateCustomerViolationStatus(b.phone, bookings);
-          const overdue15m = isBookingOverdue15Min(b);
-
-          return (
-            <div
-              key={b.id}
-              className="p-4 sm:p-5 rounded-3xl border border-zinc-200/80 dark:border-border bg-white dark:bg-card shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4"
-            >
-              <div className="space-y-2 flex-1 min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono font-extrabold text-xs px-2.5 py-0.5 rounded-lg bg-[#6B1F2E]/10 text-[#6B1F2E] dark:bg-[#FF7F6B]/15 dark:text-[#FF7F6B]">
-                    {b.code || b.id}
-                  </span>
-                  <span
-                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
-                      status === "Hoàn thành"
-                        ? "bg-emerald-500/10 text-emerald-600 border-emerald-500/20"
-                        : status === "Đã đến" || status === "Đang làm"
-                        ? "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30"
-                        : status === "Không đến" || status === "Đã hủy"
-                        ? "bg-rose-500/10 text-rose-600 border-rose-500/20"
-                        : "bg-sky-500/10 text-sky-600 border-sky-500/20"
-                    }`}
-                  >
-                    {status}
-                  </span>
-                  <span
-                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${paymentMeta.badgeClass}`}
-                  >
-                    {paymentMeta.badgeLabel}
-                  </span>
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-zinc-100 dark:bg-muted text-zinc-600 dark:text-muted-foreground">
-                    Kênh:{" "}
-                    {b.bookingChannel === "counter"
-                      ? "Tại quầy (LT)"
-                      : "Online (KH)"}
-                  </span>
-                  {overdue15m && (
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-rose-600 text-white">
-                      Quá 15p chưa Check-in
-                    </span>
-                  )}
-                  {violationInfo.violationCount > 0 && (
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/10 text-rose-600 border border-rose-500/20">
-                      {violationInfo.violationCount} Violation (90 ngày)
-                    </span>
-                  )}
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
-                  <div>
-                    <span className="text-zinc-400 block text-[11px]">
-                      Khách hàng:
-                    </span>
-                    <span className="font-bold text-zinc-900 dark:text-foreground">
-                      {b.fullName}
-                    </span>
-                    <span className="text-zinc-500 ml-1.5 inline-flex items-center gap-0.5">
-                      <Phone className="w-3 h-3 text-[#FF7F6B]" />
-                      {b.phone}
-                    </span>
-                  </div>
-
-                  <div>
-                    <span className="text-zinc-400 block text-[11px]">
-                      Thú cưng &amp; Cân nặng:
-                    </span>
-                    <span className="font-bold text-zinc-900 dark:text-foreground">
-                      {b.petName || "Bé cưng"} ({b.petType})
-                    </span>
-                    <span className="text-zinc-500 block text-[11px]">
-                      Khai báo: <strong>{declaredKg}kg</strong> (
-                      {getWeightRangeLabel(b.weightRange, "vi")})
-                      {vetKg && (
-                        <span className="ml-1.5 text-amber-600 dark:text-amber-400 font-bold">
-                          • Thực tế: {vetKg}kg
-                        </span>
-                      )}
-                    </span>
-                  </div>
-
-                  <div>
-                    <span className="text-zinc-400 block text-[11px]">
-                      Dịch vụ &amp; Giờ hẹn:
-                    </span>
-                    <span className="font-bold text-zinc-900 dark:text-foreground">
-                      {b.service} •{" "}
-                      <strong className="text-[#6B1F2E] dark:text-[#FF7F6B]">
-                        {price.toLocaleString("vi-VN")}đ
-                      </strong>
-                    </span>
-                    <span className="text-zinc-500 block text-[11px]">
-                      {formatDateDdMmYyyy(b.date)} lúc{" "}
-                      <strong>{b.timeSlot || "09:00"}</strong> •{" "}
-                      {b.doctorName || b.staffName || "BS. Lê Huy Hoàng"}
-                    </span>
-                  </div>
-                </div>
-
-                {b.internalNote && (
-                  <div className="text-[11px] text-zinc-500 dark:text-muted-foreground bg-zinc-50 dark:bg-muted/50 px-3 py-1.5 rounded-xl border border-zinc-100 dark:border-border">
-                    Ghi chú quầy: {b.internalNote}
-                  </div>
-                )}
-              </div>
-
-              {/* Action Buttons */}
-              <div className="flex flex-wrap items-center gap-2 shrink-0 pt-2 lg:pt-0 border-t lg:border-t-0 border-zinc-100 dark:border-border">
-                {(status === "Mới" || status === "Đã xác nhận") && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => handleCheckIn(b)}
-                      className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer shadow-sm"
-                    >
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      <span>Khách đã đến</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => handleDelay30Minutes(b)}
-                      className="px-3 py-2 rounded-xl bg-sky-500/10 hover:bg-sky-500/20 text-sky-700 dark:text-sky-300 border border-sky-500/25 font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Clock className="w-3.5 h-3.5" />
-                      <span>Dời 30 phút</span>
-                    </button>
-
-                    {b.bookingMode !== "walk_in_now" && (
-                      <button
-                        type="button"
-                        onClick={() => handleMarkNoShow(b)}
-                        className="px-3 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 border border-rose-500/25 font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <UserX className="w-3.5 h-3.5" />
-                        <span>Không đến (&gt;15p)</span>
-                      </button>
-                    )}
-                  </>
-                )}
-
-                {status === "Không đến" && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setUndoNoShowTarget(b);
-                      setUndoNoShowReason("");
-                    }}
-                    className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer shadow-sm"
-                  >
-                    <Undo2 className="w-3.5 h-3.5" />
-                    <span>Hoàn tác &quot;Không đến&quot;</span>
-                  </button>
-                )}
-
-                {status !== "Đã hủy" && status !== "Không đến" && (
-                  <button
-                    type="button"
-                    onClick={() => handleOpenWeightModal(b)}
-                    className="px-3 py-2 rounded-xl bg-purple-500/10 hover:bg-purple-500/20 text-purple-700 dark:text-purple-300 border border-purple-500/25 font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Scale className="w-3.5 h-3.5" />
-                    <span>Giá theo cân thực tế</span>
-                  </button>
-                )}
-
-                {status !== "Đã hủy" && status !== "Không đến" && !paid && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCollectTarget(b);
-                      setCollectMethod("cash");
-                      setCollectNote("");
-                    }}
-                    className="px-3.5 py-2 rounded-xl bg-[#6B1F2E] hover:bg-[#8C2B3E] text-white font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer shadow-sm"
-                  >
-                    <CreditCard className="w-3.5 h-3.5" />
-                    <span>Đã thu &amp; Xuất HĐ</span>
-                  </button>
-                )}
-
+      {/* Unified Queue Workspace Container */}
+      <div className="p-4 sm:p-5 rounded-3xl border border-zinc-200/80 dark:border-border bg-white dark:bg-card shadow-xs space-y-4">
+        {/* Toolbar: Search + Date Scope + Status Tabs */}
+        <div className="space-y-3 pb-4 border-b border-zinc-100 dark:border-border">
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
+            <div className="relative flex-1 max-w-md">
+              <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setCurrentPage(1);
+                }}
+                placeholder="Tìm SĐT, tên khách, tên bé hoặc mã DL-..."
+                className="w-full h-9 pl-9 pr-8 rounded-xl text-xs border border-zinc-200 dark:border-border bg-zinc-50/80 dark:bg-background text-zinc-900 dark:text-foreground focus:outline-none focus:ring-2 focus:ring-[#6B1F2E]/20 focus:border-[#6B1F2E]"
+              />
+              {searchQuery && (
                 <button
                   type="button"
                   onClick={() => {
-                    setManualLedgerTarget(b);
+                    setSearchQuery("");
+                    setCurrentPage(1);
+                  }}
+                  aria-label="Xóa tìm kiếm"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-600 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            <div className="inline-flex items-center p-1 rounded-xl bg-zinc-100/80 dark:bg-muted/60 text-xs font-bold self-start sm:self-auto">
+              <button
+                type="button"
+                onClick={() => {
+                  setDateScope("all");
+                  setCurrentPage(1);
+                }}
+                className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
+                  dateScope === "all"
+                    ? "bg-white dark:bg-card text-zinc-900 dark:text-foreground shadow-xs"
+                    : "text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200"
+                }`}
+              >
+                Tất cả ngày ({bookings.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDateScope("today");
+                  setCurrentPage(1);
+                }}
+                className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
+                  dateScope === "today"
+                    ? "bg-white dark:bg-card text-zinc-900 dark:text-foreground shadow-xs"
+                    : "text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200"
+                }`}
+              >
+                Hôm nay
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[
+                { id: "all" as const, label: "Tất cả", count: scopedBookings.length },
+                {
+                  id: "waiting_checkin" as const,
+                  label: "Chờ Check-in",
+                  count: counts.waitingCheckin,
+                },
+                {
+                  id: "in_clinic" as const,
+                  label: "Đang phục vụ",
+                  count: counts.inClinic,
+                },
+                {
+                  id: "unpaid" as const,
+                  label: "Chờ thu tiền",
+                  count: counts.unpaid,
+                },
+                {
+                  id: "completed" as const,
+                  label: "Hoàn thành",
+                  count: counts.completed,
+                },
+                {
+                  id: "noshow" as const,
+                  label: "Không đến",
+                  count: counts.noshow,
+                },
+              ].map((t) => {
+                const isActive = activeTab === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveTab(t.id);
+                      setCurrentPage(1);
+                    }}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-all cursor-pointer border ${
+                      isActive
+                        ? "bg-[#6B1F2E] text-white border-[#6B1F2E] dark:bg-[#FF7F6B] dark:text-zinc-950 dark:border-[#FF7F6B]"
+                        : "bg-zinc-50 dark:bg-muted/60 text-zinc-600 dark:text-zinc-300 border-zinc-200/80 dark:border-border hover:bg-zinc-100 dark:hover:bg-muted"
+                    }`}
+                  >
+                    <span>{t.label}</span>
+                    <span
+                      className={`px-1.5 py-0.5 rounded-full text-[10px] font-extrabold ${
+                        isActive
+                          ? "bg-white/20 text-white dark:bg-zinc-950/15 dark:text-zinc-950"
+                          : "bg-zinc-200/80 dark:bg-background text-zinc-600 dark:text-zinc-300"
+                      }`}
+                    >
+                      {t.count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {hasActiveFilter && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery("");
+                  setActiveTab("all");
+                  setDateScope("all");
+                  setCurrentPage(1);
+                }}
+                className="text-xs font-bold text-[#6B1F2E] dark:text-[#FF7F6B] hover:underline cursor-pointer"
+              >
+                Đặt lại bộ lọc
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Counter Bookings List */}
+        {paginatedBookings.length === 0 ? (
+          <div className="py-12 px-4 rounded-2xl border border-dashed border-zinc-200 dark:border-border text-center space-y-2">
+            <ConciergeBell className="w-8 h-8 text-zinc-300 dark:text-zinc-600 mx-auto" />
+            <p className="text-sm font-bold text-zinc-600 dark:text-zinc-300">
+              Không có lịch hẹn nào phù hợp với bộ lọc hiện tại.
+            </p>
+            {hasActiveFilter && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery("");
+                  setActiveTab("all");
+                  setDateScope("all");
+                  setCurrentPage(1);
+                }}
+                className="px-3.5 py-1.5 rounded-xl bg-[#6B1F2E] text-white text-xs font-bold cursor-pointer hover:bg-[#581825]"
+              >
+                Xem tất cả lịch hẹn
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {paginatedBookings.map((b) => {
+              const declaredKg = resolveDeclaredWeightKg(b);
+              const vetKg = getLatestVetWeightForBooking(b);
+              const violationInfo = evaluateCustomerViolationStatus(
+                b.phone,
+                bookings
+              );
+              const overdue15m = isBookingOverdue15Min(b);
+              const graceState = evaluateCheckinGraceState(b);
+              void rxSyncTick;
+              const bookingPrescriptions = findPrescriptionsForBooking(b);
+              const unpaidRx = bookingPrescriptions.find(
+                (p) => !p.isPaidAtCounter
+              );
+
+              return (
+                <CounterBookingRowCard
+                  key={b.id}
+                  booking={b}
+                  declaredKg={declaredKg}
+                  vetKg={vetKg}
+                  violationInfo={violationInfo}
+                  overdue15m={overdue15m}
+                  graceState={graceState}
+                  bookingPrescriptions={bookingPrescriptions}
+                  unpaidRx={unpaidRx}
+                  hideMoreMenu={activeTab === "unpaid"}
+                  onCheckIn={handleCheckIn}
+                  onDelay30m={handleDelay30Minutes}
+                  onOpenReschedule={(target) => {
+                    setRescheduleTarget(target);
+                    setRescheduleDate(target.date);
+                    setRescheduleTime(
+                      (target.startTime || target.timeSlot || "09:00")
+                        .split(" - ")[0]
+                        .trim()
+                        .slice(0, 5)
+                    );
+                    setRescheduleReason("");
+                  }}
+                  onOpenCancel={(target) => {
+                    setCancelTarget(target);
+                    setCancelReason("");
+                    setCancelWaivePenalty(false);
+                  }}
+                  onMarkNoShow={handleMarkNoShow}
+                  onOpenWeightModal={handleOpenWeightModal}
+                  onOpenCollectRx={(target, summary) => {
+                    setRxTarget({ booking: target, summary });
+                    setRxPaymentMethod("cash");
+                    setRxNote(INVOICE_QUICK_NOTE_OPTIONS[0].value);
+                  }}
+                  onOpenCollectPayment={(target) => {
+                    setCollectTarget(target);
+                    setCollectMethod("cash");
+                    setCollectNote(
+                      target.paymentTiming === "postpaid"
+                        ? INVOICE_QUICK_NOTE_OPTIONS[1].value
+                        : INVOICE_QUICK_NOTE_OPTIONS[0].value
+                    );
+                  }}
+                  onOpenManualLedger={(target) => {
+                    setManualLedgerTarget(target);
                     setManualKind(
-                      (b.differenceAmount || 0) > 0 ? "surcharge" : "refund"
+                      (target.differenceAmount || 0) > 0
+                        ? "surcharge"
+                        : "refund"
                     );
                     setManualAmount(
-                      String(Math.abs(b.differenceAmount || 100000))
+                      String(Math.abs(target.differenceAmount || 100000))
                     );
                     setManualReason("");
                   }}
-                  className="px-2.5 py-2 rounded-xl bg-zinc-100 hover:bg-zinc-200 dark:bg-muted text-zinc-700 dark:text-foreground font-bold text-xs inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <ArrowRightLeft className="w-3.5 h-3.5" />
-                  <span>Hoàn/Bù</span>
-                </button>
-              </div>
-            </div>
-          );
-        })}
-
-        {filteredBookings.length > PAGE_SIZE && (
-          <TablePagination
-            currentPage={safePage}
-            totalPages={totalPages}
-            onPageChange={setCurrentPage}
-          />
+                />
+              );
+            })}
+          </div>
         )}
+
+        <TablePagination
+          currentPage={safePage}
+          totalPages={totalPages}
+          onPageChange={setCurrentPage}
+          tone="manager"
+        />
       </div>
 
       <CounterActionModals
-        undoNoShowTarget={undoNoShowTarget}
-        undoNoShowReason={undoNoShowReason}
-        onChangeUndoReason={setUndoNoShowReason}
-        onCloseUndoNoShow={() => setUndoNoShowTarget(null)}
-        onConfirmUndoNoShow={handleConfirmUndoNoShow}
+        undoNoShowTarget={null}
+        undoNoShowReason=""
+        onChangeUndoReason={() => {}}
+        onCloseUndoNoShow={() => {}}
+        onConfirmUndoNoShow={() => {}}
         weightModalTarget={weightModalTarget}
         actualWeightInput={actualWeightInput}
         weightSource={weightSource}
         weightDecisionReason={weightDecisionReason}
         currentWeightQuote={currentWeightQuote}
+        weightInputValidation={weightInputValidation}
         onChangeActualWeight={setActualWeightInput}
         onChangeWeightSource={setWeightSource}
         onChangeWeightReason={setWeightDecisionReason}
@@ -832,6 +1057,32 @@ export function ReceptionistCounterWorkspace() {
         onConfirmManualLedger={handleConfirmManualLedger}
         previewInvoice={previewInvoice}
         onCloseInvoice={() => setPreviewInvoice(null)}
+      />
+
+      <CounterV15ActionModals
+        rxTarget={rxTarget}
+        rxPaymentMethod={rxPaymentMethod}
+        rxNote={rxNote}
+        onChangeRxPaymentMethod={setRxPaymentMethod}
+        onChangeRxNote={setRxNote}
+        onCloseRx={() => setRxTarget(null)}
+        onConfirmCollectRx={handleConfirmCollectRx}
+        rescheduleTarget={rescheduleTarget}
+        rescheduleDate={rescheduleDate}
+        rescheduleTime={rescheduleTime}
+        rescheduleReason={rescheduleReason}
+        onChangeRescheduleDate={setRescheduleDate}
+        onChangeRescheduleTime={setRescheduleTime}
+        onChangeRescheduleReason={setRescheduleReason}
+        onCloseReschedule={() => setRescheduleTarget(null)}
+        onConfirmReschedule={handleConfirmReschedule}
+        cancelTarget={cancelTarget}
+        cancelReason={cancelReason}
+        cancelWaivePenalty={cancelWaivePenalty}
+        onChangeCancelReason={setCancelReason}
+        onChangeCancelWaivePenalty={setCancelWaivePenalty}
+        onCloseCancel={() => setCancelTarget(null)}
+        onConfirmCancel={handleConfirmCancel}
       />
     </div>
   );

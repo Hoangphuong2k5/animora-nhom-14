@@ -8,7 +8,13 @@ import {
   Language,
   Pet,
   PetSpecies,
+  UserAccount,
 } from '@/types';
+import {
+  appendScopedPetProfile,
+  loadScopedPetProfilesForUser,
+} from '@/utils/petOwnerScope';
+import { PET_SYNC_EVENT } from '@/utils/clinicalSync';
 import {
   INITIAL_PET_PROFILES,
   INITIAL_WEIGHT_LOGS,
@@ -16,6 +22,11 @@ import {
   WeightLog,
 } from './petProfilesData';
 import { SERVICES_DATA, ServiceEntity, formatServicePrice } from './servicesData';
+import {
+  ALLOWED_WEIGHT_TIERS_BY_SPECIES,
+  normalizePetSpeciesToV15,
+  resolveDynamicServicePrice,
+} from '@/utils/servicePricingSync';
 
 export interface TimeSlotConfig {
   openHour: number;
@@ -29,12 +40,12 @@ export interface TimeSlotConfig {
 
 export const TIME_SLOT_CONFIG: TimeSlotConfig = {
   openHour: 8,
-  closeHour: 19,
+  closeHour: 17,
   intervalMinutes: 60,
   capacityPerSlot: 2,
   maxAdvanceDays: 60,
-  closedWeekdays: [],
-  closedDateOffsets: [5], // 5 days from today is closed for periodic clinic sanitization
+  closedWeekdays: [0], // Chủ Nhật nghỉ cố định (v1.5)
+  closedDateOffsets: [5],
 };
 
 export const BOOKING_PET_TYPES: {
@@ -44,9 +55,7 @@ export const BOOKING_PET_TYPES: {
 }[] = [
   { id: 'Chó', labelVi: 'Chó', labelEn: 'Dog' },
   { id: 'Mèo', labelVi: 'Mèo', labelEn: 'Cat' },
-  { id: 'Thỏ & chuột', labelVi: 'Thỏ & chuột', labelEn: 'Rabbit & rodent' },
-  { id: 'Chim', labelVi: 'Chim', labelEn: 'Bird' },
-  { id: 'Khác', labelVi: 'Khác', labelEn: 'Other' },
+  { id: 'Thỏ & chuột', labelVi: 'Thỏ & chuột (Thỏ, Chuột)', labelEn: 'Rabbit & rodent' },
 ];
 
 export const BOOKING_WEIGHT_RANGES: {
@@ -60,6 +69,13 @@ export const BOOKING_WEIGHT_RANGES: {
   { id: '10_to_20', labelVi: '10-20kg', labelEn: '10-20kg', tableIndex: 2 },
   { id: 'over_20', labelVi: 'Trên 20kg', labelEn: 'Over 20kg', tableIndex: 3 },
 ];
+
+/** Trả về danh sách hạng cân hợp lệ theo sinh học của loài (Chó 4 mức, Mèo/Thỏ 2 mức, Chuột 1 mức). */
+export function getWeightRangesForSpecies(species?: string) {
+  const normalized = normalizePetSpeciesToV15(species);
+  const allowed = ALLOWED_WEIGHT_TIERS_BY_SPECIES[normalized];
+  return BOOKING_WEIGHT_RANGES.filter((r) => allowed.includes(r.id));
+}
 
 export const BOOKING_PREFERRED_CONTACTS: {
   id: BookingPreferredContact;
@@ -77,13 +93,12 @@ export function mapPetSpeciesToBookingPetType(species: PetSpecies | string): Boo
     case 'Mèo':
       return 'Mèo';
     case 'Thỏ':
+    case 'Chuột':
     case 'Hamster':
     case 'Thỏ & chuột':
       return 'Thỏ & chuột';
-    case 'Chim':
-      return 'Chim';
     default:
-      return 'Khác';
+      return 'Chó';
   }
 }
 
@@ -157,8 +172,17 @@ export function resolveServiceBySlugOrName(query?: string | null): ServiceEntity
 
 export function estimateServicePrice(
   service: ServiceEntity,
-  weightRange?: BookingWeightRangeId | string
+  weightRange?: BookingWeightRangeId | string,
+  species?: string
 ): number {
+  const dynamic = resolveDynamicServicePrice({
+    serviceIdOrSlug: service.id || service.slug,
+    species,
+    weightRange,
+  });
+  if (dynamic) {
+    return dynamic.basePrice;
+  }
   if (!service.dependsOnWeight || !weightRange) {
     return service.priceFrom;
   }
@@ -334,6 +358,8 @@ export const MIN_ONLINE_ADVANCE_HOURS = 3;
 
 export interface TimeSlotAvailabilityContext {
   petName?: string;
+  petId?: string;
+  customerPhone?: string;
   doctorId?: string;
   userId?: string | null;
   minAdvanceHours?: number;
@@ -345,6 +371,8 @@ export interface TimeSlotAvailabilityContext {
   isCounterChannel?: boolean;
   /** Chế độ "Làm ngay tại quầy": cho phép chọn khung giờ hiện tại trong ngày */
   isWalkInImmediate?: boolean;
+  /** Khi kênh POS tự tính sức chứa theo số BS/NVCS thực sự rảnh (không bị capacityPerSlot = 2 chặn oan) */
+  ignoreSlotCapacity?: boolean;
 }
 
 function parseTimeToMinutes(timeStr?: string): number | null {
@@ -417,8 +445,7 @@ export function getTimeSlotsForDate(
     const isLunchStart = slotMinutes >= 12 * 60 && slotMinutes < 13 * 60;
     const overlapsLunchBreak =
       !isLunchStart && slotMinutes < 13 * 60 && slotEndMinutes > 12 * 60;
-    const exceedsClosingHour =
-      Boolean(context?.isCounterChannel) && slotEndMinutes > 17 * 60;
+    const exceedsClosingHour = slotEndMinutes > 17 * 60;
     const isLunchBreak = isLunchStart || overlapsLunchBreak;
     const isPastToday =
       isToday &&
@@ -465,13 +492,24 @@ export function getTimeSlotsForDate(
         iv.endMs > slotStartMs
     );
 
+    const normalizedContextPhone = cleanBookingPhoneDigits(
+      context?.customerPhone || ''
+    );
     const hasPetConflict =
       hasApiPetConflict ||
       Boolean(
-        normalizedPetName &&
+        (normalizedPetName || context?.petId) &&
           activeAtSlot.some((b) => {
-            const samePet = (b.petName || '').trim().toLowerCase() === normalizedPetName;
+            if (context?.petId && b.petId) {
+              return b.petId === context.petId;
+            }
+            const samePet =
+              Boolean(normalizedPetName) &&
+              (b.petName || '').trim().toLowerCase() === normalizedPetName;
             if (!samePet) return false;
+            if (normalizedContextPhone && b.phone) {
+              return cleanBookingPhoneDigits(b.phone) === normalizedContextPhone;
+            }
             if (context?.userId && b.userId) {
               return b.userId === context.userId;
             }
@@ -486,7 +524,9 @@ export function getTimeSlotsForDate(
           activeAtSlot.some((b) => b.doctorId === context.doctorId)
       );
 
-    const isFull = bookedCount >= config.capacityPerSlot;
+    const isFull = context?.ignoreSlotCapacity
+      ? false
+      : bookedCount >= config.capacityPerSlot;
     const disabled =
       isLunchBreak ||
       exceedsClosingHour ||
@@ -972,7 +1012,8 @@ const PET_WEIGHTS_STORAGE_KEY = 'animora_pet_weights_v3';
  */
 export function resolveSavedPetProfileDetails(
   pet: Pet,
-  lang: Language
+  lang: Language,
+  currentUser?: UserAccount | null
 ): {
   petType: BookingPetTypeId;
   breed: string;
@@ -981,8 +1022,10 @@ export function resolveSavedPetProfileDetails(
   allergies: string;
   note: string;
 } {
-  let storedProfiles: PetProfileEntity[] = INITIAL_PET_PROFILES;
-  if (typeof window !== 'undefined') {
+  let storedProfiles: PetProfileEntity[] = currentUser
+    ? loadScopedPetProfilesForUser(currentUser, INITIAL_PET_PROFILES)
+    : INITIAL_PET_PROFILES;
+  if (!currentUser && typeof window !== 'undefined') {
     try {
       const raw = window.localStorage.getItem(PET_PROFILES_STORAGE_KEY);
       if (raw) {
@@ -1042,10 +1085,23 @@ export function resolveSavedPetProfileDetails(
  */
 export function saveNewPetProfileToStorage(
   created: PetProfileEntity,
-  initialWeightLog: WeightLog
+  initialWeightLog: WeightLog,
+  currentUser?: UserAccount | null
 ): void {
   if (typeof window === 'undefined') return;
   try {
+    if (currentUser) {
+      appendScopedPetProfile(
+        currentUser,
+        created,
+        initialWeightLog,
+        INITIAL_PET_PROFILES,
+        INITIAL_WEIGHT_LOGS
+      );
+      window.dispatchEvent(new Event(PET_SYNC_EVENT));
+      return;
+    }
+
     const rawProfiles = window.localStorage.getItem(PET_PROFILES_STORAGE_KEY);
     const currentProfiles: PetProfileEntity[] = rawProfiles
       ? (JSON.parse(rawProfiles) as PetProfileEntity[])
@@ -1059,6 +1115,7 @@ export function saveNewPetProfileToStorage(
       : INITIAL_WEIGHT_LOGS;
     const nextWeights = [...currentWeights, initialWeightLog];
     window.localStorage.setItem(PET_WEIGHTS_STORAGE_KEY, JSON.stringify(nextWeights));
+    window.dispatchEvent(new Event(PET_SYNC_EVENT));
   } catch {
     // ignore storage errors
   }

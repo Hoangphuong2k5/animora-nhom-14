@@ -1,3 +1,4 @@
+// Author: ToanNgoDev & Animora Team (Group 14)
 import Joi from 'joi';
 
 const bookingIdParamSchema = Joi.object({
@@ -12,20 +13,29 @@ const bookingAvailabilityQuerySchema = Joi.object({
   }),
   pet_id: Joi.number().integer().positive().optional(),
   expert_id: Joi.number().integer().positive().optional(),
+  service_id: Joi.number().integer().positive().optional(),
 })
   .rename('petId', 'pet_id', { ignoreUndefined: true })
-  .rename('expertId', 'expert_id', { ignoreUndefined: true });
+  .rename('expertId', 'expert_id', { ignoreUndefined: true })
+  .rename('serviceId', 'service_id', { ignoreUndefined: true });
 
 const bookingQuerySchema = Joi.object({
   page: Joi.number().integer().min(1).default(1),
   limit: Joi.number().integer().min(1).max(100).default(10),
   status: Joi.string()
-    .valid('Pending', 'Confirmed', 'InProgress', 'Completed', 'Cancelled', 'Rejected', 'NoShow')
+    .valid(
+      'HOLDING', 'CONFIRMED', 'CHECKED_IN', 'IN_PROGRESS', 'COMPLETED',
+      'HOLD_EXPIRED', 'CANCELLED', 'NO_SHOW', 'NEEDS_REASSIGNMENT',
+      'Pending', 'Confirmed', 'InProgress', 'Completed', 'Cancelled', 'Rejected', 'NoShow', 'Holding'
+    )
     .optional(),
   pet_id: Joi.number().integer().positive().optional(),
   from_date: Joi.string().pattern(/^\d{4}-\d{2}-\d{2}$/).optional(),
   to_date: Joi.string().pattern(/^\d{4}-\d{2}-\d{2}$/).optional(),
-});
+})
+  .rename('petId', 'pet_id', { ignoreUndefined: true })
+  .rename('fromDate', 'from_date', { ignoreUndefined: true })
+  .rename('toDate', 'to_date', { ignoreUndefined: true });
 
 const createBookingSchema = Joi.object({
   pet_id: Joi.number().integer().positive().required().messages({
@@ -36,27 +46,40 @@ const createBookingSchema = Joi.object({
     .items(
       Joi.object({
         service_id: Joi.number().integer().positive().required(),
+        is_preferred_staff: Joi.boolean().default(false),
+        preferred_staff_user_id: Joi.number().integer().positive().allow(null).optional(),
         quantity: Joi.number().integer().min(1).default(1),
         notes: Joi.string().max(500).allow('', null).optional(),
       })
+        .rename('serviceId', 'service_id', { ignoreUndefined: true })
+        .rename('isPreferredStaff', 'is_preferred_staff', { ignoreUndefined: true })
+        .rename('preferredStaffUserId', 'preferred_staff_user_id', { ignoreUndefined: true })
     )
     .min(1)
     .optional(),
   expert_id: Joi.number().integer().positive().allow(null).optional(),
-  scheduled_at: Joi.date().iso().required().messages({
-    'any.required': 'Vui lòng chọn ngày giờ đặt lịch (scheduled_at)',
-  }),
+  preferred_staff_user_id: Joi.number().integer().positive().allow(null).optional(),
+  is_preferred_staff: Joi.boolean().default(false),
+  scheduled_at: Joi.date().iso().optional(),
+  scheduled_date: Joi.string().pattern(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  start_time: Joi.string().pattern(/^\d{2}:\d{2}(:\d{2})?$/).optional(),
   payment_timing: Joi.string()
-    .valid('Prepaid', 'Postpaid', 'prepaid', 'postpaid')
-    .default('Postpaid'),
+    .valid('PREPAID', 'POSTPAID', 'Prepaid', 'Postpaid', 'prepaid', 'postpaid')
+    .default('POSTPAID'),
+  voucher_code: Joi.string().trim().max(50).allow('', null).optional(),
   customer_note: Joi.string().trim().max(1000).allow('', null).optional(),
 })
   .rename('petId', 'pet_id', { ignoreUndefined: true })
   .rename('serviceId', 'service_id', { ignoreUndefined: true })
   .rename('expertId', 'expert_id', { ignoreUndefined: true })
+  .rename('preferredStaffUserId', 'preferred_staff_user_id', { ignoreUndefined: true })
+  .rename('isPreferredStaff', 'is_preferred_staff', { ignoreUndefined: true })
   .rename('scheduledAt', 'scheduled_at', { ignoreUndefined: true })
   .rename('appointmentAt', 'scheduled_at', { ignoreUndefined: true })
+  .rename('scheduledDate', 'scheduled_date', { ignoreUndefined: true })
+  .rename('startTime', 'start_time', { ignoreUndefined: true })
   .rename('paymentTiming', 'payment_timing', { ignoreUndefined: true })
+  .rename('voucherCode', 'voucher_code', { ignoreUndefined: true })
   .rename('note', 'customer_note', { ignoreUndefined: true })
   .or('service_id', 'services')
   .messages({
@@ -68,29 +91,15 @@ const cancelBookingSchema = Joi.object({
 });
 
 const rescheduleBookingSchema = Joi.object({
-  scheduled_at: Joi.date().iso().required().messages({
-    'any.required': 'Vui lòng chọn thời gian mới (scheduled_at)',
-  }),
+  scheduled_at: Joi.date().iso().optional(),
+  scheduled_date: Joi.string().pattern(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  start_time: Joi.string().pattern(/^\d{2}:\d{2}(:\d{2})?$/).optional(),
   reason: Joi.string().trim().max(1000).allow('', null).optional(),
 })
   .rename('scheduledAt', 'scheduled_at', { ignoreUndefined: true })
-  .rename('appointmentAt', 'scheduled_at', { ignoreUndefined: true });
-
-const createVnpayUrlSchema = Joi.object({
-  appointment_id: Joi.number().integer().positive().optional(),
-  order_id: Joi.number().integer().positive().optional(),
-  idempotency_key: Joi.string().trim().max(150).optional(),
-  bank_code: Joi.string().trim().max(20).allow('', null).optional(),
-})
-  .rename('appointmentId', 'appointment_id', { ignoreUndefined: true })
-  .rename('booking_id', 'appointment_id', { ignoreUndefined: true })
-  .rename('orderId', 'order_id', { ignoreUndefined: true })
-  .rename('idempotencyKey', 'idempotency_key', { ignoreUndefined: true })
-  .xor('appointment_id', 'order_id')
-  .messages({
-    'object.missing': 'Vui lòng truyền appointment_id hoặc order_id',
-    'object.xor': 'Chỉ được truyền một trong hai: appointment_id hoặc order_id',
-  });
+  .rename('appointmentAt', 'scheduled_at', { ignoreUndefined: true })
+  .rename('scheduledDate', 'scheduled_date', { ignoreUndefined: true })
+  .rename('startTime', 'start_time', { ignoreUndefined: true });
 
 const confirmCashPaymentSchema = Joi.object({
   note: Joi.string().trim().max(500).allow('', null).optional(),
@@ -103,9 +112,9 @@ export {
   createBookingSchema,
   cancelBookingSchema,
   rescheduleBookingSchema,
-  createVnpayUrlSchema,
   confirmCashPaymentSchema,
 };
+
 export default {
   bookingIdParamSchema,
   bookingAvailabilityQuerySchema,
@@ -113,7 +122,5 @@ export default {
   createBookingSchema,
   cancelBookingSchema,
   rescheduleBookingSchema,
-  createVnpayUrlSchema,
   confirmCashPaymentSchema,
 };
-

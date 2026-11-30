@@ -57,7 +57,7 @@ export function ExpertHeader() {
         3,
         0,
         { id: "eq-rec", title: t.menu.healthRecords, href: ROUTES.EXPERT_HEALTH_RECORDS, icon: FileHeart },
-        { id: "eq-rx", title: "Kê đơn thuốc [Rx]", href: ROUTES.EXPERT_PRESCRIPTIONS, icon: Pill }
+        { id: "eq-rx", title: "Kê đơn thuốc", href: ROUTES.EXPERT_PRESCRIPTIONS, icon: Pill }
       );
     }
     return links;

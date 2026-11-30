@@ -20,7 +20,7 @@ export const AboutSpeciesAndValuesSection: React.FC<AboutSpeciesAndValuesSection
     <>
       {/* ========================================================
           SECTION 4 – OUR APPROACH (Species-Specific Care Cards)
-          5 Cards: Dog, Cat, Rabbit, Hamster, Bird
+          4 Cards: Dog, Cat, Rabbit, Rodent
           ======================================================== */}
       <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
         <div className="text-center max-w-3xl mx-auto space-y-3">
@@ -48,8 +48,8 @@ export const AboutSpeciesAndValuesSection: React.FC<AboutSpeciesAndValuesSection
           </p>
         </div>
 
-        {/* 5 Species Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+        {/* 4 Species Grid */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
           {speciesApproaches.map((spec) => {
             const Icon = spec.icon;
             return (

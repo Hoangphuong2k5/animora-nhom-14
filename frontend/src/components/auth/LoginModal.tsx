@@ -11,6 +11,7 @@ import { translations } from '@/data/translations';
 import { useAuthFlows } from './shared/useAuthFlows';
 import { useAccountManagement } from './shared/useAccountManagement';
 import { AuthFeedbackBanners } from './shared/AuthFeedbackBanners';
+import { PendingAuthActionBanner } from './shared/PendingAuthActionBanner';
 import { AuthModeContent } from './shared/AuthModeContent';
 import { LoginModalBrandSidebar } from './LoginModalBrandSidebar';
 
@@ -201,6 +202,7 @@ export const LoginModal = ({
               </div>
             )}
 
+            {!currentUser && <PendingAuthActionBanner lang={lang} mode={mode} />}
             <AuthFeedbackBanners errorMsg={errorMsg} successBanner={successBanner} />
 
             <div data-testid={screenWrapperTestId} className="space-y-4">

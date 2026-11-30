@@ -7,6 +7,7 @@ import {
   checkProductDeletionConstraints,
   computeEvenDoctorAllocations,
   readAllDoctorsShelfMap,
+  readAllDoctorsShelfOverview,
   readMedicineBoxItems,
   readMedicineBoxLogs,
   readMedicineBoxRequests,
@@ -17,6 +18,7 @@ import {
   reviewMedicineBoxRequest,
   submitMedicineBoxRequest,
 } from "./medicineBoxSync";
+import { readStockMovements } from "./stockLedger";
 import {
   defaultSupplierForCategory,
   ensureSupplierCatalogMetaForProduct,
@@ -142,6 +144,9 @@ describe("Shared Medicine Warehouse v1.4 Constraints & Workflow Tests", () => {
       (i) => i.shopProductId === "prod-rx-01"
     )!;
     const beforeStock = target.warehouseStock;
+    const beforeUsed = target.usedByDoctorCount ?? 0;
+    // Khớp 100% seed sm-seed-5 trong animora_stock_movements_v1 (BS. Lê Huy Hoàng đã dùng 14 viên)
+    assert.strictEqual(beforeUsed, 14);
 
     // Chặn số thập phân
     const decimalRes = recordDoctorMedicineUsage({
@@ -200,38 +205,62 @@ describe("Shared Medicine Warehouse v1.4 Constraints & Workflow Tests", () => {
     assert.strictEqual(validUsage.ok, true);
     assert.strictEqual(validUsage.afterWarehouseStock, beforeStock - 2);
 
-    // Chặn xuất đúp cùng thuốc trên cùng 1 mã lịch hẹn
+    // Chặn xuất đúp cùng thuốc trên cùng 1 mã lịch hẹn (kể cả nhập chữ thường lách hoa/thường)
     const dupUsage = recordDoctorMedicineUsage({
       expertId: "exp-vet-01",
       expertName: "BS. Lê Huy Hoàng",
       shopProductId: "prod-rx-01",
       quantity: 1,
-      referenceCode: "ANM-TEST-01",
+      referenceCode: "anm-test-01",
       preventDuplicateForReference: true,
     });
     assert.strictEqual(dupUsage.ok, false);
+
+    // Chặn xuất đúp ngay cả với mã ca có sẵn từ seed stock_movements (sm-seed-5: DL-2026-1008)
+    const dupSeedUsage = recordDoctorMedicineUsage({
+      expertId: "exp-vet-01",
+      expertName: "BS. Lê Huy Hoàng",
+      shopProductId: "prod-rx-01",
+      quantity: 1,
+      referenceCode: "dl-2026-1008",
+      preventDuplicateForReference: true,
+    });
+    assert.strictEqual(dupSeedUsage.ok, false);
 
     const updatedItem = readMedicineBoxItems("exp-vet-01").find(
       (i) => i.shopProductId === "prod-rx-01"
     )!;
     assert.strictEqual(updatedItem.warehouseStock, beforeStock - 2);
-    assert.strictEqual(updatedItem.usedByDoctorCount, 2);
+    assert.strictEqual(updatedItem.usedByDoctorCount, beforeUsed + 2);
   });
 
-  it("allows Manager to approve replenishment request even when warehouse stock is 0", () => {
-    // Đặt tồn kho của prod-rx-02 về 0
+  it("allows Manager to approve replenishment request even when warehouse stock is 0 and blocks duplicate pending restock", () => {
+    // prod-rx-02 đã có sẵn seed pending mbr-seed-01 -> gửi thêm yêu cầu add cho prod-rx-02 phải bị chặn chống tạo trùng PO
+    const dupPendingRestock = submitMedicineBoxRequest({
+      expertId: "exp-vet-02",
+      expertName: "BS. Ngô Phước Toàn",
+      type: "add",
+      shopProductId: "prod-rx-02",
+      medicineName: "Metacam Oral Suspension 15ml (Meloxicam)",
+      unit: "lọ 15ml",
+      quantity: 10,
+      reason: "Thử gửi trùng yêu cầu bổ sung đang chờ duyệt",
+    });
+    assert.strictEqual(dupPendingRestock.ok, false);
+
+    // Đặt tồn kho của prod-rx-03 về 0 (chưa có phiếu pending)
     const products = readWarehouseProducts().map((p) =>
-      p.id === "prod-rx-02" ? { ...p, stock: 0 } : p
+      p.id === "prod-rx-03" ? { ...p, stock: 0 } : p
     );
     storageRef.set(SHOP_PRODUCTS_STORAGE_KEY, JSON.stringify(products));
 
     const reqRes = submitMedicineBoxRequest({
       expertId: "exp-vet-02",
-      expertName: "BS. Trần Minh Tú",
+      expertName: "BS. Ngô Phước Toàn",
       type: "add",
-      shopProductId: "prod-rx-02",
-      medicineName: "Metacam Oral Suspension 15ml (Meloxicam)",
-      unit: "lọ 15ml",
+      shopProductId: "prod-rx-03",
+      medicineName: "Prednisolone 5mg",
+      unit: "viên",
       quantity: 10,
       reason: "Kho đã hết sạch, đề nghị QL duyệt và tạo PO nhập gấp.",
     });
@@ -243,7 +272,7 @@ describe("Shared Medicine Warehouse v1.4 Constraints & Workflow Tests", () => {
 
     // Kho chung vẫn là 0 (không bị âm, chờ QL nhập PO)
     const stockAfter = readWarehouseProducts().find(
-      (p) => p.id === "prod-rx-02"
+      (p) => p.id === "prod-rx-03"
     )!.stock;
     assert.strictEqual(stockAfter, 0);
   });
@@ -353,5 +382,109 @@ describe("Shared Medicine Warehouse v1.4 Constraints & Workflow Tests", () => {
     assert.ok(
       reqs.some((r) => r.id === disc.request!.id && r.status === "approved")
     );
+  });
+
+  it("unifies stock_movements SSOT across BS & Manager overview, blocks hidden drug usage, handles vaccine proposals & vet disposal", () => {
+    // 1. Bảng tổng quan QL (readAllDoctorsShelfOverview) khớp 100% với animora_stock_movements_v1
+    const overview = readAllDoctorsShelfOverview();
+    const amoxRow = overview.find((r) => r.shopProductId === "prod-rx-01")!;
+    const metacamRow = overview.find((r) => r.shopProductId === "prod-rx-02")!;
+    assert.strictEqual(
+      amoxRow.byDoctor.find((d) => d.expertId === "exp-vet-01")?.shelfStock,
+      14
+    );
+    assert.strictEqual(
+      metacamRow.byDoctor.find((d) => d.expertId === "exp-vet-02")?.shelfStock,
+      6
+    );
+
+    // 2. Sổ xuất dùng BS (readMedicineBoxLogs) phản ánh cả giao dịch bán đơn thuốc tại quầy LT (sm-seed-7) có đầy đủ timestamp
+    const unifiedLogs = readMedicineBoxLogs();
+    const rxSaleLog = unifiedLogs.find(
+      (l) => l.action === "sale" && l.shopProductId === "prod-rx-02"
+    );
+    assert.ok(rxSaleLog);
+    assert.ok(rxSaleLog.createdAt);
+
+    // 3. Chặn xuất dùng đối với thuốc đã Ngừng kinh doanh (isHidden = true)
+    const hiddenProducts = readWarehouseProducts().map((p) =>
+      p.id === "prod-rx-01" ? { ...p, isHidden: true } : p
+    );
+    storageRef.set(SHOP_PRODUCTS_STORAGE_KEY, JSON.stringify(hiddenProducts));
+    const hiddenUsageRes = recordDoctorMedicineUsage({
+      expertId: "exp-vet-01",
+      expertName: "BS. Lê Huy Hoàng",
+      shopProductId: "prod-rx-01",
+      quantity: 1,
+      referenceCode: "ANM-HIDDEN-01",
+    });
+    assert.strictEqual(hiddenUsageRes.ok, false);
+    assert.ok(hiddenUsageRes.error?.includes("ngừng kinh doanh"));
+
+    // 4. Đề xuất Vắc-xin mới -> SKU tạo ra có prefix vac-, không gắn nhầm requiresPrescription = true và đủ 4 loài
+    const vacProp = submitMedicineBoxRequest({
+      expertId: "exp-vet-01",
+      expertName: "BS. Lê Huy Hoàng",
+      type: "add",
+      itemType: "vaccine",
+      medicineName: "Vắc-xin Nobivac Rabies 1ml",
+      activeIngredient: "Inactivated Rabies Virus",
+      unit: "liều",
+      quantity: 20,
+      isNewMedicineProposal: true,
+      reason: "Bổ sung vắc-xin phòng dại cho chó mèo",
+    });
+    assert.strictEqual(vacProp.ok, true);
+    const vacApproved = reviewMedicineBoxRequest(vacProp.request!.id, "approved");
+    assert.strictEqual(vacApproved.ok, true);
+    const createdVac = readWarehouseProducts().find(
+      (p) => p.id === vacApproved.createdProductId
+    )!;
+    assert.ok(createdVac.medicineId?.startsWith("vac-"));
+    assert.strictEqual(createdVac.requiresPrescription, false);
+    assert.ok(createdVac.petTypes?.includes("rabbit_rodent"));
+
+    // Chặn đề xuất thuốc mới trùng tên đã có trong kho
+    const dupNewName = submitMedicineBoxRequest({
+      expertId: "exp-vet-02",
+      expertName: "BS. Ngô Phước Toàn",
+      type: "add",
+      itemType: "vaccine",
+      medicineName: "Vắc-xin Nobivac Rabies 1ml",
+      unit: "liều",
+      quantity: 10,
+      isNewMedicineProposal: true,
+      reason: "Trùng tên",
+    });
+    assert.strictEqual(dupNewName.ok, false);
+
+    // 5. Luồng BS báo hỏng / hết hạn (remove) -> QL duyệt -> trừ kho chung & ghi duy nhất 1 bản ghi adjustment/vet_dispose vào stock_movements
+    const beforeDisposeStock =
+      readWarehouseProducts().find((p) => p.id === "prod-rx-03")?.stock ?? 0;
+    const disposeReq = submitMedicineBoxRequest({
+      expertId: "exp-vet-01",
+      expertName: "BS. Lê Huy Hoàng",
+      type: "remove",
+      shopProductId: "prod-rx-03",
+      medicineName: "Prednisolone 5mg",
+      unit: "viên",
+      quantity: 3,
+      reason: "Vỉ thuốc bị rách ẩm khi thao tác tại phòng khám",
+    });
+    assert.strictEqual(disposeReq.ok, true);
+    const disposeApproved = reviewMedicineBoxRequest(
+      disposeReq.request!.id,
+      "approved"
+    );
+    assert.strictEqual(disposeApproved.ok, true);
+    assert.strictEqual(
+      readWarehouseProducts().find((p) => p.id === "prod-rx-03")!.stock,
+      beforeDisposeStock - 3
+    );
+    const disposeMovements = readStockMovements().filter(
+      (m) => m.referenceType === "vet_dispose" && m.referenceCode === disposeReq.request!.id
+    );
+    assert.strictEqual(disposeMovements.length, 1);
+    assert.strictEqual(disposeMovements[0].quantityDelta, -3);
   });
 });

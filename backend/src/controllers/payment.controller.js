@@ -1,3 +1,4 @@
+// Author: ToanNgoDev & Animora Team (Group 14)
 import defaultPaymentService from '../services/payment.service.js';
 import asyncHandler from '../utils/asyncHandler.js';
 import { successResponse, paginatedResponse } from '../utils/apiResponse.js';
@@ -6,32 +7,29 @@ class PaymentController {
   constructor(paymentService = defaultPaymentService) {
     this.paymentService = paymentService;
 
-    this.createVnpayUrl = asyncHandler(this.createVnpayUrl.bind(this));
-    this.vnpayIpn = asyncHandler(this.vnpayIpn.bind(this));
-    this.vnpayReturn = asyncHandler(this.vnpayReturn.bind(this));
     this.confirmCashPayment = asyncHandler(this.confirmCashPayment.bind(this));
     this.listMyPayments = asyncHandler(this.listMyPayments.bind(this));
+
+    // PayOS VietQR
+    this.createPayosLink = asyncHandler(this.createPayosLink.bind(this));
+    this.payosWebhook = asyncHandler(this.payosWebhook.bind(this));
+    this.getPayosStatus = asyncHandler(this.getPayosStatus.bind(this));
   }
 
-  async createVnpayUrl(req, res) {
-    const ipAddr =
-      req.headers['x-forwarded-for']?.split(',')[0]?.trim() || req.ip || '127.0.0.1';
-    const result = await this.paymentService.createVnpayPaymentUrl(req.user, req.body, ipAddr);
-    return successResponse(res, result, 'Tạo URL thanh toán VNPAY thành công', 201);
+  // PayOS VietQR Handlers
+  async createPayosLink(req, res) {
+    const result = await this.paymentService.createPayosPaymentLink(req.user, req.body);
+    return successResponse(res, result, 'Tạo link thanh toán VietQR PayOS thành công', 201);
   }
 
-  async vnpayIpn(req, res) {
-    const result = await this.paymentService.handleVnpayCallback(req.query);
-    return res.status(200).json({ RspCode: result.RspCode, Message: result.Message });
+  async payosWebhook(req, res) {
+    const result = await this.paymentService.handlePayosWebhook(req.body);
+    return res.status(200).json(result);
   }
 
-  async vnpayReturn(req, res) {
-    const result = await this.paymentService.handleVnpayCallback(req.query);
-    return successResponse(
-      res,
-      result,
-      result.isSuccess ? 'Thanh toán VNPAY thành công' : 'Thanh toán VNPAY thất bại'
-    );
+  async getPayosStatus(req, res) {
+    const result = await this.paymentService.getPayosPaymentStatus(req.params.orderCode);
+    return successResponse(res, result, 'Lấy trạng thái giao dịch PayOS thành công');
   }
 
   async confirmCashPayment(req, res) {
@@ -58,4 +56,3 @@ class PaymentController {
 const defaultPaymentController = new PaymentController();
 export { defaultPaymentController, PaymentController };
 export default defaultPaymentController;
-

@@ -12,6 +12,9 @@ import {
   mergeGuestCartIntoUserCart,
   changeCartItemSpec,
   acceptCartItemPriceChange,
+  buildBuyNowCartItem,
+  filterSelectedCartItems,
+  removeCheckedOutCartItems,
 } from './cartLogic';
 import {
   FREE_SHIPPING_THRESHOLD,
@@ -341,5 +344,47 @@ describe('cartLogic pure functions', () => {
     });
     assert.equal(validActive.valid, true);
     assert.equal(validActive.discountAmount, 60000);
+  });
+
+  it('builds an isolated single-item Buy Now cart entry with spec pricing and stock clamping', () => {
+    const buyNow1kg = buildBuyNowCartItem(sampleProduct, 2, 'Túi 1kg');
+    assert.equal(buyNow1kg.productId, sampleProduct.id);
+    assert.equal(buyNow1kg.selectedSpec, 'Túi 1kg');
+    assert.equal(buyNow1kg.unitPriceAtAdd, 185000);
+    assert.equal(buyNow1kg.product.price, 185000);
+    assert.equal(buyNow1kg.quantity, 2);
+
+    // Clamps quantity to live stock (4)
+    const buyNowClamped = buildBuyNowCartItem(sampleProduct, 10, 'Túi 2kg');
+    assert.equal(buyNowClamped.quantity, 4);
+    assert.equal(buyNowClamped.unitPriceAtAdd, 320000);
+
+    // Summary calculates ONLY this single item independently of any other cart items
+    const summary = calculateCartSummary([buyNow1kg], '', [sampleProduct]);
+    assert.equal(summary.subtotal, 370000);
+    assert.equal(summary.totalQuantity, 2);
+    assert.equal(summary.shippingFee, STANDARD_SHIPPING_FEE);
+    assert.equal(summary.total, 370000 + STANDARD_SHIPPING_FEE);
+  });
+
+  it('filters selected cart items for partial checkout and keeps unchecked items after order completion', () => {
+    const itemA = buildBuyNowCartItem(sampleProduct, 1, 'Túi 1kg');
+    const itemB = buildBuyNowCartItem(sampleProduct, 2, 'Túi 2kg');
+    const fullCart = [itemA, itemB];
+
+    const keyA = getCartItemKey(itemA.productId, itemA.selectedSpec);
+    const keyB = getCartItemKey(itemB.productId, itemB.selectedSpec);
+
+    const selected = filterSelectedCartItems(fullCart, [keyA]);
+    assert.equal(selected.length, 1);
+    assert.equal(getCartItemKey(selected[0].productId, selected[0].selectedSpec), keyA);
+
+    const partialSummary = calculateCartSummary(selected, '', [sampleProduct]);
+    assert.equal(partialSummary.subtotal, 185000);
+    assert.equal(partialSummary.totalQuantity, 1);
+
+    const remaining = removeCheckedOutCartItems(fullCart, selected);
+    assert.equal(remaining.length, 1);
+    assert.equal(getCartItemKey(remaining[0].productId, remaining[0].selectedSpec), keyB);
   });
 });

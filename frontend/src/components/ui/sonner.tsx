@@ -11,7 +11,7 @@ const Toaster = ({ ...props }: ToasterProps) => {
   return (
     <Sonner
       theme={darkMode ? "dark" : "light"}
-      className="toaster group"
+      className="toaster group z-[9999] pointer-events-auto"
       duration={2500}
       icons={{
         success: (

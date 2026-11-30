@@ -5,7 +5,7 @@ const ALL_ROLES = [...new Set([...Object.values(ROLES), ...Object.values(DB_ROLE
 const ALL_STATUSES = [...new Set([...Object.values(USER_STATUS), ...Object.values(DB_USER_STATUS)])];
 
 /**
- * [ACC-04] Cập nhật Profile - Chuẩn camelCase
+ * [ACC-04] Cập nhật Profile cá nhân khách hàng (Chuẩn CSDL v1.5)
  */
 const updateProfileSchema = Joi.object({
   fullName: Joi.string().trim().min(2).max(150).messages({
@@ -14,7 +14,7 @@ const updateProfileSchema = Joi.object({
   }),
   phone: Joi.string()
     .trim()
-    .pattern(/^(0|84)(3|5|7|8|9)[0-9]{8}$/)
+    .pattern(/^(0|\+84)[3|5|7|8|9][0-9]{8}$/)
     .allow(null, '')
     .messages({
       'string.pattern.base': 'Số điện thoại không đúng định dạng Việt Nam',
@@ -22,15 +22,28 @@ const updateProfileSchema = Joi.object({
   avatar: Joi.string().trim().max(1000).allow(null, '').messages({
     'string.max': 'Đường dẫn ảnh đại diện quá dài',
   }),
+  dateOfBirth: Joi.date().iso().allow(null, '').messages({
+    'date.format': 'Ngày sinh không đúng định dạng ngày (YYYY-MM-DD)',
+  }),
+  gender: Joi.string().trim().valid('MALE', 'FEMALE', 'OTHER', 'Nam', 'Nữ', 'Khác').allow(null, '').messages({
+    'any.only': 'Giới tính chỉ chấp nhận: MALE, FEMALE, OTHER (hoặc Nam, Nữ, Khác)',
+  }),
+  defaultAddress: Joi.string().trim().max(500).allow(null, '').messages({
+    'string.max': 'Địa chỉ mặc định không được vượt quá 500 ký tự',
+  }),
 })
   .rename('full_name', 'fullName', { ignoreUndefined: true })
+  .rename('phone_number', 'phone', { ignoreUndefined: true })
+  .rename('avatar_url', 'avatar', { ignoreUndefined: true })
+  .rename('date_of_birth', 'dateOfBirth', { ignoreUndefined: true })
+  .rename('default_address', 'defaultAddress', { ignoreUndefined: true })
   .min(1)
   .messages({
     'object.min': 'Vui lòng cung cấp ít nhất một thông tin cần cập nhật',
   });
 
 /**
- * [ACC-05] Thêm địa chỉ mới - Chuẩn camelCase
+ * [ACC-05] Thêm địa chỉ mới - Chuẩn camelCase & snake_case
  */
 const createAddressSchema = Joi.object({
   addressLabel: Joi.string().trim().max(50).allow(null, ''),
@@ -40,7 +53,7 @@ const createAddressSchema = Joi.object({
   }),
   phone: Joi.string()
     .trim()
-    .pattern(/^(0|84)(3|5|7|8|9)[0-9]{8}$/)
+    .pattern(/^(0|\+84)[3|5|7|8|9][0-9]{8}$/)
     .required()
     .messages({
       'string.pattern.base': 'Số điện thoại người nhận không đúng định dạng Việt Nam',
@@ -57,13 +70,18 @@ const createAddressSchema = Joi.object({
   isDefault: Joi.boolean().default(false),
 })
   .rename('address_label', 'addressLabel', { ignoreUndefined: true })
+  .rename('recipient_name', 'receiverName', { ignoreUndefined: true })
   .rename('receiver_name', 'receiverName', { ignoreUndefined: true })
+  .rename('recipient_phone', 'phone', { ignoreUndefined: true })
+  .rename('recipient_phone_number', 'phone', { ignoreUndefined: true })
+  .rename('phone_number', 'phone', { ignoreUndefined: true })
+  .rename('address_line', 'streetAddress', { ignoreUndefined: true })
   .rename('street_address', 'streetAddress', { ignoreUndefined: true })
   .rename('province', 'city', { ignoreUndefined: true })
   .rename('is_default', 'isDefault', { ignoreUndefined: true });
 
 /**
- * [ACC-05] Cập nhật địa chỉ - Chuẩn camelCase
+ * [ACC-05] Cập nhật địa chỉ - Chuẩn camelCase & snake_case
  */
 const updateAddressSchema = Joi.object({
   addressLabel: Joi.string().trim().max(50).allow(null, ''),
@@ -72,7 +90,7 @@ const updateAddressSchema = Joi.object({
   }),
   phone: Joi.string()
     .trim()
-    .pattern(/^(0|84)(3|5|7|8|9)[0-9]{8}$/)
+    .pattern(/^(0|\+84)[3|5|7|8|9][0-9]{8}$/)
     .messages({
       'string.pattern.base': 'Số điện thoại người nhận không đúng định dạng Việt Nam',
     }),
@@ -83,7 +101,12 @@ const updateAddressSchema = Joi.object({
   isDefault: Joi.boolean(),
 })
   .rename('address_label', 'addressLabel', { ignoreUndefined: true })
+  .rename('recipient_name', 'receiverName', { ignoreUndefined: true })
   .rename('receiver_name', 'receiverName', { ignoreUndefined: true })
+  .rename('recipient_phone', 'phone', { ignoreUndefined: true })
+  .rename('recipient_phone_number', 'phone', { ignoreUndefined: true })
+  .rename('phone_number', 'phone', { ignoreUndefined: true })
+  .rename('address_line', 'streetAddress', { ignoreUndefined: true })
   .rename('street_address', 'streetAddress', { ignoreUndefined: true })
   .rename('province', 'city', { ignoreUndefined: true })
   .rename('is_default', 'isDefault', { ignoreUndefined: true })
@@ -121,7 +144,7 @@ const adminCreateUserSchema = Joi.object({
     .messages({
       'any.only': 'Vai trò không hợp lệ',
     }),
-  employmentType: Joi.string().valid('FullTime').optional(),
+  employmentType: Joi.string().valid('FullTime', 'PartTime').optional(),
   status: Joi.string()
     .valid(...ALL_STATUSES)
     .default(DB_USER_STATUS.ACTIVE)

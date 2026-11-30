@@ -123,12 +123,19 @@ function AppointmentsContent() {
       render: (a) => {
         const s = allServices.find((srv) => srv.id === a.serviceId);
         return (
-          <div className="max-w-[180px] truncate">
+          <div className="max-w-[200px]">
             <div className="font-bold text-zinc-900 dark:text-foreground truncate">
               {s?.name.vi}
             </div>
-            <div className="text-[11px] text-[#6B1F2E] dark:text-[#FF7F6B] font-semibold">
-              {(a.adjustedPrice ?? s?.price ?? 0).toLocaleString("vi-VN")}đ
+            <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
+              <span className="text-[11px] text-[#6B1F2E] dark:text-[#FF7F6B] font-semibold">
+                {(a.adjustedPrice ?? s?.price ?? 0).toLocaleString("vi-VN")}đ
+              </span>
+              {a.isPreferredStaff && (
+                <span className="px-1.5 py-0.5 rounded-full text-[9px] font-extrabold bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-300/60 dark:border-amber-800">
+                  +10% Chọn đích danh
+                </span>
+              )}
             </div>
           </div>
         );

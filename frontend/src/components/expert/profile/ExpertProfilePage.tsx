@@ -29,8 +29,8 @@ export function ExpertProfilePage() {
         </h1>
         <p className="text-xs text-zinc-600 dark:text-zinc-300 mt-0.5">
           {lang === "en"
-            ? "Manage public profile details shown to pet owners and verify professional credentials."
-            : "Quản lý thông tin hiển thị với khách hàng, bằng cấp chuyên môn và bảo mật tài khoản."}
+            ? "Manage public profile details shown to pet owners, view verified credentials, and update account security."
+            : "Quản lý thông tin hiển thị với khách hàng, xem hồ sơ văn bằng đã xác minh và bảo mật tài khoản."}
         </p>
       </div>
 
@@ -99,16 +99,6 @@ export function ExpertProfilePage() {
                     : `Bằng cấp (${vm.displayCertificates.length})`}
                 </span>
               </span>
-
-              {vm.rejectedCertsCount > 0 ? (
-                <span className="px-1.5 py-0.5 rounded-full text-[9px] font-extrabold bg-rose-500 text-white shrink-0">
-                  {vm.rejectedCertsCount} {lang === "en" ? "rejected" : "từ chối"}
-                </span>
-              ) : vm.pendingCertsCount > 0 ? (
-                <span className="px-1.5 py-0.5 rounded-full text-[9px] font-extrabold bg-amber-400 text-zinc-950 shrink-0 shadow-xs">
-                  {vm.pendingCertsCount} {lang === "en" ? "pending" : "chờ duyệt"}
-                </span>
-              ) : null}
             </button>
 
             <button
@@ -166,19 +156,8 @@ export function ExpertProfilePage() {
             <ProfileCertificatesPanel
               lang={lang}
               displayCertificates={vm.displayCertificates}
-              onOpenAddCertificate={() => {
-                vm.setSelectedCert(null);
-                vm.setCertModalMode("add");
-                vm.setCertModalOpen(true);
-              }}
               onOpenViewCertificate={(cert) => {
                 vm.setSelectedCert(cert);
-                vm.setCertModalMode("view");
-                vm.setCertModalOpen(true);
-              }}
-              onOpenReRequestCertificate={(cert) => {
-                vm.setSelectedCert(cert);
-                vm.setCertModalMode("re_request");
                 vm.setCertModalOpen(true);
               }}
             />
@@ -202,16 +181,11 @@ export function ExpertProfilePage() {
       />
 
       <CertificateModal
-        key={`${vm.certModalMode}-${vm.selectedCert?.id || "new"}-${
-          vm.certModalOpen
-        }`}
+        key={`${vm.selectedCert?.id || "none"}-${vm.certModalOpen}`}
         isOpen={vm.certModalOpen}
-        mode={vm.certModalMode}
         certificate={vm.selectedCert}
         lang={lang}
         onClose={() => vm.setCertModalOpen(false)}
-        onSwitchToReRequest={() => vm.setCertModalMode("re_request")}
-        onSubmitCertificate={vm.handleSubmitCertificate}
       />
     </div>
   );

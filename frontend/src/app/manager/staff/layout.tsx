@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "Nhân Sự & Duyệt Hồ Sơ | Animora Manager",
-  description: "Quản lý đội ngũ nhân sự và duyệt chứng chỉ chuyên viên.",
+  title: "Nhân Sự, Nghỉ Phép & Quản Lý Lương | Animora Manager",
+  description: "Quản lý đội ngũ nhân sự, duyệt nghỉ phép, nghỉ đột xuất và mức lương cấp dưới.",
 };
 
 export default function SegmentLayout({

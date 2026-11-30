@@ -10,13 +10,13 @@ import {
   Package,
   PawPrint,
   LogOut,
-  Search,
 } from 'lucide-react';
 import { Language, PageId, UserAccount } from '@/types';
 import { translations } from '@/data/translations';
 import LanguageSwitcher from '@/components/shared/LanguageSwitcher';
 import ThemeToggle from '@/components/shared/ThemeToggle';
 import { AnimoraNavAuth } from './AnimoraNavAuth';
+import { CustomerNotificationBell } from './CustomerNotificationBell';
 import {
   Tooltip,
   TooltipContent,
@@ -39,6 +39,7 @@ interface NavbarProps {
   activePage: PageId;
   scrollSpyPage?: PageId | null;
   onNavigate: (page: PageId) => void;
+  onOpenBookingCode?: (bookingCode: string) => void;
 }
 
 export const Navbar = ({
@@ -55,6 +56,7 @@ export const Navbar = ({
   currentUser,
   activePage,
   onNavigate,
+  onOpenBookingCode,
 }: NavbarProps) => {
   // Keep active navbar tab strictly tied to current page so it does not shift during home page scrolling
   const effectiveActivePage = activePage;
@@ -87,11 +89,15 @@ export const Navbar = ({
     { id: 'home', name: t.home, shortName: t.home },
     { id: 'about', name: t.about, shortName: t.about },
     { id: 'services', name: t.services, shortName: t.services },
-    {
-      id: 'booking',
-      name: lang === 'vi' ? 'Đặt lịch' : 'Booking',
-      shortName: lang === 'vi' ? 'Đặt lịch' : 'Book',
-    },
+    ...(currentUser
+      ? [
+          {
+            id: 'booking' as PageId,
+            name: lang === 'vi' ? 'Đặt lịch' : 'Booking',
+            shortName: lang === 'vi' ? 'Đặt lịch' : 'Book',
+          },
+        ]
+      : []),
     { id: 'shop', name: t.shop, shortName: t.shop },
   ];
 
@@ -173,39 +179,48 @@ export const Navbar = ({
             onToggleDarkMode={onToggleDarkMode}
           />
 
-          {/* Shopping Cart Button */}
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <button
-                  type="button"
-                  onClick={onOpenCart}
-                  data-testid="navbar-cart-btn"
-                  className="relative w-8.5 h-8.5 rounded-full flex items-center justify-center transition-all duration-200 hover:scale-105 active:scale-95 glass-pill cursor-pointer"
-                  aria-label={lang === 'vi' ? `Giỏ hàng (${cartCount})` : `View Cart (${cartCount})`}
-                />
-              }
-            >
-              <ShoppingBag className="w-4 h-4" style={{ color: 'var(--primary)' }} />
-              {cartCount > 0 && (
-                <span
-                  data-testid="navbar-cart-badge"
-                  className="absolute -top-1 -right-1 text-[10px] font-extrabold min-w-4.5 h-4.5 px-1 rounded-full flex items-center justify-center shadow-md"
-                  style={{
-                    backgroundColor: '#FF7F6B',
-                    color: '#FFFFFF',
-                    transform: badgePop ? 'scale(1.3)' : 'scale(1)',
-                    transition: 'transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1)',
-                  }}
-                >
-                  {cartCount}
-                </span>
-              )}
-            </TooltipTrigger>
-            <TooltipContent side="bottom">
-              {lang === 'vi' ? `Giỏ hàng (${cartCount})` : `Cart (${cartCount})`}
-            </TooltipContent>
-          </Tooltip>
+          {/* Shopping Cart Button (hidden for Guests and while on Checkout page) */}
+          {currentUser && activePage !== 'checkout' && (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <button
+                    type="button"
+                    onClick={onOpenCart}
+                    data-testid="navbar-cart-btn"
+                    className="relative w-8.5 h-8.5 rounded-full flex items-center justify-center transition-all duration-200 hover:scale-105 active:scale-95 glass-pill cursor-pointer"
+                    aria-label={lang === 'vi' ? `Giỏ hàng (${cartCount})` : `View Cart (${cartCount})`}
+                  />
+                }
+              >
+                <ShoppingBag className="w-4 h-4" style={{ color: 'var(--primary)' }} />
+                {cartCount > 0 && (
+                  <span
+                    data-testid="navbar-cart-badge"
+                    className="absolute -top-1 -right-1 text-[10px] font-extrabold min-w-4.5 h-4.5 px-1 rounded-full flex items-center justify-center shadow-md"
+                    style={{
+                      backgroundColor: '#FF7F6B',
+                      color: '#FFFFFF',
+                      transform: badgePop ? 'scale(1.3)' : 'scale(1)',
+                      transition: 'transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1)',
+                    }}
+                  >
+                    {cartCount}
+                  </span>
+                )}
+              </TooltipTrigger>
+              <TooltipContent side="bottom">
+                {lang === 'vi' ? `Giỏ hàng (${cartCount})` : `Cart (${cartCount})`}
+              </TooltipContent>
+            </Tooltip>
+          )}
+
+          {/* Customer Notification Bell (PA1/PA2/Voucher/Weight sync) */}
+          <CustomerNotificationBell
+            lang={lang}
+            currentUser={currentUser}
+            onOpenBookingCode={onOpenBookingCode}
+          />
 
           {/* Auth Action Buttons (Desktop >= 640px) - Isolated Dynamic Island */}
           <AnimoraNavAuth
@@ -361,60 +376,38 @@ export const Navbar = ({
                   )}
                 </>
               ) : (
-                <>
-                  {/* Guest Visitor Quick Lookups */}
+                <div className="pt-1 space-y-2">
                   <button
                     type="button"
-                    data-testid="mobile-nav-guest-lookup-bookings"
+                    data-testid="mobile-nav-login-btn"
                     onClick={() => {
-                      onNavigate('my-bookings');
                       setMobileMenuOpen(false);
+                      onOpenLogin();
                     }}
-                    className="w-full text-left px-4 py-2.5 text-sm font-bold rounded-xl flex items-center gap-2 transition-all cursor-pointer opacity-90 hover:opacity-100"
-                    style={{
-                      backgroundColor:
-                        activePage === 'my-bookings' ? 'var(--surface-2)' : 'transparent',
-                      color: 'var(--text)',
-                    }}
+                    className="w-full btn-primary py-3 px-4 rounded-xl text-sm font-bold flex items-center justify-center gap-1.5 shadow-md cursor-pointer"
                   >
-                    <Search className="w-4 h-4 shrink-0 text-primary" />
-                    <span>{lang === 'vi' ? 'Tra cứu lịch hẹn' : 'Lookup appointment'}</span>
+                    <User className="w-4 h-4" />
+                    <span>{lang === 'vi' ? 'Đăng nhập' : 'Sign In'}</span>
                   </button>
-
                   <button
                     type="button"
-                    data-testid="mobile-nav-guest-lookup-orders"
+                    data-testid="mobile-nav-register-btn"
                     onClick={() => {
-                      onNavigate('my-orders');
                       setMobileMenuOpen(false);
+                      onOpenRegister();
                     }}
-                    className="w-full text-left px-4 py-2.5 text-sm font-bold rounded-xl flex items-center gap-2 transition-all cursor-pointer opacity-90 hover:opacity-100"
+                    className="w-full py-2.5 px-4 rounded-xl text-sm font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer border"
                     style={{
-                      backgroundColor:
-                        activePage === 'my-orders' ? 'var(--surface-2)' : 'transparent',
+                      borderColor: 'var(--border)',
                       color: 'var(--text)',
+                      backgroundColor: 'var(--surface-2)',
                     }}
                   >
-                    <Search className="w-4 h-4 shrink-0 text-primary" />
-                    <span>{lang === 'vi' ? 'Tra cứu đơn hàng' : 'Lookup order'}</span>
+                    <span>
+                      {lang === 'vi' ? 'Đăng ký thành viên' : 'Create Member Account'}
+                    </span>
                   </button>
-
-                  {/* Guest Login CTA */}
-                  <div className="pt-2">
-                    <button
-                      type="button"
-                      data-testid="mobile-nav-login-btn"
-                      onClick={() => {
-                        setMobileMenuOpen(false);
-                        onOpenLogin();
-                      }}
-                      className="w-full btn-primary py-3 px-4 rounded-xl text-sm font-bold flex items-center justify-center gap-1.5 shadow-md cursor-pointer"
-                    >
-                      <User className="w-4 h-4" />
-                      <span>{lang === 'vi' ? 'Đăng nhập / Đăng ký' : 'Sign In / Register'}</span>
-                    </button>
-                  </div>
-                </>
+                </div>
               )}
             </div>
           </div>

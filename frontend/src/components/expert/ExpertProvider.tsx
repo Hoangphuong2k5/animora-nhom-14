@@ -26,10 +26,12 @@ import {
   normalizeExpertStore,
   PET_SYNC_EVENT,
   pushManagerNotification,
+  readExpertOwnersRegistry,
   readExpertPetsRegistry,
   syncExpertAppointmentToAdminBookings,
 } from "@/utils/clinicalSync";
 import { getTodayLocalIso } from "@/utils/dateFormat";
+import { getPetSpeciesLabel } from "@/constants/expert.constant";
 import type {
   CareServiceStage,
   ExpertAppointment,
@@ -155,31 +157,34 @@ export function ExpertProvider({
     };
   }, []);
 
-  const hasHydratedRef = useRef(false);
+  // Lưu chính xác expertId đã hydrate xong để chặn tuyệt đối race-condition ghi đè store BS cũ sang key BS mới
+  const hydratedExpertIdRef = useRef<string | null>(null);
   const isSelfDispatchingRef = useRef(false);
   const [store, setStore] = useState<ExpertStoreState>(() =>
     getInitialExpertStore(initialExpertId)
   );
   const [pets, setPets] = useState<ExpertPet[]>(SEED_PETS);
+  const [owners, setOwners] = useState<ExpertPetOwner[]>(SEED_OWNERS);
 
   useEffect(() => {
-    hasHydratedRef.current = false;
+    hydratedExpertIdRef.current = null;
     let cancelled = false;
     Promise.resolve().then(() => {
       if (cancelled) return;
       try {
         setPets(readExpertPetsRegistry());
+        setOwners(readExpertOwnersRegistry());
         const raw = localStorage.getItem(getExpertStorageKey(currentExpertId));
         if (raw) {
           setStore(normalizeExpertStore(JSON.parse(raw), currentExpertId));
-          hasHydratedRef.current = true;
+          hydratedExpertIdRef.current = currentExpertId;
           return;
         }
       } catch {
         // fallback to seed store
       }
       setStore(getInitialExpertStore(currentExpertId));
-      hasHydratedRef.current = true;
+      hydratedExpertIdRef.current = currentExpertId;
     });
     return () => {
       cancelled = true;
@@ -187,7 +192,8 @@ export function ExpertProvider({
   }, [currentExpertId]);
 
   useEffect(() => {
-    if (!hasHydratedRef.current) return;
+    if (hydratedExpertIdRef.current !== currentExpertId) return;
+    if (store.profile?.id && store.profile.id !== currentExpertId) return;
     try {
       localStorage.setItem(
         getExpertStorageKey(currentExpertId),
@@ -208,6 +214,7 @@ export function ExpertProvider({
   const refreshFromStorage = useCallback(() => {
     try {
       setPets(readExpertPetsRegistry());
+      setOwners(readExpertOwnersRegistry());
       const raw = localStorage.getItem(getExpertStorageKey(currentExpertId));
       if (raw) setStore(normalizeExpertStore(JSON.parse(raw), currentExpertId));
     } catch {
@@ -222,9 +229,11 @@ export function ExpertProvider({
     };
     window.addEventListener(EXPERT_SYNC_EVENT, handleSync);
     window.addEventListener(PET_SYNC_EVENT, handleSync);
+    window.addEventListener("storage", handleSync);
     return () => {
       window.removeEventListener(EXPERT_SYNC_EVENT, handleSync);
       window.removeEventListener(PET_SYNC_EVENT, handleSync);
+      window.removeEventListener("storage", handleSync);
     };
   }, [refreshFromStorage]);
 
@@ -255,16 +264,11 @@ export function ExpertProvider({
   const pushAppointmentToAdminBookings = useCallback(
     (appt: ExpertAppointment) => {
       const pet = pets.find((p) => p.id === appt.petId);
-      const owner = SEED_OWNERS.find((o) => o.id === appt.ownerId);
+      const owner = owners.find((o) => o.id === appt.ownerId);
       const srv = SEED_SERVICES.find((s) => s.id === appt.serviceId);
       syncExpertAppointmentToAdminBookings(appt, {
         petName: pet?.name,
-        petSpecies:
-          pet?.species === "cat"
-            ? "Mèo"
-            : pet?.species === "rabbit"
-            ? "Thỏ & chuột"
-            : "Chó",
+        petSpecies: pet ? getPetSpeciesLabel(pet.species) : "Chó",
         petBreed: pet?.breed,
         ownerName: owner?.fullName,
         ownerPhone: owner?.phone,
@@ -273,21 +277,27 @@ export function ExpertProvider({
         expertName: profile.fullName,
       });
     },
-    [pets, profile.fullName]
+    [pets, owners, profile.fullName]
   );
 
   const scopedPets = useMemo(() => {
-    const myScoped = getScopedPets(profile.id, store.appointments, pets);
+    const myScoped = getScopedPets(
+      profile.id,
+      store.appointments,
+      pets,
+      store.medicalRecords,
+      store.prescriptions
+    );
     const myPetIdSet = new Set(myScoped.map((p) => p.id));
     const createdByMe = pets.filter(
       (p) => p.createdByExpertId === profile.id && !myPetIdSet.has(p.id)
     );
     return [...createdByMe, ...myScoped];
-  }, [profile.id, store.appointments, pets]);
+  }, [profile.id, store.appointments, store.medicalRecords, store.prescriptions, pets]);
 
   const scopedOwners = useMemo(
-    () => getScopedOwners(profile.id, store.appointments, SEED_OWNERS),
-    [profile.id, store.appointments]
+    () => getScopedOwners(profile.id, store.appointments, owners, scopedPets),
+    [profile.id, store.appointments, owners, scopedPets]
   );
 
   const appointmentActions = useExpertAppointmentActions({
@@ -375,7 +385,7 @@ export function ExpertProvider({
     scopedOwners,
     allServices: SEED_SERVICES,
     allPets: pets,
-    allOwners: SEED_OWNERS,
+    allOwners: owners,
     ...appointmentActions,
     ...clinicalAndPetActions,
     ...shiftActions,

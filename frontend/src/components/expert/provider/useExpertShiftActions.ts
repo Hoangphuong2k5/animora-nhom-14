@@ -10,7 +10,7 @@ import {
   isSundayDateIso,
   validateShiftRequestKindForEmployment,
 } from "@/utils/expertPolicy";
-import { pushManagerNotification } from "@/utils/clinicalSync";
+import { appendStaffAuditLog, pushManagerNotification } from "@/utils/clinicalSync";
 import { formatDateDdMmYyyy } from "@/utils/dateFormat";
 import type {
   ExpertAppointment,
@@ -130,6 +130,18 @@ export function useExpertShiftActions({
         href: "/manager/staff?tab=requests",
       });
 
+      appendStaffAuditLog({
+        category: "leave_regular",
+        actionLabel: "Chuyên viên gửi đơn xin nghỉ phép thường",
+        actorId: profile.id,
+        actorName: profile.fullName,
+        targetStaffId: profile.id,
+        targetStaffName: profile.fullName,
+        beforeState: `Lịch trực ngày ${formatDateDdMmYyyy(req.date)}`,
+        afterState: `Chờ duyệt (tạm hold slot không tự gán thêm ca mới)`,
+        reason: req.reason,
+      });
+
       toast.success(
         req.policyWarnings && req.policyWarnings.length > 0
           ? "Đã gửi đơn xin nghỉ phép kèm cờ cảnh báo tới Manager xem xét!"
@@ -156,6 +168,17 @@ export function useExpertShiftActions({
           toast.error("Đơn nghỉ phép đã được duyệt không thể hủy!");
           return prev;
         }
+        appendStaffAuditLog({
+          category: "leave_regular",
+          actionLabel: "Chuyên viên tự hủy đơn nghỉ đang chờ duyệt",
+          actorId: profile.id,
+          actorName: profile.fullName,
+          targetStaffId: profile.id,
+          targetStaffName: profile.fullName,
+          targetRef: target.id,
+          beforeState: `Chờ duyệt nghỉ ngày ${formatDateDdMmYyyy(target.date)}`,
+          afterState: "Đã hủy đơn — nhả trạng thái hold slot",
+        });
         toast.success("Đã hủy yêu cầu đang chờ duyệt.");
         return {
           ...prev,
@@ -163,7 +186,7 @@ export function useExpertShiftActions({
         };
       });
     },
-    [setStore]
+    [profile.fullName, profile.id, setStore]
   );
 
   return {

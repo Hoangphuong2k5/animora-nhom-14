@@ -42,6 +42,13 @@ import {
 } from '@/utils/bookingHistoryUtils';
 import { ServiceIcon } from '../shared/ServiceIcon';
 import { BookingStatusPill } from './BookingStatusPill';
+import { BookingAdjustmentBanner } from './BookingAdjustmentBanner';
+import { BookingHoldCountdownBanner } from './BookingHoldCountdownBanner';
+import { resolveBookingStaffInfo } from '@/data/doctorsDirectory';
+import {
+  StaffRoleBadge,
+  StarRatingDisplay,
+} from '../shared/ReviewUiPrimitives';
 
 interface BookingDetailPageViewProps {
   booking: Booking;
@@ -58,6 +65,7 @@ interface BookingDetailPageViewProps {
   onDownloadIcs: (bk: Booking, e?: React.MouseEvent) => void;
   onRebook: (bk: Booking, e?: React.MouseEvent) => void;
   onReview?: (bk: Booking, triggerEl?: HTMLElement | null) => void;
+  onPayHoldBooking?: (bk: Booking) => void;
 }
 
 type BannerTone = 'info' | 'warning' | 'success' | 'danger' | 'neutral';
@@ -123,6 +131,7 @@ export const BookingDetailPageView = ({
   onDownloadIcs,
   onRebook,
   onReview,
+  onPayHoldBooking,
 }: BookingDetailPageViewProps) => {
   const isVi = lang === 'vi';
   const srv = resolveServiceBySlugOrName(bk.serviceSlug || bk.service);
@@ -134,6 +143,8 @@ export const BookingDetailPageView = ({
   const isCompleted = bk.status === 'Hoàn thành';
   const canReview = isCompleted && !bk.review && Boolean(onReview);
   const hasManageActions = policy.canReschedule || policy.canCancel;
+  const staffInfo = resolveBookingStaffInfo(bk);
+  const isCareStaff = staffInfo.primary.staffRole === 'care_staff';
 
   const createdDateStr = formatIsoDateForDisplay(
     (bk.createdAt || '').slice(0, 10) || bk.date,
@@ -210,12 +221,12 @@ export const BookingDetailPageView = ({
   let policyNote: string;
   if (overdue) {
     policyNote = isVi
-      ? 'Lịch đã quá giờ hẹn nhưng chưa hoàn thành: bạn được đổi giờ hoặc hủy miễn phí.'
-      : 'Past appointment time but not completed: free rescheduling or cancellation.';
+      ? 'Lịch hẹn đã qua giờ bắt đầu. Vui lòng liên hệ Lễ tân tại quầy để được hỗ trợ.'
+      : 'This appointment time has passed. Please contact reception for assistance.';
   } else if (tabCat === 'upcoming') {
     policyNote = isVi
-      ? 'Đổi giờ hoặc hủy miễn phí trước giờ hẹn. Đơn thanh toán trước được hoàn trả 100% về phương thức ban đầu.'
-      : 'Free reschedule or cancellation before appointment. Prepaid bookings receive a 100% refund.';
+      ? 'Đổi giờ hoặc hủy miễn phí khi còn ≥ 3 giờ (hoàn 100% nếu trả trước). Dưới 3 giờ: khóa đổi giờ online; hủy trả trước giữ 30% / hoàn 70%, hủy trả sau 0đ nhưng +1 vi phạm.'
+      : 'Free reschedule/cancel ≥ 3h in advance (100% refund if prepaid). Under 3h: online reschedule locked; prepaid retains 30%/refunds 70%, postpaid records +1 violation.';
   } else {
     policyNote = isVi
       ? 'Lịch hẹn này không còn thao tác đổi giờ hoặc hủy. Bạn có thể đặt lại dịch vụ bất cứ lúc nào.'
@@ -306,6 +317,14 @@ export const BookingDetailPageView = ({
         <ChevronRight className="w-4 h-4" aria-hidden="true" />
         <span className="tabular-nums">{codeStr}</span>
       </nav>
+
+      <BookingHoldCountdownBanner
+        booking={bk}
+        lang={lang}
+        onPayNow={onPayHoldBooking}
+      />
+
+      <BookingAdjustmentBanner booking={bk} lang={lang} />
 
       {/* Header */}
       <header
@@ -532,24 +551,48 @@ export const BookingDetailPageView = ({
 
               <InfoTile
                 icon={<Stethoscope className="w-4 h-4" />}
-                label={isVi ? 'Bác sĩ / Chuyên viên' : 'Specialist'}
+                label={
+                  isCareStaff
+                    ? isVi
+                      ? 'Nhân viên chăm sóc'
+                      : 'Care staff'
+                    : isVi
+                    ? 'Bác sĩ thú y'
+                    : 'Veterinarian'
+                }
               >
-                <div
-                  className="font-bold text-base"
-                  style={{ color: 'var(--text)' }}
-                >
-                  {bk.doctorName ||
-                    (isVi
-                      ? 'Đội ngũ Bác sĩ Thú y Animora'
-                      : 'Animora Veterinary Team')}
-                </div>
-                <div
-                  className="text-xs font-semibold"
-                  style={{ color: 'var(--text-muted)' }}
-                >
-                  {isVi
-                    ? 'Phòng khám & Spa Thú cưng Animora'
-                    : 'Animora Pet Clinic & Holistic Spa'}
+                <div className="flex items-center gap-2.5">
+                  {staffInfo.primary.avatar && (
+                    <img
+                      src={staffInfo.primary.avatar}
+                      alt={staffInfo.primary.staffName}
+                      className="w-10 h-10 rounded-full object-cover border shrink-0"
+                      style={{ borderColor: 'var(--border)' }}
+                    />
+                  )}
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span
+                        className="font-bold text-base"
+                        style={{ color: 'var(--text)' }}
+                      >
+                        {bk.doctorName || staffInfo.primary.staffName}
+                      </span>
+                      <StaffRoleBadge
+                        role={staffInfo.primary.staffRole}
+                        lang={lang}
+                        compact
+                      />
+                    </div>
+                    <div
+                      className="text-xs font-semibold"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      {isVi
+                        ? staffInfo.primary.roleTitleVi
+                        : staffInfo.primary.roleTitleEn}
+                    </div>
+                  </div>
                 </div>
               </InfoTile>
             </div>
@@ -641,25 +684,113 @@ export const BookingDetailPageView = ({
 
             {bk.review && (
               <div
-                className="p-4 rounded-2xl border space-y-1"
+                data-testid="detail-review-summary"
+                className="p-4 rounded-2xl border space-y-3"
                 style={{
                   backgroundColor: 'var(--bg)',
                   borderColor: 'var(--border)',
                 }}
               >
-                <div
-                  className="flex items-center gap-1.5 text-sm font-extrabold"
-                  style={{ color: 'var(--primary)' }}
-                >
-                  <Star className="w-4 h-4 fill-amber-500 text-amber-500" />
-                  <span>
-                    {isVi
-                      ? `Đánh giá của bạn: ${bk.review.rating}/5 sao`
-                      : `Your rating: ${bk.review.rating}/5 stars`}
-                  </span>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div
+                    className="flex items-center gap-1.5 text-sm font-extrabold"
+                    style={{ color: 'var(--primary)' }}
+                  >
+                    <Star className="w-4 h-4 fill-amber-500 text-amber-500" />
+                    <span>
+                      {isVi ? 'Đánh giá của bạn' : 'Your review'}
+                    </span>
+                  </div>
+                  <StaffRoleBadge
+                    role={bk.review.staffRole || staffInfo.primary.staffRole}
+                    lang={lang}
+                    compact
+                  />
                 </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div
+                    className="px-3 py-2 rounded-xl border flex items-center justify-between gap-2"
+                    style={{
+                      backgroundColor: 'var(--surface)',
+                      borderColor: 'var(--border)',
+                    }}
+                  >
+                    <span
+                      className="text-xs font-bold"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      {isCareStaff
+                        ? isVi
+                          ? 'NV chăm sóc'
+                          : 'Care Staff'
+                        : isVi
+                        ? 'Bác sĩ thú y'
+                        : 'Veterinarian'}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <StarRatingDisplay value={bk.review.rating} size="xs" />
+                      <span
+                        className="text-xs font-extrabold tabular-nums"
+                        style={{ color: 'var(--primary)' }}
+                      >
+                        {bk.review.rating}/5
+                      </span>
+                    </div>
+                  </div>
+                  <div
+                    className="px-3 py-2 rounded-xl border flex items-center justify-between gap-2"
+                    style={{
+                      backgroundColor: 'var(--surface)',
+                      borderColor: 'var(--border)',
+                    }}
+                  >
+                    <span
+                      className="text-xs font-bold"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      {isVi ? 'Chất lượng dịch vụ' : 'Service quality'}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <StarRatingDisplay
+                        value={bk.review.serviceRating ?? bk.review.rating}
+                        size="xs"
+                      />
+                      <span
+                        className="text-xs font-extrabold tabular-nums"
+                        style={{ color: 'var(--primary)' }}
+                      >
+                        {bk.review.serviceRating ?? bk.review.rating}/5
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {((bk.review.tags && bk.review.tags.length > 0) ||
+                  (bk.review.serviceTags &&
+                    bk.review.serviceTags.length > 0)) && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {[
+                      ...(bk.review.tags || []),
+                      ...(bk.review.serviceTags || []),
+                    ].map((tag) => (
+                      <span
+                        key={tag}
+                        className="px-2.5 py-0.5 rounded-full text-[11px] font-bold border"
+                        style={{
+                          backgroundColor: 'var(--surface)',
+                          borderColor: 'var(--border)',
+                          color: 'var(--primary)',
+                        }}
+                      >
+                        {tag}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
                 <p
-                  className="text-sm italic"
+                  className="text-sm italic leading-relaxed"
                   style={{ color: 'var(--text-muted)' }}
                 >
                   &ldquo;{bk.review.comment}&rdquo;
@@ -690,7 +821,13 @@ export const BookingDetailPageView = ({
               >
                 <Star className="w-4 h-4" />
                 <span>
-                  {isVi ? 'Đánh giá bác sĩ & dịch vụ' : 'Rate doctor & service'}
+                  {isCareStaff
+                    ? isVi
+                      ? 'Đánh giá NV chăm sóc & dịch vụ'
+                      : 'Rate care staff & service'
+                    : isVi
+                    ? 'Đánh giá bác sĩ & dịch vụ'
+                    : 'Rate doctor & service'}
                 </span>
               </button>
             ) : policy.canReschedule ? (

@@ -1,232 +1,292 @@
-import { useState, useEffect, useCallback } from "react";
-import { safeGetStorage, safeSetStorage } from "@/utils/cartLogic";
-import { AdminPetItem } from "@/components/admin/pets/petsData";
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { toast } from "sonner";
+import type { PetSpecies, UserAccount } from "@/types/animora.type";
+import type {
+  HealthEntry,
+  MedicalRecord,
+  Prescription,
+  WeightLog as ExpertWeightLog,
+} from "@/types/expert.type";
+import { useAuth } from "@/hooks/useAuth";
+import { safeGetStorage } from "@/utils/cartLogic";
 import {
-  CareRecord,
-  PetProfileEntity,
-  WeightLog,
-  createInitialCareRecords,
-  createInitialPetProfiles,
-  createInitialWeightLogs,
-} from "@/data/petProfilesData";
+  SEED_HEALTH_ENTRIES,
+  SEED_MEDICAL_RECORDS,
+  SEED_OWNERS,
+  SEED_PRESCRIPTIONS,
+} from "@/data/expertPortalData";
 import {
+  INITIAL_CUSTOMERS,
+  type CustomerProfile,
+} from "@/components/admin/customers/customersData";
+import {
+  RECEPTIONIST_SYNC_EVENT,
+  loadReceptionistAuditLogs,
+  loadWalkInPets,
+} from "@/data/receptionistOpsData";
+import {
+  ADMIN_BOOKINGS_SYNC_EVENT,
+  CUSTOMER_DIRECTORY_SYNC_EVENT,
   EXPERT_SYNC_EVENT,
   PET_SYNC_EVENT,
-  getDoctorCareRecordsForCustomerPet,
-  getDoctorWeightLogsForCustomerPet,
-  getSyncedMedicalRecordsForCustomerPet,
-  getSyncedPrescriptionsForCustomerPet,
+  readAllVetStores,
+  readCustomerAuditLogs,
+  readExpertPetsRegistry,
+  readLiveBookingsSnapshot,
+  restoreHiddenPetFromPetDirectory,
 } from "@/utils/clinicalSync";
-import { SEED_EXPERTS } from "@/data/expertPortalData";
-import { MEDICINE_CATALOG } from "@/data/medicineCatalog";
+import {
+  buildUnifiedPetAuditLogs,
+  buildUnifiedPetDirectory,
+  canRestorePetInDirectory,
+  collectScopedCustomerPetsFromStorage,
+  computePetDirectoryKpiStats,
+  filterUnifiedPets,
+  type PetDirectoryAuditEntry,
+  type PetDirectoryFilterState,
+  type PetDirectoryMode,
+  type UnifiedPetRecord,
+} from "@/utils/petDirectoryPolicy";
+import type { ExtendedBooking } from "@/components/shared/operations/bookings/bookingsTypesAndData";
 
-const STORAGE_KEYS = {
-  PROFILES: "animora_pet_profiles_v3",
-  WEIGHTS: "animora_pet_weights_v3",
-  RECORDS: "animora_pet_care_records_v3",
-} as const;
+const CUSTOMERS_STORAGE_KEY = "animora_customers_v2";
+const USERS_STORAGE_KEY = "animora_users_v2";
 
-function getFallbackPetPhoto(species?: string): string {
-  if (species === "Mèo") return "/assets/images/about_fluffy_cat_1793177483392.jpg";
-  if (species === "Chó") return "/assets/images/hero_golden_retriever_1793177482877.jpg";
-  return "/assets/aistudio/cute_dog_transparent.png";
+export interface UseAdminPetsOptions {
+  mode?: PetDirectoryMode;
+  initialPetId?: string | null;
+  initialOwnerPhone?: string | null;
+  initialVisibility?: string | null;
 }
 
-function resolvePetPhoto(photo: string | undefined, species?: string): string {
-  if (!photo || photo.startsWith("blob:")) {
-    return getFallbackPetPhoto(species);
-  }
-  return photo;
-}
+export function useAdminPets(options: UseAdminPetsOptions = {}) {
+  const mode: PetDirectoryMode = options.mode ?? "readonly";
+  const { user } = useAuth();
 
-function parseWeightKg(raw?: string | number): number {
-  if (typeof raw === "number" && !Number.isNaN(raw)) return raw;
-  if (!raw) return 0;
-  const parsed = parseFloat(String(raw).replace(",", "."));
-  return Number.isNaN(parsed) ? 0 : parsed;
-}
-
-function mapCustomerPetToAdminItem(
-  profile: PetProfileEntity,
-  allWeights: WeightLog[],
-  allRecords: CareRecord[]
-): AdminPetItem {
-  const doctorWeights = getDoctorWeightLogsForCustomerPet(profile.id, profile.name);
-  const petWeights = [...allWeights.filter((w) => w.pet === profile.id), ...doctorWeights].sort(
-    (a, b) => b.date.localeCompare(a.date)
+  const [pets, setPets] = useState<UnifiedPetRecord[]>([]);
+  const [auditLogs, setAuditLogs] = useState<PetDirectoryAuditEntry[]>([]);
+  const [searchQuery, setSearchQuery] = useState(
+    () => options.initialOwnerPhone?.trim() || ""
   );
-  const latestWeight = petWeights[0]?.kg ?? parseWeightKg(profile.weight);
+  const [filterSpecies, setFilterSpecies] = useState<"all" | PetSpecies>("all");
+  const [filterMedicalSource, setFilterMedicalSource] =
+    useState<PetDirectoryFilterState["medicalSource"]>("all");
+  const [filterStatusAlert, setFilterStatusAlert] =
+    useState<PetDirectoryFilterState["statusAlert"]>(() =>
+      options.initialVisibility === "hidden"
+        ? "hidden"
+        : options.initialVisibility === "active"
+        ? "active"
+        : "all"
+    );
 
-  const doctorRecords = getDoctorCareRecordsForCustomerPet(profile.id, profile.name);
-  const petRecords = [...allRecords.filter((r) => r.pet === profile.id), ...doctorRecords];
-
-  const syncedMedical = getSyncedMedicalRecordsForCustomerPet(profile.id, profile.name);
-  const syncedPrescriptions = getSyncedPrescriptionsForCustomerPet(profile.id, profile.name);
-
-  const vaccines = petRecords
-    .filter((r) => r.type === "vaccine")
-    .map((r) => ({
-      id: r.id,
-      name: r.name,
-      date: r.date,
-      nextDate: r.nextDueDate || r.date,
-      doctor: "BS. Animora",
-      status: (r.status === "done" ? "done" : "upcoming") as "done" | "upcoming",
-    }));
-
-  const deworms = petRecords
-    .filter((r) => r.type === "deworm")
-    .map((r) => ({
-      id: r.id,
-      drug: r.name,
-      date: r.date,
-      nextDate: r.nextDueDate || r.date,
-    }));
-
-  const medicalHistory = [
-    ...syncedMedical.map((m) => {
-      const doctorName =
-        SEED_EXPERTS[m.expertId]?.fullName || "BS. Animora";
-      return {
-        id: m.id,
-        diagnosis: m.diagnosis,
-        date: m.date,
-        doctor: doctorName,
-        treatment: m.note || m.symptoms || "Theo dõi tại phòng khám",
-      };
-    }),
-    ...petRecords
-      .filter((r) => r.type === "checkup" || r.type === "spa")
-      .map((r) => ({
-        id: r.id,
-        diagnosis: r.name,
-        date: r.date,
-        doctor: r.type === "spa" ? "NV Chăm sóc Animora" : "BS. Animora",
-        treatment: r.notes || "Đã hoàn thành dịch vụ",
-      })),
-  ].sort((a, b) => b.date.localeCompare(a.date));
-
-  const prescriptions = syncedPrescriptions.map((pr) =>
-    pr.lines
-      .map((line) => {
-        const medName =
-          MEDICINE_CATALOG.find((med) => med.id === line.medicineId)?.name ||
-          line.medicineId;
-        return `${medName} (${line.dosage} · ${line.days} ngày · ${line.instruction})`;
-      })
-      .join("; ")
+  const [selectedPetId, setSelectedPetId] = useState<string | null>(
+    () => options.initialPetId || null
   );
+  const [restoreModalPet, setRestoreModalPet] =
+    useState<UnifiedPetRecord | null>(null);
+  const [isAuditDrawerOpen, setIsAuditDrawerOpen] = useState(false);
 
-  const upcomingReminders = petRecords
-    .filter((r) => r.status === "upcoming" || Boolean(r.nextDueDate))
-    .slice(0, 5)
-    .map((r) => ({
-      id: `rem-${r.id}`,
-      title: r.name,
-      dueDate: r.nextDueDate || r.date,
-      type: r.type,
-    }));
-
-  const allDates = [
-    ...petRecords.map((r) => r.date),
-    ...syncedMedical.map((m) => m.date),
-  ]
-    .filter(Boolean)
-    .sort((a, b) => b.localeCompare(a));
-
-  return {
-    id: profile.id,
-    name: profile.name,
-    photo: resolvePetPhoto(profile.photo, profile.species),
-    species: profile.species || "Khác",
-    breed: profile.breed || "Chưa rõ giống",
-    age: profile.age || "Chưa rõ",
-    weight: latestWeight,
-    gender: profile.gender === "Đực" ? "Đực" : "Cái",
-    neutered: Boolean(profile.neutered),
-    microchip: profile.microchip || "Chưa gắn chip",
-    ownerName: profile.owner || "Khách hàng Animora",
-    ownerPhone: "0337203332",
-    lastVisit: allDates[0] || profile.birthDate || "2026-11-01",
-    allergies: profile.allergies || "Không có",
-    vaccines,
-    deworms,
-    medicalHistory,
-    prescriptions,
-    upcomingReminders,
-  };
-}
-
-export function useAdminPets() {
-  const [pets, setPets] = useState<AdminPetItem[]>([]);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [filterSpecies, setFilterSpecies] = useState<string>("all");
-  const [selectedPet, setSelectedPet] = useState<AdminPetItem | null>(null);
+  const actorName =
+    user?.fullName ||
+    (mode === "manager" ? "Animora Manager" : "Animora Admin");
+  const actorId = user?.id ?? (mode === "manager" ? "manager-01" : "admin-01");
 
   const loadSyncedPets = useCallback(() => {
-    let savedProfiles = safeGetStorage<PetProfileEntity[]>(STORAGE_KEYS.PROFILES, []);
-    if (!Array.isArray(savedProfiles) || savedProfiles.length === 0) {
-      savedProfiles = createInitialPetProfiles();
-      safeSetStorage(STORAGE_KEYS.PROFILES, savedProfiles);
-    }
+    const scopedCustomer = collectScopedCustomerPetsFromStorage();
+    const walkInPets = loadWalkInPets();
+    const expertPets = readExpertPetsRegistry();
 
-    let savedWeights = safeGetStorage<WeightLog[]>(STORAGE_KEYS.WEIGHTS, []);
-    if (!Array.isArray(savedWeights) || savedWeights.length === 0) {
-      savedWeights = createInitialWeightLogs();
-      safeSetStorage(STORAGE_KEYS.WEIGHTS, savedWeights);
-    }
-
-    let savedRecords = safeGetStorage<CareRecord[]>(STORAGE_KEYS.RECORDS, []);
-    if (!Array.isArray(savedRecords) || savedRecords.length === 0) {
-      savedRecords = createInitialCareRecords();
-      safeSetStorage(STORAGE_KEYS.RECORDS, savedRecords);
-    }
-
-    const mapped = savedProfiles.map((p) =>
-      mapCustomerPetToAdminItem(p, savedWeights, savedRecords)
+    const savedCustomers = safeGetStorage<CustomerProfile[]>(
+      CUSTOMERS_STORAGE_KEY,
+      []
     );
-    setPets(mapped);
-    setSelectedPet((prev) =>
-      prev ? mapped.find((m) => m.id === prev.id) ?? null : null
-    );
+    const customerSeeds =
+      Array.isArray(savedCustomers) && savedCustomers.length > 0
+        ? savedCustomers
+        : INITIAL_CUSTOMERS;
+    const webUsers = safeGetStorage<UserAccount[]>(USERS_STORAGE_KEY, []);
+
+    // Hợp nhất hồ sơ y tế, đơn thuốc, cân nặng & sổ chăm sóc từ tất cả Bác sĩ + seed
+    const medicalMap = new Map<string, MedicalRecord>();
+    const rxMap = new Map<string, Prescription>();
+    const healthMap = new Map<string, HealthEntry>();
+    const expertWeightMap = new Map<string, ExpertWeightLog>();
+
+    for (const m of SEED_MEDICAL_RECORDS) medicalMap.set(m.id, m);
+    for (const r of SEED_PRESCRIPTIONS) rxMap.set(r.id, r);
+    for (const h of SEED_HEALTH_ENTRIES) healthMap.set(h.id, h);
+
+    for (const { store } of readAllVetStores()) {
+      for (const m of store.medicalRecords) medicalMap.set(m.id, m);
+      for (const r of store.prescriptions) rxMap.set(r.id, r);
+      for (const h of store.healthEntries) healthMap.set(h.id, h);
+      for (const w of store.weightLogs) {
+        expertWeightMap.set(`${w.petId}|${w.date}|${w.weightKg}`, w);
+      }
+    }
+
+    const liveBookings =
+      readLiveBookingsSnapshot() as unknown as ExtendedBooking[];
+
+    const unified = buildUnifiedPetDirectory({
+      webProfiles: scopedCustomer.webProfiles,
+      walkInPets,
+      expertPets,
+      expertOwners: SEED_OWNERS,
+      customerSeeds,
+      webUsers: Array.isArray(webUsers) ? webUsers : [],
+      weightLogs: scopedCustomer.weightLogs,
+      expertWeightLogs: Array.from(expertWeightMap.values()),
+      careRecords: scopedCustomer.careRecords,
+      healthEntries: Array.from(healthMap.values()),
+      medicalRecords: Array.from(medicalMap.values()),
+      prescriptions: Array.from(rxMap.values()),
+      bookings: liveBookings,
+      now: new Date(),
+    });
+
+    const unifiedAuditLogs = buildUnifiedPetAuditLogs({
+      pets: unified,
+      customerAuditLogs: readCustomerAuditLogs(),
+      receptionistAuditLogs: loadReceptionistAuditLogs(),
+    });
+
+    setPets(unified);
+    setAuditLogs(unifiedAuditLogs);
   }, []);
 
   useEffect(() => {
-    loadSyncedPets();
+    queueMicrotask(() => {
+      loadSyncedPets();
+    });
+
     const handleSync = () => loadSyncedPets();
     window.addEventListener(PET_SYNC_EVENT, handleSync);
     window.addEventListener(EXPERT_SYNC_EVENT, handleSync);
+    window.addEventListener(RECEPTIONIST_SYNC_EVENT, handleSync);
+    window.addEventListener(CUSTOMER_DIRECTORY_SYNC_EVENT, handleSync);
+    window.addEventListener(ADMIN_BOOKINGS_SYNC_EVENT, handleSync);
     window.addEventListener("storage", handleSync);
     return () => {
       window.removeEventListener(PET_SYNC_EVENT, handleSync);
       window.removeEventListener(EXPERT_SYNC_EVENT, handleSync);
+      window.removeEventListener(RECEPTIONIST_SYNC_EVENT, handleSync);
+      window.removeEventListener(CUSTOMER_DIRECTORY_SYNC_EVENT, handleSync);
+      window.removeEventListener(ADMIN_BOOKINGS_SYNC_EVENT, handleSync);
       window.removeEventListener("storage", handleSync);
     };
   }, [loadSyncedPets]);
 
-  const filteredPets = pets.filter((p) => {
-    const matchSpecies =
-      filterSpecies === "all" ? true : p.species === filterSpecies;
-    const q = searchQuery.toLowerCase().trim();
-    const matchSearch =
-      !q ||
-      p.name.toLowerCase().includes(q) ||
-      p.breed.toLowerCase().includes(q) ||
-      p.ownerName.toLowerCase().includes(q) ||
-      p.ownerPhone.includes(q) ||
-      p.microchip.toLowerCase().includes(q);
+  const selectedPet = useMemo(() => {
+    if (!selectedPetId) return null;
+    return pets.find((p) => p.id === selectedPetId) ?? null;
+  }, [pets, selectedPetId]);
 
-    return matchSpecies && matchSearch;
-  });
+  const setSelectedPet = useCallback((pet: UnifiedPetRecord | null) => {
+    setSelectedPetId(pet ? pet.id : null);
+  }, []);
+
+  const kpis = useMemo(() => computePetDirectoryKpiStats(pets), [pets]);
+
+  const filterState: PetDirectoryFilterState = useMemo(
+    () => ({
+      searchQuery,
+      species: filterSpecies,
+      medicalSource: filterMedicalSource,
+      statusAlert: filterStatusAlert,
+    }),
+    [searchQuery, filterSpecies, filterMedicalSource, filterStatusAlert]
+  );
+
+  const filteredPets = useMemo(
+    () => filterUnifiedPets(pets, filterState),
+    [pets, filterState]
+  );
+
+  const hasActiveFilters =
+    Boolean(searchQuery.trim()) ||
+    filterSpecies !== "all" ||
+    filterMedicalSource !== "all" ||
+    filterStatusAlert !== "all";
+
+  const resetFilters = useCallback(() => {
+    setSearchQuery("");
+    setFilterSpecies("all");
+    setFilterMedicalSource("all");
+    setFilterStatusAlert("all");
+  }, []);
+
+  const requestRestorePet = useCallback(
+    (pet: UnifiedPetRecord) => {
+      const guard = canRestorePetInDirectory(mode, pet);
+      if (!guard.allowed) {
+        toast.error(guard.reason || "Không thể khôi phục hồ sơ thú cưng này.");
+        return;
+      }
+      setRestoreModalPet(pet);
+    },
+    [mode]
+  );
+
+  const confirmRestorePet = useCallback(
+    (pet: UnifiedPetRecord, reason: string) => {
+      const res = restoreHiddenPetFromPetDirectory({
+        mode,
+        pet: {
+          id: pet.id,
+          name: pet.name,
+          species: pet.species,
+          breed: pet.breed,
+          age: pet.age,
+          isHidden: pet.isHidden,
+          hiddenReason: pet.hiddenReason,
+          ownerName: pet.ownerName,
+          ownerPhone: pet.ownerPhone,
+        },
+        reason,
+        actorId,
+        actorName,
+      });
+
+      if (!res.ok) {
+        toast.error(res.error || "Không thể khôi phục hồ sơ thú cưng.");
+        return;
+      }
+
+      setRestoreModalPet(null);
+      loadSyncedPets();
+      toast.success(
+        `Đã khôi phục hồ sơ bé ${pet.name} đồng bộ sang tài khoản khách & luồng đặt lịch (đã ghi Audit Log)!`
+      );
+    },
+    [actorId, actorName, loadSyncedPets, mode]
+  );
 
   return {
     pets,
     filteredPets,
+    kpis,
+    auditLogs,
     searchQuery,
     setSearchQuery,
     filterSpecies,
     setFilterSpecies,
+    filterMedicalSource,
+    setFilterMedicalSource,
+    filterStatusAlert,
+    setFilterStatusAlert,
+    hasActiveFilters,
+    resetFilters,
     selectedPet,
     setSelectedPet,
+    restoreModalPet,
+    setRestoreModalPet,
+    requestRestorePet,
+    confirmRestorePet,
+    isAuditDrawerOpen,
+    setIsAuditDrawerOpen,
   };
 }

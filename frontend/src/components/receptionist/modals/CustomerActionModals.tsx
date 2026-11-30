@@ -13,6 +13,8 @@ import {
 import {
   ALLOWED_V14_SPECIES,
   type AllowedV14Species,
+  getPetWeightBounds,
+  validatePetWeightForSpecies,
   type WalkInCustomerRecord,
 } from "@/data/receptionistOpsData";
 
@@ -51,6 +53,12 @@ export interface CustomerActionModalsProps {
 }
 
 export function CustomerActionModals(props: CustomerActionModalsProps) {
+  const petWeightCheck = validatePetWeightForSpecies(
+    props.petSpecies,
+    props.petWeightKg
+  );
+  const petBounds = petWeightCheck.bounds;
+
   return (
     <>
       <Dialog
@@ -92,9 +100,19 @@ export function CustomerActionModals(props: CustomerActionModalsProps) {
                   <label className="font-bold block mb-1">Loài (4 loài v1.4 *):</label>
                   <select
                     value={props.petSpecies}
-                    onChange={(e) =>
-                      props.onChangePetSpecies(e.target.value as AllowedV14Species)
-                    }
+                    onChange={(e) => {
+                      const nextSp = e.target.value as AllowedV14Species;
+                      props.onChangePetSpecies(nextSp);
+                      const check = validatePetWeightForSpecies(
+                        nextSp,
+                        props.petWeightKg
+                      );
+                      if (!check.valid) {
+                        props.onChangePetWeightKg(
+                          String(getPetWeightBounds(nextSp).defaultKg)
+                        );
+                      }
+                    }}
                     className="w-full h-9 px-3 rounded-xl border bg-white dark:bg-muted font-bold"
                   >
                     {ALLOWED_V14_SPECIES.map((sp) => (
@@ -130,17 +148,37 @@ export function CustomerActionModals(props: CustomerActionModalsProps) {
                   </select>
                 </div>
                 <div>
-                  <label className="font-bold block mb-1">Cân nặng khai (kg):</label>
+                  <label className="font-bold block mb-1">
+                    Cân ({petBounds.minKg}–{petBounds.maxKg}kg):
+                  </label>
                   <input
                     type="number"
-                    step="0.1"
-                    min="0.1"
+                    step={petBounds.stepKg}
+                    min={petBounds.minKg}
+                    max={petBounds.maxKg}
                     value={props.petWeightKg}
                     onChange={(e) => props.onChangePetWeightKg(e.target.value)}
-                    className="w-full h-9 px-3 rounded-xl border bg-white dark:bg-muted font-bold"
+                    className={`w-full h-9 px-3 rounded-xl border bg-white dark:bg-muted font-bold ${
+                      props.petWeightKg && !petWeightCheck.valid
+                        ? "border-rose-500 text-rose-700 dark:text-rose-300"
+                        : ""
+                    }`}
                   />
                 </div>
               </div>
+              {props.petWeightKg && !petWeightCheck.valid ? (
+                <p className="text-[11px] font-bold text-rose-600 dark:text-rose-400">
+                  {petWeightCheck.error}
+                </p>
+              ) : (
+                <p className="text-[11px] text-zinc-500">
+                  Ngưỡng hợp lệ loài <strong>{petBounds.species}</strong>:{" "}
+                  <strong>
+                    {petBounds.minKg} – {petBounds.maxKg} kg
+                  </strong>{" "}
+                  ({petBounds.tiersLabel})
+                </p>
+              )}
 
               <div>
                 <label className="font-bold block mb-1">Dị ứng (Do khách khai):</label>
@@ -179,7 +217,8 @@ export function CustomerActionModals(props: CustomerActionModalsProps) {
             <button
               type="button"
               onClick={props.onSaveNewPet}
-              className="px-4 py-2 rounded-xl bg-[#6B1F2E] text-white text-xs font-bold cursor-pointer"
+              disabled={!props.petName.trim() || !petWeightCheck.valid}
+              className="px-4 py-2 rounded-xl bg-[#6B1F2E] hover:bg-[#8C2B3E] text-white text-xs font-bold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
             >
               Tạo hồ sơ thú cưng
             </button>

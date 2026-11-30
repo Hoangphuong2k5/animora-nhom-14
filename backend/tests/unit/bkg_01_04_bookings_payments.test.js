@@ -2,9 +2,8 @@ import { jest, describe, test, expect, beforeEach } from '@jest/globals';
 import dayjs from 'dayjs';
 import { BookingService } from '../../src/services/booking.service.js';
 import { PaymentService } from '../../src/services/payment.service.js';
-import { processExpiredPrepaidBookings } from '../../src/jobs/booking-expiry.job.js';
 
-describe('[BKG-01..04] Unit Tests - Đặt lịch, Hủy/Đổi lịch & Thanh toán VNPAY/Tiền mặt', () => {
+describe('[BKG-01..04] Unit Tests - Đặt lịch, Hủy/Đổi lịch & Thanh toán Tiền mặt', () => {
   let mockBookingRepo;
   let mockNotificationRepo;
   let mockDataSource;
@@ -22,6 +21,7 @@ describe('[BKG-01..04] Unit Tests - Đặt lịch, Hủy/Đổi lịch & Thanh t
       findExpertById: jest.fn(),
       findExpertUnassignedServiceIds: jest.fn().mockResolvedValue([]),
       hasOverlappingPetAppointment: jest.fn(),
+      hasOverlappingPetHandover: jest.fn().mockResolvedValue(false),
       hasOverlappingExpertAppointment: jest.fn(),
       checkExpertScheduleAndLeave: jest.fn().mockResolvedValue({ available: true }),
       lockBookingResources: jest.fn(),
@@ -62,12 +62,7 @@ describe('[BKG-01..04] Unit Tests - Đặt lịch, Hủy/Đổi lịch & Thanh t
       findManagerAndAdminUserIds: jest.fn().mockResolvedValue([1]),
     };
 
-    mockGateway = {
-      buildPaymentUrl: jest.fn(),
-      verifyCallback: jest.fn(),
-    };
-
-    paymentService = new PaymentService(mockPaymentRepo, mockGateway, mockNotificationRepo);
+    paymentService = new PaymentService(mockPaymentRepo, mockNotificationRepo);
   });
 
   describe('BookingService', () => {
@@ -226,77 +221,7 @@ describe('[BKG-01..04] Unit Tests - Đặt lịch, Hủy/Đổi lịch & Thanh t
   });
 
   describe('PaymentService', () => {
-    test('TC-6: createVnpayPaymentUrl() gọi usp_CreatePaymentRequest và trả về URL VNPAY', async () => {
-      mockPaymentRepo.resolveCustomerByUserId.mockResolvedValue({ CustomerID: 5, UserID: 10 });
-      mockPaymentRepo.findMethodByCode.mockResolvedValue({ PaymentMethodID: 3, MethodCode: 'E_WALLET' });
-      mockPaymentRepo.findAppointmentById.mockResolvedValue({
-        AppointmentID: 300,
-        AppointmentCode: 'BKG-20261120-ABC123',
-        CustomerID: 5,
-        TotalAmount: 200000,
-        PaymentStatus: 'Prepaid_Pending',
-      });
-      mockPaymentRepo.createPaymentRequestViaSp.mockResolvedValue({
-        PaymentID: 88,
-        PaymentCode: 'PAY-12345',
-        CustomerID: 5,
-        AppointmentID: 300,
-        PaymentMethodID: 3,
-        Amount: 200000,
-        PaymentStatus: 'Pending',
-      });
-      mockGateway.buildPaymentUrl.mockReturnValue('https://sandbox.vnpayment.vn/pay?mock=1');
-
-      const result = await paymentService.createVnpayPaymentUrl(
-        { id: 10, role: 'customer' },
-        { appointment_id: 300 },
-        '127.0.0.1'
-      );
-
-      expect(result.payment.id).toBe(88);
-      expect(result.payment_url).toContain('sandbox.vnpayment.vn');
-      expect(mockPaymentRepo.createPaymentRequestViaSp).toHaveBeenCalled();
-    });
-
-    test('TC-7: handleVnpayCallback() xử lý thành công & đồng bộ trạng thái Appointment', async () => {
-      mockGateway.verifyCallback.mockReturnValue({
-        isValid: true,
-        txnRef: 'PAY-12345',
-        amount: 200000,
-        isSuccess: true,
-        transactionNo: '14009988',
-      });
-      mockPaymentRepo.processGatewayCallbackViaSp.mockResolvedValue({
-        PaymentID: 88,
-        PaymentCode: 'PAY-12345',
-        CustomerID: 5,
-        AppointmentID: 300,
-        PaymentMethodID: 3,
-        Amount: 200000,
-        PaymentStatus: 'Paid',
-      });
-      mockPaymentRepo.findAppointmentById.mockResolvedValue({
-        AppointmentID: 300,
-        PaymentTiming: 'Prepaid',
-      });
-
-      const result = await paymentService.handleVnpayCallback({ vnp_TxnRef: 'PAY-12345' });
-
-      expect(result.RspCode).toBe('00');
-      expect(result.isSuccess).toBe(true);
-      expect(mockPaymentRepo.syncAppointmentPaymentStatus).toHaveBeenCalledWith(300, 'Prepaid');
-    });
-
-    test('TC-8: handleVnpayCallback() trả RspCode 97 nếu chữ ký VNPAY không hợp lệ', async () => {
-      mockGateway.verifyCallback.mockReturnValue({ isValid: false, isSuccess: false });
-
-      const result = await paymentService.handleVnpayCallback({ vnp_TxnRef: 'FAKE' });
-
-      expect(result.RspCode).toBe('97');
-      expect(mockPaymentRepo.processGatewayCallbackViaSp).not.toHaveBeenCalled();
-    });
-
-    test('TC-9: confirmCashPayment() xác nhận thu tiền mặt và cập nhật Appointment sang Paid', async () => {
+    test('TC-6: confirmCashPayment() xác nhận thu tiền mặt và cập nhật Appointment sang Paid', async () => {
       mockPaymentRepo.findPaymentById.mockResolvedValue({
         PaymentID: 89,
         PaymentCode: 'PAY-CASH-1',
@@ -326,7 +251,7 @@ describe('[BKG-01..04] Unit Tests - Đặt lịch, Hủy/Đổi lịch & Thanh t
       expect(mockPaymentRepo.syncAppointmentPaymentStatus).toHaveBeenCalledWith(305, 'Postpaid');
     });
 
-    test('TC-10: createBooking() chặn khi chuyên viên không có ca làm việc / đang nghỉ phép hoặc thú cưng trùng lịch bàn giao', async () => {
+    test('TC-7: createBooking() chặn khi chuyên viên không có ca làm việc / đang nghỉ phép hoặc thú cưng trùng lịch bàn giao', async () => {
       const futureAt = dayjs().add(2, 'day').toISOString();
       mockBookingRepo.resolveCustomerByUserId.mockResolvedValue({ CustomerID: 5, UserID: 10 });
       mockBookingRepo.findPetById.mockResolvedValue({ PetID: 2, CustomerID: 5, PetName: 'Milo' });
@@ -339,6 +264,16 @@ describe('[BKG-01..04] Unit Tests - Đặt lịch, Hủy/Đổi lịch & Thanh t
         EmployeeType: 'Doctor',
       });
       mockBookingRepo.hasOverlappingPetAppointment.mockResolvedValue(false);
+      mockBookingRepo.hasOverlappingPetHandover.mockResolvedValue(true);
+
+      await expect(
+        bookingService.createBooking(
+          { id: 10, role: 'customer' },
+          { pet_id: 2, service_id: 1, expert_id: 7, scheduled_at: futureAt }
+        )
+      ).rejects.toMatchObject({ statusCode: 409, errorCode: 'PET_HANDOVER_CONFLICT' });
+
+      mockBookingRepo.hasOverlappingPetHandover.mockResolvedValue(false);
       mockBookingRepo.hasOverlappingExpertAppointment.mockResolvedValue(false);
       mockBookingRepo.checkExpertScheduleAndLeave.mockResolvedValue({
         available: false,
@@ -351,102 +286,6 @@ describe('[BKG-01..04] Unit Tests - Đặt lịch, Hủy/Đổi lịch & Thanh t
           { pet_id: 2, service_id: 1, expert_id: 7, scheduled_at: futureAt }
         )
       ).rejects.toMatchObject({ statusCode: 409, errorCode: 'EXPERT_NOT_AVAILABLE' });
-    });
-
-    test('TC-11: createVnpayPaymentUrl() chặn lịch Prepaid_Pending đã hết hạn và chặn thanh toán trùng Paid', async () => {
-      mockPaymentRepo.resolveCustomerByUserId.mockResolvedValue({ CustomerID: 5, UserID: 10 });
-      mockPaymentRepo.findMethodByCode.mockResolvedValue({ PaymentMethodID: 3, MethodCode: 'E_WALLET' });
-      mockPaymentRepo.findAppointmentById.mockResolvedValue({
-        AppointmentID: 310,
-        AppointmentCode: 'BKG-EXPIRED',
-        CustomerID: 5,
-        AppointmentStatus: 'Pending',
-        PaymentTiming: 'Prepaid',
-        PaymentStatus: 'Prepaid_Pending',
-        PaymentExpiresAt: dayjs().subtract(5, 'minute').toDate(),
-        TotalAmount: 200000,
-      });
-
-      await expect(
-        paymentService.createVnpayPaymentUrl({ id: 10, role: 'customer' }, { appointment_id: 310 })
-      ).rejects.toMatchObject({ statusCode: 400, errorCode: 'PAYMENT_EXPIRED' });
-
-      mockPaymentRepo.findAppointmentById.mockResolvedValue(null);
-      mockPaymentRepo.findOrderById.mockResolvedValue({
-        OrderID: 410,
-        OrderCode: 'ORD-410',
-        CustomerID: 5,
-        TotalAmount: 350000,
-        OrderStatus: 'Confirmed',
-      });
-      mockPaymentRepo.hasSuccessfulPaymentForTarget.mockResolvedValue(true);
-
-      await expect(
-        paymentService.createVnpayPaymentUrl({ id: 10, role: 'customer' }, { order_id: 410 })
-      ).rejects.toMatchObject({ statusCode: 409, errorCode: 'ALREADY_PAID' });
-    });
-
-    test('TC-12: handleVnpayCallback() dùng mã xác định khi thiếu transactionNo và gửi cảnh báo khi trùng thanh toán', async () => {
-      mockGateway.verifyCallback.mockReturnValue({
-        isValid: true,
-        txnRef: 'PAY-DUP-1',
-        amount: 200000,
-        isSuccess: true,
-        responseCode: '00',
-        transactionNo: '',
-      });
-      mockPaymentRepo.processGatewayCallbackViaSp.mockResolvedValue({
-        ProcessingResult: 'DuplicatePaymentNeedsReconciliation',
-        IsDuplicatePayment: true,
-        PaymentID: 99,
-        PaymentCode: 'PAY-DUP-1',
-        CustomerID: 5,
-        AppointmentID: 300,
-        PaymentMethodID: 3,
-        Amount: 200000,
-        PaymentStatus: 'Duplicate',
-      });
-
-      const res = await paymentService.handleVnpayCallback({ vnp_TxnRef: 'PAY-DUP-1' });
-      expect(mockPaymentRepo.processGatewayCallbackViaSp).toHaveBeenCalledWith(
-        expect.objectContaining({
-          gatewayTransactionCode: 'VNP-PAY-DUP-1-00',
-        })
-      );
-      expect(res.isDuplicate).toBe(true);
-      expect(mockNotificationRepo.createNotification).toHaveBeenCalledWith(
-        expect.objectContaining({
-          user_id: 1,
-          type: 'duplicate_payment_reconciliation',
-        })
-      );
-      expect(mockPaymentRepo.syncAppointmentPaymentStatus).not.toHaveBeenCalled();
-    });
-
-    test('TC-13: BookingExpiryJob tự động hủy các lịch Prepaid_Pending quá hạn và hủy Payment Pending liên quan', async () => {
-      const mockQueryRunner = {
-        connect: jest.fn(),
-        startTransaction: jest.fn(),
-        commitTransaction: jest.fn(),
-        rollbackTransaction: jest.fn(),
-        release: jest.fn(),
-        isTransactionActive: true,
-        query: jest
-          .fn()
-          .mockResolvedValueOnce([{ lock_status: 0 }])
-          .mockResolvedValueOnce([{ AppointmentID: 501, AppointmentCode: 'BKG-501' }])
-          .mockResolvedValueOnce([])
-          .mockResolvedValueOnce([])
-          .mockResolvedValueOnce([]),
-      };
-      const fakeDataSource = {
-        isInitialized: true,
-        createQueryRunner: jest.fn(() => mockQueryRunner),
-      };
-
-      const jobRes = await processExpiredPrepaidBookings(fakeDataSource);
-      expect(jobRes.cancelledCount).toBe(1);
-      expect(mockQueryRunner.commitTransaction).toHaveBeenCalled();
     });
   });
 });

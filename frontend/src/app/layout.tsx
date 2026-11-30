@@ -59,7 +59,7 @@ export default function RootLayout({
         />
         <link
           rel="preload"
-          href="/assets/aistudio/cute_dog_transparent.webp"
+          href="/assets/aistudio/hero_4pets_spa.webp"
           as="image"
           type="image/webp"
           fetchPriority="high"
@@ -99,8 +99,8 @@ export default function RootLayout({
               <ClientVisualEffects />
             </Suspense>
             <DevRoleSwitcher />
-            <Toaster richColors position="top-right" duration={2500} />
           </div>
+          <Toaster richColors position="top-right" duration={2500} />
         </AppProviders>
       </body>
     </html>

@@ -1,21 +1,26 @@
 import React from 'react';
 import { Edit3 } from 'lucide-react';
-import { Language } from '@/types';
+import { Language, UserAccount } from '@/types';
 import { Checkbox } from '@/components/ui/checkbox';
+import { ShopVoucherPicker } from '@/components/shop/shared/ShopVoucherPicker';
 import { ServiceEntity, resolveServicePaymentTiming } from '@/data/servicesData';
 import {
   calculateServiceEndTime,
   formatBookingPhoneOnBlur,
   formatIsoDateForDisplay,
   getPetTypeLabel,
-  getPreferredContactLabel,
 } from '@/data/serviceBookingData';
 import { ServiceBookingDraft } from '@/hooks/booking/useServiceBookingWizard';
+import type { WizardMultiServicePlan } from '@/hooks/booking/bookingWizardPricing';
+import type { CustomerViolationAssessment } from '@/data/receptionist/types';
+import { CustomerViolationStatusCard } from '../shared/CustomerViolationStatusCard';
+import { useLiveClinicSettings } from '@/hooks/portal/useLiveClinicSettings';
 
 interface Step3ReviewConfirmProps {
   lang: Language;
   formState: ServiceBookingDraft;
   selectedService: ServiceEntity;
+  multiServicePlan?: WizardMultiServicePlan;
   estimatedPriceDisplay: string;
   submitError: string | null;
   errorTextColor: string;
@@ -28,12 +33,19 @@ interface Step3ReviewConfirmProps {
   ) => void;
   isPostpaidLocked?: boolean;
   postpaidLockReason?: string | null;
+  violationAssessment?: CustomerViolationAssessment;
+  currentUser?: UserAccount | null;
+  customerPhone?: string;
+  appliedVoucherCode?: string;
+  voucherDiscountAmount?: number;
+  onBehalfOfCustomer?: boolean;
 }
 
 export const Step3ReviewConfirm = ({
   lang,
   formState,
   selectedService,
+  multiServicePlan,
   estimatedPriceDisplay,
   submitError,
   errorTextColor,
@@ -43,11 +55,20 @@ export const Step3ReviewConfirm = ({
   onUpdateField,
   isPostpaidLocked = false,
   postpaidLockReason = null,
+  violationAssessment,
+  currentUser = null,
+  customerPhone = '',
+  appliedVoucherCode = '',
+  voucherDiscountAmount = 0,
+  onBehalfOfCustomer = false,
 }: Step3ReviewConfirmProps) => {
   const isVi = lang === 'vi';
+  const { policies, payment, transferPreviewExample } = useLiveClinicSettings();
+  const refundPct = Math.max(0, 100 - policies.lateCancelFeePct);
   const paymentTiming =
     formState.paymentTiming || resolveServicePaymentTiming(selectedService);
-  const durationMinutes = selectedService.durationMinutes || 45;
+  const durationMinutes =
+    multiServicePlan?.totalDurationMinutes || selectedService.durationMinutes || 45;
   const endTime = formState.timeSlot
     ? calculateServiceEndTime(formState.timeSlot, durationMinutes)
     : '';
@@ -107,7 +128,10 @@ export const Step3ReviewConfirm = ({
                 {isVi ? 'Dịch vụ' : 'Service'}
               </span>
               <span className="font-bold text-base" style={{ color: 'var(--text)' }}>
-                {selectedService.name[lang]} ({selectedService.duration[lang]})
+                {multiServicePlan && multiServicePlan.services.length > 1
+                  ? multiServicePlan.services.map((s) => s.name[lang]).join(' + ')
+                  : selectedService.name[lang]}{' '}
+                ({durationMinutes} {isVi ? 'phút' : 'mins'})
               </span>
             </div>
 
@@ -124,6 +148,13 @@ export const Step3ReviewConfirm = ({
               >
                 {estimatedPriceDisplay}
               </span>
+              {multiServicePlan && multiServicePlan.preferredStaffSurcharge > 0 && (
+                <span className="block text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                  {isVi
+                    ? `Đã gồm +10% phụ phí chọn đích danh (+${multiServicePlan.preferredStaffSurcharge.toLocaleString('vi-VN')}₫)`
+                    : `Includes +10% preferred staff fee (+${multiServicePlan.preferredStaffSurcharge.toLocaleString('vi-VN')}₫)`}
+                </span>
+              )}
             </div>
 
             <div>
@@ -151,7 +182,7 @@ export const Step3ReviewConfirm = ({
                   <div className="text-sm font-extrabold mt-0.5" style={{ color: 'var(--primary)' }}>
                     {formState.timeSlot} – {endTime}
                     <span className="ml-1 text-xs font-normal" style={{ color: 'var(--text-muted)' }}>
-                      ({selectedService.duration[lang]})
+                      ({durationMinutes} {isVi ? 'phút' : 'mins'})
                     </span>
                   </div>
                 )}
@@ -178,18 +209,27 @@ export const Step3ReviewConfirm = ({
               >
                 {isVi ? 'Chọn hình thức thanh toán *' : 'Choose payment option *'}
               </span>
-              {isPostpaidLocked && postpaidLockReason && (
-                <div
-                  data-testid="postpaid-locked-banner"
-                  className="p-3 rounded-xl border text-xs font-semibold"
-                  style={{
-                    backgroundColor: 'rgba(244, 63, 94, 0.08)',
-                    borderColor: 'rgba(244, 63, 94, 0.35)',
-                    color: errorTextColor,
-                  }}
-                >
-                  {postpaidLockReason}
-                </div>
+              {violationAssessment ? (
+                <CustomerViolationStatusCard
+                  lang={lang}
+                  assessment={violationAssessment}
+                  compact
+                />
+              ) : (
+                isPostpaidLocked &&
+                postpaidLockReason && (
+                  <div
+                    data-testid="postpaid-locked-banner"
+                    className="p-3 rounded-xl border text-xs font-semibold"
+                    style={{
+                      backgroundColor: 'rgba(244, 63, 94, 0.08)',
+                      borderColor: 'rgba(244, 63, 94, 0.35)',
+                      color: errorTextColor,
+                    }}
+                  >
+                    {postpaidLockReason}
+                  </div>
+                )
               )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <button
@@ -277,8 +317,8 @@ export const Step3ReviewConfirm = ({
                   </div>
                   <span className="text-xs font-medium mt-1" style={{ color: 'var(--text-muted)' }}>
                     {isVi
-                      ? 'Thanh toán trước qua VNPAY QR hoặc Chuyển khoản (Hoàn 100% nếu hủy).'
-                      : 'Prepay via VNPAY or Bank Transfer (100% refund if cancelled).'}
+                      ? `Giữ chỗ ${policies.prepaidHoldMinutes} phút qua PayOS QR / Chuyển khoản (Hủy ≥ ${policies.lateCancelThresholdHours}h hoàn 100%; hủy < ${policies.lateCancelThresholdHours}h giữ ${policies.lateCancelFeePct}%, hoàn ${refundPct}%).`
+                      : `${policies.prepaidHoldMinutes}-min hold via PayOS QR / Bank Transfer (100% refund ≥ ${policies.lateCancelThresholdHours}h; ${policies.lateCancelFeePct}% retention / ${refundPct}% refund < ${policies.lateCancelThresholdHours}h).`}
                   </span>
                 </button>
               </div>
@@ -304,20 +344,30 @@ export const Step3ReviewConfirm = ({
               </span>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 {([
-                  {
-                    id: 'vnpay',
-                    vi: 'VNPAY QR (Xác nhận ngay)',
-                    en: 'VNPAY QR (Instant)',
-                  },
-                  {
-                    id: 'bank',
-                    vi: 'Chuyển khoản ngân hàng 24/7',
-                    en: '24/7 Bank Transfer',
-                  },
-                ] as const).map((pm) => {
+                  ...(payment.payosQrEnabled
+                    ? [
+                        {
+                          id: 'vnpay' as const,
+                          vi: 'PayOS QR (Xác nhận ngay)',
+                          en: 'PayOS QR (Instant)',
+                        },
+                      ]
+                    : []),
+                  ...(payment.bankTransferEnabled
+                    ? [
+                        {
+                          id: 'bank' as const,
+                          vi: 'Chuyển khoản ngân hàng',
+                          en: 'Bank Transfer',
+                        },
+                      ]
+                    : []),
+                ]).map((pm) => {
                   const selected =
                     (formState.paymentMethod === 'counter'
-                      ? 'vnpay'
+                      ? payment.payosQrEnabled
+                        ? 'vnpay'
+                        : 'bank'
                       : formState.paymentMethod) === pm.id;
                   return (
                     <button
@@ -336,8 +386,42 @@ export const Step3ReviewConfirm = ({
                   );
                 })}
               </div>
+
+              <div
+                className="p-3 rounded-xl border text-[11px] space-y-0.5"
+                style={{
+                  backgroundColor: 'var(--bg)',
+                  borderColor: 'var(--border)',
+                  color: 'var(--text-muted)',
+                }}
+              >
+                <div className="font-bold" style={{ color: 'var(--text)' }}>
+                  {payment.bankName} · STK: {payment.accountNumber}
+                </div>
+                <div>
+                  {isVi ? 'Chủ TK' : 'Account Holder'}:{' '}
+                  <strong style={{ color: 'var(--text)' }}>{payment.accountHolder}</strong> ·{' '}
+                  {isVi ? 'Nội dung mẫu' : 'Ref'}:{' '}
+                  <code className="font-bold">{transferPreviewExample}</code>
+                </div>
+              </div>
             </div>
           )}
+
+          {/* Bộ chọn & áp dụng Voucher dịch vụ / đền bù PA2 15% (BR-VCH-01, BR-VCH-06) */}
+          <ShopVoucherPicker
+            lang={lang}
+            scope="service"
+            subtotal={multiServicePlan?.grandTotal ?? 0}
+            appliedCouponCode={appliedVoucherCode || null}
+            discountAmount={voucherDiscountAmount}
+            currentUser={currentUser}
+            customerPhone={customerPhone || formState.phoneDigits}
+            onBehalfOfCustomer={onBehalfOfCustomer}
+            errorTextColor={errorTextColor}
+            onApplyCoupon={(code) => onUpdateField('voucherCode', code)}
+            onRemoveCoupon={() => onUpdateField('voucherCode', '')}
+          />
         </div>
 
         <div className="p-5 space-y-3" style={{ borderColor: 'var(--border)' }}>
@@ -361,7 +445,7 @@ export const Step3ReviewConfirm = ({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
-            <div>
+            <div className="sm:col-span-2">
               <span
                 className="block text-xs font-bold"
                 style={{ color: 'var(--text-muted)' }}
@@ -373,18 +457,6 @@ export const Step3ReviewConfirm = ({
                 style={{ color: 'var(--text)' }}
               >
                 {formState.fullName} · {formatBookingPhoneOnBlur(formState.phoneDigits)}
-              </span>
-            </div>
-
-            <div>
-              <span
-                className="block text-xs font-bold"
-                style={{ color: 'var(--text-muted)' }}
-              >
-                {isVi ? 'Liên hệ qua' : 'Preferred contact'}
-              </span>
-              <span className="font-bold text-base" style={{ color: 'var(--text)' }}>
-                {getPreferredContactLabel(formState.preferredContact, lang)}
               </span>
             </div>
 
@@ -536,8 +608,8 @@ export const Step3ReviewConfirm = ({
           </p>
           <p className="font-semibold" style={{ color: 'var(--text)' }}>
             {isVi
-              ? 'Chính sách thanh toán & hủy hẹn: Bạn có thể chọn thanh toán trước hoặc trả sau tại quầy. Hủy lịch hẹn miễn phí bất kỳ lúc nào trước giờ hẹn; các đơn thanh toán trước sẽ được hoàn trả 100% về phương thức ban đầu.'
-              : 'Policy: You can choose to prepay online or pay after at the counter. Free cancellation at any time before the appointment; prepaid bookings will be 100% refunded to the original method.'}
+              ? 'Chính sách thanh toán & hủy hẹn: Hủy trước giờ hẹn ≥ 3 giờ được miễn phí (hoàn 100% nếu đã thanh toán trước). Hủy muộn < 3 giờ sẽ giữ 30% phí (hoàn 70%) với đơn trả trước hoặc ghi nhận 1 lần vi phạm với đơn trả sau.'
+              : 'Payment & cancellation policy: Free cancellation ≥ 3 hours before the visit (100% refund if prepaid). Cancellations within 3 hours retain a 30% fee (70% refund) for prepaid bookings or record 1 policy strike for postpaid bookings.'}
           </p>
         </div>
       </div>

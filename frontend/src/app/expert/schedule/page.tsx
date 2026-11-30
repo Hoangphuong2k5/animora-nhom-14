@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   CalendarOff,
@@ -23,6 +23,11 @@ import {
   ShiftRequestKind,
 } from "@/types/expert.type";
 import { evaluateMonthlyLeaveQuota } from "@/utils/expertPolicy";
+import {
+  EXPERT_SYNC_EVENT,
+  readManagerCustomShiftsForExpert,
+} from "@/utils/clinicalSync";
+import type { ManagerCustomShift } from "@/components/admin/schedule/scheduleData";
 
 export default function ExpertSchedulePage() {
   const {
@@ -63,8 +68,25 @@ export default function ExpertSchedulePage() {
 
   const [showRequestModal, setShowRequestModal] = useState(false);
   const [selectedAppt, setSelectedAppt] = useState<ExpertAppointment | null>(null);
+  const [managerCustomShifts, setManagerCustomShifts] = useState<
+    ManagerCustomShift[]
+  >([]);
   const { openMedicalModal, openPrescriptionWizard } =
     useExpertAppointmentNavigation(selectedAppt);
+
+  useEffect(() => {
+    const syncCustomShifts = () => {
+      setManagerCustomShifts(readManagerCustomShiftsForExpert(profile.id));
+    };
+    const timerId = window.setTimeout(syncCustomShifts, 0);
+    window.addEventListener(EXPERT_SYNC_EVENT, syncCustomShifts);
+    window.addEventListener("storage", syncCustomShifts);
+    return () => {
+      window.clearTimeout(timerId);
+      window.removeEventListener(EXPERT_SYNC_EVENT, syncCustomShifts);
+      window.removeEventListener("storage", syncCustomShifts);
+    };
+  }, [profile.id]);
 
   const leaveQuota = useMemo(
     () =>
@@ -103,7 +125,7 @@ export default function ExpertSchedulePage() {
             </span>
           </div>
           <p className="text-xs text-zinc-500 mt-0.5">
-            Lịch làm việc cố định Thứ 2 – Thứ 7 (08:00–17:00, nghỉ trưa cố định 12:00–13:00). Gửi đơn xin nghỉ phép thường (chỉ áp dụng cho ngày chưa có khách đặt lịch).
+            Lịch làm việc cố định Thứ 2 – Thứ 7 (08:00–17:00, nghỉ trưa cố định 12:00–13:00). Gửi đơn xin nghỉ phép thường trước tối thiểu 2 ngày (chỉ chặn khi có lịch chọn đích danh +10%; lịch tự gán tự chuyển khi Quản lý duyệt).
           </p>
         </div>
 
@@ -233,12 +255,12 @@ export default function ExpertSchedulePage() {
           )}
         </div>
 
-        {/* Quy tắc lịch làm việc cố định & Nghỉ phép (Animora v1.4 - Mục 4.1) */}
+        {/* Quy tắc lịch làm việc cố định & Nghỉ phép (Animora v1.5 - Mục 5.1 & 5.3) */}
         <div className="p-4 rounded-3xl border border-zinc-200/80 dark:border-border bg-white/80 dark:bg-card/80 backdrop-blur-md space-y-2.5 text-xs">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 font-heading font-extrabold text-sm text-zinc-900 dark:text-foreground">
               <Clock className="w-4 h-4 text-[#6B1F2E] dark:text-[#FF7F6B]" />
-              <span>Khung Giờ Làm Việc &amp; Quy Tắc Nghỉ Phép</span>
+              <span>Khung Giờ Làm Việc &amp; Quy Tắc Nghỉ Phép (v1.5)</span>
             </div>
             <span className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-zinc-100 dark:bg-muted text-zinc-700 dark:text-foreground/80">
               T2 – T7 • 08:00 – 17:00
@@ -255,13 +277,13 @@ export default function ExpertSchedulePage() {
             <div className="p-2 rounded-xl bg-zinc-50 dark:bg-muted/50 border border-zinc-200/60 dark:border-border">
               <div className="text-[10px] text-zinc-500">Nghỉ phép thường</div>
               <div className="font-extrabold text-zinc-900 dark:text-foreground">
-                Ngày chưa có khách đặt
+                Báo trước ≥ 2 ngày • Chặn lịch đích danh (+10%)
               </div>
             </div>
           </div>
 
           <p className="text-[11px] text-zinc-500 dark:text-muted-foreground leading-relaxed">
-            <strong>Nghỉ phép thường:</strong> Chỉ được gửi đơn xin nghỉ khi ngày đó chưa có khách đặt lịch cho bạn; khi Quản lý duyệt, slot sẽ khóa ngay. Nếu phát sinh việc đột xuất vào ngày đã có khách đặt, vui lòng báo Quản lý xử lý theo quy trình <strong>Nghỉ đột xuất</strong>.
+            <strong>Nghỉ phép thường:</strong> Gửi trước tối thiểu 2 ngày. Hệ thống chỉ chặn nếu ngày đó đã có khách <strong>chọn đích danh bạn (+10%)</strong>; các lịch hệ thống tự gán vẫn được gửi đơn và tự động điều phối sang đồng nghiệp khi Quản lý duyệt. Khi Quản lý tạo <strong>Ca bổ sung cao điểm</strong> hoặc <strong>Khóa slot tạm</strong>, lịch sẽ đồng bộ trực tiếp lên lưới tuần này.
           </p>
         </div>
       </div>
@@ -291,6 +313,7 @@ export default function ExpertSchedulePage() {
         appointments={store.appointments}
         shifts={store.shifts}
         shiftRequests={store.shiftRequests}
+        managerCustomShifts={managerCustomShifts}
         pets={allPets}
         services={allServices}
         conflictsByDate={conflictsByDate}

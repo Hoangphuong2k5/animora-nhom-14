@@ -4,21 +4,42 @@ import ApiError from '../utils/ApiError.js';
 import { ROLES, USER_STATUS, toAppRoleName, toAppAccountStatus } from '../utils/constants.js';
 
 /**
- * Chuẩn hóa profile trả về cho client
+ * Chuẩn hóa profile trả về cho client (Khách hàng & các vai trò)
  */
 const formatProfileResponse = (user) => {
   if (!user) return null;
   const { password_hash, PasswordHash, ...rest } = user;
   const name = user.fullName || user.full_name || '';
+  const roleCode = user.role_code || user.role || 'KH';
+
   return {
     ...rest,
-    id: user.id ?? user.UserID,
-    email: user.email ?? user.Email,
-    phone: user.phone ?? user.PhoneNumber ?? null,
-    role: user.role || toAppRoleName(user.dbRole),
-    status: user.status || toAppAccountStatus(user.AccountStatus),
+    id: user.id ?? user.user_id ?? user.UserID,
+    user_id: user.id ?? user.user_id ?? user.UserID,
+    user_code: user.user_code || null,
+    email: user.email ?? user.Email ?? null,
+    phone: user.phone ?? user.phone_number ?? user.PhoneNumber ?? null,
+    phone_number: user.phone ?? user.phone_number ?? user.PhoneNumber ?? null,
+    role: roleCode,
+    role_code: roleCode,
+    role_name: user.role_name || (roleCode === 'KH' ? 'Khách hàng' : roleCode),
+    status: user.status || user.account_status || 'ACTIVE',
+    account_status: user.status || user.account_status || 'ACTIVE',
     fullName: name,
     full_name: name,
+    avatar: user.avatar_url || user.avatar || null,
+    avatar_url: user.avatar_url || user.avatar || null,
+
+    // Thông tin mở rộng cho Khách hàng (dbo.customers)
+    customer_id: user.customer_id ?? null,
+    date_of_birth: user.date_of_birth || null,
+    dateOfBirth: user.date_of_birth || null,
+    gender: user.gender || null,
+    default_address: user.default_address || null,
+    defaultAddress: user.default_address || null,
+    is_postpaid_locked: Boolean(user.is_postpaid_locked),
+    postpaid_lock_reason: user.postpaid_lock_reason || null,
+    is_walk_in: Boolean(user.is_walk_in),
   };
 };
 
@@ -27,14 +48,37 @@ const formatProfileResponse = (user) => {
  */
 const formatAddressResponse = (address) => {
   if (!address) return null;
+  const addressId = address.id ?? address.address_id ?? address.CustomerAddressID;
+  const customerId = address.customer_id ?? address.CustomerID;
+  const receiverName = address.receiverName ?? address.receiver_name ?? address.recipient_name ?? '';
+  const phone = address.phone ?? address.recipient_phone ?? address.RecipientPhoneNumber ?? '';
+  const streetAddress = address.streetAddress ?? address.street_address ?? address.address_line ?? '';
+  const province = address.city ?? address.province ?? address.Province ?? '';
+  const isDefault = address.isDefault !== undefined ? Boolean(address.isDefault) : Boolean(address.is_default);
+
   return {
-    ...address,
-    receiverName: address.receiverName ?? address.receiver_name ?? '',
-    receiver_name: address.receiver_name ?? address.receiverName ?? '',
-    streetAddress: address.streetAddress ?? address.street_address ?? '',
-    street_address: address.street_address ?? address.streetAddress ?? '',
-    isDefault: address.isDefault !== undefined ? address.isDefault : Boolean(address.is_default),
-    is_default: address.is_default !== undefined ? address.is_default : Boolean(address.isDefault),
+    id: Number(addressId),
+    address_id: Number(addressId),
+    customer_id: Number(customerId),
+    address_label: address.address_label ?? address.addressLabel ?? null,
+    addressLabel: address.address_label ?? address.addressLabel ?? null,
+    receiver_name: receiverName,
+    receiverName,
+    recipient_name: receiverName,
+    recipient_phone: phone,
+    phone,
+    address_line: streetAddress,
+    streetAddress,
+    street_address: streetAddress,
+    ward: address.ward || null,
+    district: address.district || null,
+    province,
+    city: province,
+    is_default: isDefault,
+    isDefault,
+    is_active: address.is_active !== undefined ? Boolean(address.is_active) : true,
+    created_at: address.created_at,
+    updated_at: address.updated_at,
   };
 };
 
@@ -62,8 +106,20 @@ const updateProfile = async (userId, payload) => {
   const allowedUpdates = {};
   const fullName = payload.fullName !== undefined ? payload.fullName : payload.full_name;
   if (fullName !== undefined) allowedUpdates.full_name = fullName;
-  if (payload.phone !== undefined) allowedUpdates.phone = payload.phone;
-  if (payload.avatar !== undefined) allowedUpdates.avatar = payload.avatar;
+
+  const phone = payload.phone !== undefined ? payload.phone : payload.phone_number;
+  if (phone !== undefined) allowedUpdates.phone = phone;
+
+  const avatar = payload.avatar !== undefined ? payload.avatar : payload.avatar_url;
+  if (avatar !== undefined) allowedUpdates.avatar = avatar;
+
+  const dateOfBirth = payload.dateOfBirth !== undefined ? payload.dateOfBirth : payload.date_of_birth;
+  if (dateOfBirth !== undefined) allowedUpdates.date_of_birth = dateOfBirth;
+
+  if (payload.gender !== undefined) allowedUpdates.gender = payload.gender;
+
+  const defaultAddress = payload.defaultAddress !== undefined ? payload.defaultAddress : payload.default_address;
+  if (defaultAddress !== undefined) allowedUpdates.default_address = defaultAddress;
 
   const updatedUser = await userRepository.updateProfile(userId, allowedUpdates);
   return formatProfileResponse(updatedUser);

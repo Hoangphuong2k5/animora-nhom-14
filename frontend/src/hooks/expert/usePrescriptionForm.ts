@@ -22,13 +22,15 @@ export function usePrescriptionForm(
   initialAppointmentOrInit?: ExpertAppointment | UsePrescriptionFormInit | null,
   onSuccess?: () => void
 ) {
-  const { profile, allPets, allOwners, store, addPrescription } = useExpert();
+  const { profile, scopedPets, allPets, allOwners, store, addPrescription } = useExpert();
 
-  // Resolve initial appointment & petId from either ExpertAppointment or UsePrescriptionFormInit
+  // Resolve initial appointment & petId strictly scoped to the logged-in doctor by default
   const resolvedInit = useMemo(() => {
+    const defaultPetId =
+      store.appointments[0]?.petId || scopedPets[0]?.id || allPets[0]?.id || "";
     if (!initialAppointmentOrInit) {
       return {
-        petId: store.appointments[0]?.petId || allPets[0]?.id || "",
+        petId: defaultPetId,
         appointmentId: "",
       };
     }
@@ -45,20 +47,30 @@ export function usePrescriptionForm(
     const queryPetId =
       initialAppointmentOrInit.petId ||
       matchedAppt?.petId ||
-      store.appointments[0]?.petId ||
-      allPets[0]?.id ||
-      "";
+      defaultPetId;
     return {
       petId: queryPetId,
       appointmentId: matchedAppt ? matchedAppt.id : "",
     };
-  }, [initialAppointmentOrInit, store.appointments, allPets]);
+  }, [initialAppointmentOrInit, store.appointments, scopedPets, allPets]);
 
-  const [manualPetId, setManualPetId] = useState<string | null>(null);
-  const [manualApptId, setManualApptId] = useState<string | null>(null);
+  const [manualPetSelection, setManualPetSelection] = useState<{
+    expertId: string;
+    petId: string;
+  } | null>(null);
+  const [manualApptSelection, setManualApptSelection] = useState<{
+    expertId: string;
+    apptId: string;
+  } | null>(null);
 
-  const selectedPetId = manualPetId ?? resolvedInit.petId;
-  const selectedApptId = manualApptId ?? resolvedInit.appointmentId;
+  const selectedPetId =
+    manualPetSelection && manualPetSelection.expertId === profile.id
+      ? manualPetSelection.petId
+      : resolvedInit.petId;
+  const selectedApptId =
+    manualApptSelection && manualApptSelection.expertId === profile.id
+      ? manualApptSelection.apptId
+      : resolvedInit.appointmentId;
 
   const pet = allPets.find((p) => p.id === selectedPetId);
   const owner = pet ? allOwners.find((o) => o.id === pet.ownerId) : null;
@@ -122,21 +134,21 @@ export function usePrescriptionForm(
   const [loading, setLoading] = useState(false);
 
   const handleSelectPet = (newPetId: string) => {
-    setManualPetId(newPetId);
+    setManualPetSelection({ expertId: profile.id, petId: newPetId });
     if (selectedApptId) {
       const currentAppt = store.appointments.find((a) => a.id === selectedApptId);
       if (currentAppt && currentAppt.petId !== newPetId) {
-        setManualApptId("");
+        setManualApptSelection({ expertId: profile.id, apptId: "" });
       }
     }
   };
 
   const handleSelectAppt = (newApptId: string) => {
-    setManualApptId(newApptId);
+    setManualApptSelection({ expertId: profile.id, apptId: newApptId });
     if (newApptId) {
       const matched = store.appointments.find((a) => a.id === newApptId);
       if (matched && matched.petId !== selectedPetId) {
-        setManualPetId(matched.petId);
+        setManualPetSelection({ expertId: profile.id, petId: matched.petId });
       }
     }
   };
@@ -213,7 +225,7 @@ export function usePrescriptionForm(
         instruction: defaultInstruction,
       },
     ]);
-    toast.success(`Đã thêm "${med.name}" vào tờ đơn thuốc ℞`);
+    toast.success(`Đã thêm "${med.name}" vào tờ đơn thuốc`);
   };
 
   const handleRemoveLine = (idx: number) => {

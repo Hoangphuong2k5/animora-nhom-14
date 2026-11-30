@@ -149,7 +149,7 @@ export default function SupplierProfilePage() {
           </div>
           <div className="space-y-1.5">
             <label className="font-semibold text-foreground/80 block">
-              Email nhận đơn PO
+              Email nhận đơn hàng
             </label>
             <input
               type="email"

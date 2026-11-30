@@ -22,6 +22,8 @@ import {
   createCareRecordFromBooking,
   buildRebookUrl,
   parseMyBookingsUrl,
+  isBookingEligibleForReview,
+  splitBookingsForReviews,
 } from './bookingHistoryUtils';
 import { createSeededServiceBookings, getTimeSlotsForDate } from '@/data/serviceBookingData';
 import { initialPets } from '@/data/mockData';
@@ -129,8 +131,8 @@ test('past tab only holds finalized bookings; overdue unfinished bookings stay i
   assert.equal(getBookingTabCategory(base, now), 'upcoming');
   assert.equal(isOverdueBooking(base, now), true);
   const overduePolicy = getBookingModificationPolicy(base, now);
-  assert.equal(overduePolicy.canReschedule, true);
-  assert.equal(overduePolicy.canCancel, true);
+  assert.equal(overduePolicy.canReschedule, false);
+  assert.equal(overduePolicy.canCancel, false);
   assert.equal(overduePolicy.reason, 'overdue');
   assert.equal(overduePolicy.feePercent, 0);
 
@@ -177,10 +179,14 @@ test('getCancellationOutcome computes fee and refund for postpaid and prepaid-pa
   assert.equal(full.refundAmount, price);
   assert.equal(full.feeAmount, 0);
 
-  // 2h before, postpaid -> free cancellation (0 VND; violation tracked in violationOps)
+  // 2h before (< 3h), postpaid -> 0 VND + 1 violation & online reschedule locked (v1.5)
   const now2h = new Date(2026, 10, 20, 8, 0, 0);
+  const under3hPolicy = getBookingModificationPolicy(base, now2h);
+  assert.equal(under3hPolicy.canReschedule, false);
+  assert.equal(under3hPolicy.canCancel, true);
   const feeDue = getCancellationOutcome(base, now2h);
-  assert.equal(feeDue.kind, 'free');
+  assert.equal(feeDue.kind, 'postpaid_violation');
+  assert.equal(feeDue.addsViolation, true);
   assert.equal(feeDue.feeAmount, 0);
   assert.equal(feeDue.refundAmount, 0);
 
@@ -472,4 +478,62 @@ test('getTimeSlotsForDate detects overlapping duration intervals and ignores exp
   assert.equal(slot09?.disabled, true);
   assert.equal(slot10?.disabled, true); // overlaps 09:00-10:30
   assert.equal(slot14?.disabled, false); // expired prepaid_pending released
+});
+
+test('parseMyBookingsUrl parses ?tab=reviews and splitBookingsForReviews separates pending vs reviewed completed bookings', () => {
+  const withReviewsTab = parseMyBookingsUrl('/lich-hen', '?tab=reviews');
+  assert.equal(withReviewsTab.isMyBookingsRoute, true);
+  assert.equal(withReviewsTab.initialTab, 'reviews');
+
+  const sample: Booking[] = [
+    {
+      id: 'bk-rev-1',
+      code: 'DL-2026-0101',
+      service: 'Khám tổng quát',
+      petType: 'Chó',
+      date: '2026-11-10',
+      fullName: 'Test User',
+      phone: '0901234567',
+      status: 'Hoàn thành',
+      createdAt: '2026-11-01T00:00:00Z',
+    },
+    {
+      id: 'bk-rev-2',
+      code: 'DL-2026-0102',
+      service: 'Spa & tắm',
+      petType: 'Mèo',
+      date: '2026-11-12',
+      fullName: 'Test User',
+      phone: '0901234567',
+      status: 'Hoàn thành',
+      review: {
+        rating: 5,
+        serviceRating: 5,
+        staffRole: 'care_staff',
+        comment: 'Bé rất thích!',
+        createdAt: '2026-11-12T10:00:00Z',
+      },
+      createdAt: '2026-11-01T00:00:00Z',
+    },
+    {
+      id: 'bk-rev-3',
+      code: 'DL-2026-0103',
+      service: 'Khám tổng quát',
+      petType: 'Chó',
+      date: '2026-11-20',
+      fullName: 'Test User',
+      phone: '0901234567',
+      status: 'Đã hủy',
+      createdAt: '2026-11-01T00:00:00Z',
+    },
+  ];
+
+  assert.equal(isBookingEligibleForReview(sample[0]), true);
+  assert.equal(isBookingEligibleForReview(sample[2]), false);
+
+  const split = splitBookingsForReviews(sample);
+  assert.equal(split.pending.length, 1);
+  assert.equal(split.pending[0].code, 'DL-2026-0101');
+  assert.equal(split.reviewed.length, 1);
+  assert.equal(split.reviewed[0].code, 'DL-2026-0102');
 });

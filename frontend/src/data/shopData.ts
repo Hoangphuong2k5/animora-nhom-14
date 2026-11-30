@@ -1,5 +1,102 @@
 import { Product, ProductReview, ShopPetGroup, PetSpecies } from '@/types';
 
+const REMOVED_BIRD_PRODUCT_IDS = new Set(['prod-5', 'prod-13']);
+const REMOVED_BIRD_PRODUCT_KEYWORDS = [
+  'avian-gold',
+  'avian gold',
+  'seed-mix-parrot',
+  'calcium-cuttlebone',
+  'cho-chim',
+  'chim vet',
+  'chim cảnh',
+  'parrots and birds',
+  'block for birds',
+];
+
+/**
+ * SSOT bộ lọc loại bỏ hoàn toàn các sản phẩm dành cho chim/vẹt đã bị gỡ khỏi hệ thống
+ * (kể cả khi dữ liệu cũ vẫn còn lưu trong localStorage).
+ */
+export function isSupportedCatalogProduct(product: {
+  id: string;
+  slug?: string;
+  name?: string;
+  nameEn?: string;
+  brand?: string;
+  image?: string;
+}): boolean {
+  if (REMOVED_BIRD_PRODUCT_IDS.has(product.id)) return false;
+  const haystack = [
+    product.slug,
+    product.name,
+    product.nameEn,
+    product.brand,
+    product.image,
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+  return !REMOVED_BIRD_PRODUCT_KEYWORDS.some((kw) => haystack.includes(kw));
+}
+
+export function stripUnsupportedCatalogProducts<
+  T extends {
+    id: string;
+    slug?: string;
+    name?: string;
+    nameEn?: string;
+    brand?: string;
+    image?: string;
+  },
+>(products: T[]): T[] {
+  return products.filter(isSupportedCatalogProduct);
+}
+
+/**
+ * Kiểm tra trạng thái hết hàng của sản phẩm theo tồn kho thực tế (`stock`)
+ * và dự phòng qua nhãn `out_of_stock` nếu chưa có trường `stock`.
+ */
+export function isProductOutOfStock(
+  product: Pick<Product, 'stock' | 'badges'>
+): boolean {
+  if (typeof product.stock === 'number') {
+    return product.stock <= 0;
+  }
+  return Boolean(product.badges?.includes('out_of_stock'));
+}
+
+/**
+ * SSOT bộ lọc sản phẩm bán công khai trên Cửa hàng (`/cua-hang`, Trang chủ, Tìm kiếm, Gợi ý Giỏ hàng).
+ * - Loại bỏ sản phẩm ngừng hỗ trợ, sản phẩm bị ẩn (`isHidden`), và sản phẩm hết hàng (`stock <= 0` / badge `out_of_stock`).
+ * - Thuốc kê đơn (`requiresPrescription` hoặc `category === 'medicine'`) chỉ quản lý ở Kho thuốc nội bộ
+ *   và chỉ được khách đặt mua lại từ đơn thuốc hợp lệ của Bác sĩ tại `/ho-so-thu-cung`.
+ */
+export function isPublicShopProduct(
+  product: Pick<
+    Product,
+    | 'id'
+    | 'slug'
+    | 'name'
+    | 'nameEn'
+    | 'brand'
+    | 'image'
+    | 'category'
+    | 'requiresPrescription'
+    | 'stock'
+    | 'badges'
+  > & { isHidden?: boolean }
+): boolean {
+  const inStock = (product.stock ?? 0) > 0 && !product.badges?.includes('out_of_stock');
+  return (
+    isSupportedCatalogProduct(product) &&
+    !product.isHidden &&
+    !product.requiresPrescription &&
+    product.category !== 'medicine' &&
+    inStock &&
+    !isProductOutOfStock(product)
+  );
+}
+
 export const SHOP_PRODUCTS: Product[] = [
   {
     id: 'prod-1',
@@ -173,49 +270,6 @@ export const SHOP_PRODUCTS: Product[] = [
       'Provide unlimited hay daily in a clean hay rack (comprising 80% of rabbit and guinea pig diets). Store in a cool, dry place.',
   },
   {
-    id: 'prod-5',
-    slug: 'ngu-coc-va-hat-trai-cay-avian-gold-800g',
-    name: 'Ngũ cốc và hạt trái cây Avian Gold cho chim vẹt (800g)',
-    nameEn: 'Avian Gold fruit & 22-seed blend for parrots and birds (800g)',
-    price: 135000,
-    oldPrice: 180000,
-    discountPercent: 25,
-    category: 'food',
-    petTypes: ['bird'],
-    brand: 'Avian Gold',
-    spec: 'Túi 800g',
-    specEn: '800g bag',
-    specOptions: [
-      { labelVi: 'Túi 400g', labelEn: '400g bag', price: 78000, oldPrice: 98000 },
-      { labelVi: 'Túi 800g', labelEn: '800g bag', price: 135000, oldPrice: 180000 },
-    ],
-    image: '/assets/products/seed-mix-parrot.png',
-    images: [
-      '/assets/products/seed-mix-parrot.png',
-      '/assets/products/gallery-nutrition-detail.jpg',
-      '/assets/products/gallery-texture-closeup.jpg',
-      '/assets/products/gallery-package-box.jpg',
-    ],
-    badges: ['sale'],
-    stock: 19,
-    rating: 4.6,
-    reviewCount: 37,
-    createdAtOrder: 12,
-    recommendedAges: ['baby', 'adult'],
-    description:
-      'Hỗn hợp 22 loại hạt nguyên cám, kê vàng, hạt lanh và trái cây nhiệt đới sấy dẻo giúp vẹt Cockatiel, Lovebird và Yến Phụng căng tràn năng lượng và lên màu lông óng ả.',
-    descriptionEn:
-      'Nutrient-dense blend of 22 whole grains, golden millet, flaxseed, and dehydrated tropical fruits for vibrant plumage and daily vitality.',
-    ingredientsVi:
-      'Kê vàng, kê đỏ, yến mạch bóc vỏ, hạt lanh, hạt rum, hạt bí xanh, táo sấy, đu đủ sấy, cà rốt sấy lạnh, men bia, canxi hữu cơ và khoáng vi lượng.',
-    ingredientsEn:
-      'Yellow millet, red millet, hulled oats, flaxseed, safflower seed, pumpkin seed, dried apple, papaya, freeze-dried carrot, brewer yeast, organic calcium.',
-    usageVi:
-      'Cho ăn 15g–30g mỗi ngày tùy kích thước chim. Thổi sạch vỏ trấu trong cóng ăn mỗi sáng và bổ sung thêm nước ấm sạch.',
-    usageEn:
-      'Feed 15g–30g daily depending on bird size. Remove empty seed hulls from the feeder each morning and provide fresh water.',
-  },
-  {
     id: 'prod-6',
     slug: 'sua-tam-thao-moc-yen-mach-botanica-spa-500ml',
     name: 'Sữa tắm thảo mộc yến mạch và oải hương Botanica Spa (500ml)',
@@ -304,7 +358,7 @@ export const SHOP_PRODUCTS: Product[] = [
     nameEn: 'VetBio Care 6B CFU digestive probiotic powder (30 sachets)',
     price: 215000,
     category: 'care',
-    petTypes: ['dog', 'cat', 'rabbit_rodent', 'bird'],
+    petTypes: ['dog', 'cat', 'rabbit_rodent'],
     brand: 'VetBio Care',
     spec: 'Hộp 30 gói x 2g',
     specEn: '30 sachets x 2g',
@@ -333,9 +387,9 @@ export const SHOP_PRODUCTS: Product[] = [
     ingredientsEn:
       'Enterococcus faecium, Lactobacillus acidophilus, Bifidobacterium animalis, Saccharomyces boulardii (total ≥ 6 x 10^9 CFU/sachet), Chicory root Inulin, Zinc gluconate.',
     usageVi:
-      'Pha vào nước uống ấm (<37°C) hoặc rắc trộn đều vào thức ăn: Thú nhỏ & chim 1/2 gói/ngày; Chó mèo <10kg 1 gói/ngày; Chó >10kg 2 gói/ngày.',
+      'Pha vào nước uống ấm (<37°C) hoặc rắc trộn đều vào thức ăn: Thú nhỏ (Thỏ, Chuột cảnh) 1/2 gói/ngày; Chó mèo <10kg 1 gói/ngày; Chó >10kg 2 gói/ngày.',
     usageEn:
-      'Mix with lukewarm water (<37°C) or sprinkle over food: Small pets & birds 1/2 sachet/day; Dogs & cats <10kg 1 sachet/day; Dogs >10kg 2 sachets/day.',
+      'Mix with lukewarm water (<37°C) or sprinkle over food: Small pets (Rabbits, Rodents) 1/2 sachet/day; Dogs & cats <10kg 1 sachet/day; Dogs >10kg 2 sachets/day.',
   },
   {
     id: 'prod-9',
@@ -501,46 +555,6 @@ export const SHOP_PRODUCTS: Product[] = [
       'Place on a flat cage floor or mount to cage bars. Wipe the cork track weekly with a slightly damp cloth.',
   },
   {
-    id: 'prod-13',
-    slug: 'da-mai-mo-bo-sung-canxi-va-khoang-cho-chim-vet',
-    name: 'Đá mài mỏ bổ sung canxi và khoáng biển cho chim vẹt',
-    nameEn: 'Cuttlebone & ocean mineral beak-conditioning block for birds',
-    price: 85000,
-    category: 'toys',
-    petTypes: ['bird'],
-    brand: 'Avian Gold',
-    spec: 'Viên 120g kèm thanh đậu',
-    specEn: '120g block with perch mount',
-    specOptions: [
-      { labelVi: '1 viên 120g', labelEn: 'Single 120g block', price: 85000 },
-      { labelVi: 'Bộ 2 viên tiết kiệm', labelEn: 'Twin pack (2x120g)', price: 155000 },
-    ],
-    image: '/assets/products/calcium-cuttlebone.png',
-    images: [
-      '/assets/products/calcium-cuttlebone.png',
-      '/assets/products/gallery-nutrition-detail.jpg',
-      '/assets/products/gallery-package-box.jpg',
-    ],
-    badges: [],
-    stock: 36,
-    rating: 4.7,
-    reviewCount: 14,
-    createdAtOrder: 4,
-    recommendedAges: ['baby', 'adult', 'senior'],
-    description:
-      'Mai mực tự nhiên kết hợp khoáng biển và hạt trái cây ép giúp vẹt và chim cảnh tự mài gọn mỏ, đồng thời bổ sung canxi sinh học giúp khung xương và vỏ trứng cứng cáp.',
-    descriptionEn:
-      'Natural cuttlebone fused with ocean minerals and fruit granules to keep beaks trim while supplying bio-available calcium.',
-    ingredientsVi:
-      'Mai mực biển tự nhiên khử muối (75%), vỏ hàu nghiền mịn, khoáng hồng Himalaya, chiết xuất cam ngọt và Vitamin D3.',
-    ingredientsEn:
-      'Desalted natural cuttlebone (75%), pulverized oyster shell, Himalayan pink mineral salt, sweet orange extract, Vitamin D3.',
-    usageVi:
-      'Cài cố định vào nan lồng ngay cạnh cầu đậu chính để chim dễ dàng gặm mài mỏ mỗi ngày.',
-    usageEn:
-      'Securely clip onto cage bars next to the main perch for daily beak conditioning.',
-  },
-  {
     id: 'prod-14',
     slug: 'bo-bat-doi-gom-su-khang-khuan-kem-ke-go-tre-nghieng-15-do',
     name: 'Bộ bát đôi gốm sứ kháng khuẩn kèm kệ gỗ tre nghiêng 15 độ',
@@ -628,7 +642,7 @@ export const SHOP_PRODUCTS: Product[] = [
     nameEn: 'Solar-spectrum UVB 5.0 + UVA basking lamp for turtles & reptiles',
     price: 265000,
     category: 'accessories',
-    petTypes: ['fish_reptile'],
+    petTypes: ['rabbit_rodent'],
     brand: 'TerraSun',
     spec: 'Bộ chao kẹp + Bóng 50W',
     specEn: 'Clamp dome + 50W bulb',
@@ -1147,7 +1161,6 @@ export const SHOP_BRANDS = [
   'NutriPet Organic',
   'Animora Royal',
   'Meadow Pure',
-  'Avian Gold',
   'Botanica Spa',
   'Norse Vital',
   'VetBio Care',
@@ -1173,12 +1186,8 @@ export function mapSpeciesToShopPetGroup(species: PetSpecies): ShopPetGroup {
     case 'Mèo':
       return 'cat';
     case 'Thỏ':
-    case 'Hamster':
+    case 'Chuột':
       return 'rabbit_rodent';
-    case 'Chim':
-      return 'bird';
-    case 'Bò sát':
-      return 'fish_reptile';
     default:
       return 'dog';
   }

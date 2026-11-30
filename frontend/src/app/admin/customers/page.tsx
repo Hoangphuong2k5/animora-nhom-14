@@ -19,5 +19,5 @@ export type {
 };
 
 export default function Page() {
-  return <AdminCustomersPage />;
+  return <AdminCustomersPage mode="admin" />;
 }

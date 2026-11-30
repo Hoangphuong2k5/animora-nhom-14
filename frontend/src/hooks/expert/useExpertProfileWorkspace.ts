@@ -3,7 +3,6 @@ import { usePathname, useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { useExpert } from "@/components/expert/ExpertProvider";
 import { useExpertT } from "@/components/expert/expertI18n";
-import { CertificateModalMode } from "@/components/expert/profile/CertificateModal";
 import {
   normalizeVietnameseSentenceTitle,
   resolveYearsOfExperience,
@@ -16,7 +15,6 @@ import {
   stripExpertPrefix,
 } from "@/data/expertPortalData";
 import { ExpertCertificate } from "@/types/expert.type";
-import { pushManagerNotification } from "@/utils/clinicalSync";
 
 export type ProfileWorkspaceTab = "info" | "certificates" | "security";
 
@@ -88,8 +86,6 @@ export function useExpertProfileWorkspace() {
   const [pendingNavHref, setPendingNavHref] = useState<string | null>(null);
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
   const [certModalOpen, setCertModalOpen] = useState(false);
-  const [certModalMode, setCertModalMode] =
-    useState<CertificateModalMode>("add");
   const [selectedCert, setSelectedCert] = useState<ExpertCertificate | null>(
     null
   );
@@ -124,26 +120,16 @@ export function useExpertProfileWorkspace() {
     const enrichedExisting = profile.certificates.map((c) => {
       const matchedSeed = seedCerts.find((s) => s.id === c.id);
       return {
-        ...matchedSeed,
-        ...c,
+        id: c.id,
         name: normalizeVietnameseSentenceTitle(c.name),
-        status: c.status || matchedSeed?.status || "approved",
+        issuer: c.issuer,
+        year: c.year,
         scanUrl: c.scanUrl || matchedSeed?.scanUrl,
-        rejectReason: c.rejectReason ?? matchedSeed?.rejectReason,
       };
     });
     const missingSeedCerts = seedCerts.filter((s) => !currentIds.has(s.id));
     return [...enrichedExisting, ...missingSeedCerts];
   }, [profile.id, profile.certificates]);
-
-  const rejectedCertsCount = useMemo(
-    () => displayCertificates.filter((c) => c.status === "rejected").length,
-    [displayCertificates]
-  );
-  const pendingCertsCount = useMemo(
-    () => displayCertificates.filter((c) => c.status === "pending").length,
-    [displayCertificates]
-  );
 
   const isDirty = useMemo(() => {
     const cleanCurrentName = stripExpertPrefix(pureFullName).trim();
@@ -279,47 +265,6 @@ export function useExpertProfileWorkspace() {
     setAvatarPreview(null);
   };
 
-  const handleSubmitCertificate = (
-    certData: Omit<ExpertCertificate, "id" | "status" | "rejectReason">,
-    existingId?: string
-  ) => {
-    if (existingId) {
-      const updatedList = displayCertificates.map((c) =>
-        c.id === existingId
-          ? {
-              ...c,
-              ...certData,
-              status: "pending" as const,
-              rejectReason: undefined,
-            }
-          : c
-      );
-      updateProfile({ certificates: updatedList }, { silent: true });
-      pushManagerNotification({
-        type: "certificate",
-        title: "Yêu cầu duyệt lại chứng chỉ",
-        desc: `${profile.fullName} đã cập nhật và gửi lại "${certData.name}" (${certData.issuer} • ${certData.year}).`,
-        href: "/manager/staff?tab=directory",
-      });
-    } else {
-      const newCert: ExpertCertificate = {
-        id: `cert-${Date.now()}`,
-        ...certData,
-        status: "pending",
-      };
-      updateProfile(
-        { certificates: [...displayCertificates, newCert] },
-        { silent: true }
-      );
-      pushManagerNotification({
-        type: "certificate",
-        title: "Bằng cấp / chứng chỉ mới chờ duyệt",
-        desc: `${profile.fullName} đã gửi "${certData.name}" (${certData.issuer} • ${certData.year}).`,
-        href: "/manager/staff?tab=directory",
-      });
-    }
-  };
-
   const handleSaveProfile = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     setHasAttemptedSave(true);
@@ -408,22 +353,17 @@ export function useExpertProfileWorkspace() {
     avgRating,
     completedCasesCount,
     displayCertificates,
-    rejectedCertsCount,
-    pendingCertsCount,
     pendingNavHref,
     setPendingNavHref,
     avatarPreview,
     setAvatarPreview,
     certModalOpen,
     setCertModalOpen,
-    certModalMode,
-    setCertModalMode,
     selectedCert,
     setSelectedCert,
     handleResetUnsavedChanges,
     handleConfirmLeaveWithoutSaving,
     handleConfirmAvatar,
-    handleSubmitCertificate,
     handleSaveProfile,
   };
 }

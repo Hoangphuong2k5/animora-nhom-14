@@ -1,7 +1,17 @@
 import React from 'react';
-import { Clock, Heart, Mail, Phone, RefreshCw } from 'lucide-react';
+import {
+  Calendar,
+  Clock,
+  Mail,
+  PawPrint,
+  Phone,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+  Stethoscope,
+} from 'lucide-react';
 import { Language } from '@/types';
-import { CONTACT_INFO } from '@/constants/contact.constant';
+import { useLiveClinicSettings } from '@/hooks/portal/useLiveClinicSettings';
 import { ServiceEntity } from '@/data/servicesData';
 import {
   calculateServiceEndTime,
@@ -9,213 +19,331 @@ import {
   getPetTypeLabel,
 } from '@/data/serviceBookingData';
 import { ServiceBookingDraft } from '@/hooks/booking/useServiceBookingWizard';
+import type { WizardMultiServicePlan } from '@/hooks/booking/bookingWizardPricing';
 import { ServiceIcon } from '../shared/ServiceIcon';
 
 interface BookingSummarySidebarProps {
   lang: Language;
   selectedService: ServiceEntity;
+  multiServicePlan?: WizardMultiServicePlan;
   formState: ServiceBookingDraft;
   estimatedPriceDisplay: string;
+  appliedVoucherCode?: string;
+  voucherDiscountAmount?: number;
 }
 
 export const BookingSummarySidebar = ({
   lang,
   selectedService,
+  multiServicePlan,
   formState,
   estimatedPriceDisplay,
+  appliedVoucherCode = '',
+  voucherDiscountAmount = 0,
 }: BookingSummarySidebarProps) => {
   const isVi = lang === 'vi';
-  const durationMinutes = selectedService.durationMinutes || 45;
+  const { clinic, policies, phoneHref, mailtoHref } = useLiveClinicSettings();
+  const durationMinutes =
+    multiServicePlan?.totalDurationMinutes || selectedService.durationMinutes || 45;
+  const serviceList =
+    multiServicePlan && multiServicePlan.services.length > 0
+      ? multiServicePlan.services
+      : [selectedService];
+  const endTime = formState.timeSlot
+    ? calculateServiceEndTime(formState.timeSlot, durationMinutes)
+    : '';
 
   return (
     <aside
       data-testid="booking-summary-sidebar"
-      className="w-full min-[960px]:w-[38%] min-[960px]:sticky space-y-5"
-      style={{ top: 'calc(var(--nav-h) + 24px)' }}
+      className="w-full min-[960px]:w-[38%] min-[960px]:sticky space-y-4"
+      style={{ top: 'calc(var(--nav-h) + 20px)' }}
     >
       <div
-        className="rounded-[24px] border p-6 sm:p-7 space-y-5"
+        className="rounded-[24px] border overflow-hidden"
         style={{
           backgroundColor: 'var(--surface)',
           borderColor: 'var(--border)',
           boxShadow: 'var(--shadow)',
         }}
       >
-        <div className="pb-4 border-b" style={{ borderColor: 'var(--border)' }}>
-          <h2
-            className="font-heading text-2xl font-extrabold"
-            style={{ color: 'var(--primary)' }}
-          >
-            {isVi ? 'Tóm tắt lịch hẹn' : 'Booking summary'}
-          </h2>
-        </div>
-
-        <div className="flex items-start gap-3.5">
-          <div
-            className="w-12 h-12 rounded-2xl flex items-center justify-center shrink-0"
+        {/* Ticket Header Strip */}
+        <div
+          className="px-5 sm:px-6 py-4 flex items-center justify-between gap-3"
+          style={{
+            backgroundColor: 'var(--primary)',
+            color: 'var(--on-primary)',
+          }}
+        >
+          <div>
+            <span className="block text-[10.5px] font-bold uppercase tracking-[0.14em] opacity-80">
+              {isVi ? 'PHIẾU LỊCH HẸN ANIMORA' : 'ANIMORA APPOINTMENT'}
+            </span>
+            <h2 className="font-heading text-lg font-extrabold leading-tight">
+              {isVi ? 'Tóm tắt lịch hẹn' : 'Booking summary'}
+            </h2>
+          </div>
+          <span
+            className="px-3 py-1 rounded-full text-xs font-extrabold inline-flex items-center gap-1 shrink-0 tabular-nums"
             style={{
-              backgroundColor: 'var(--primary)',
+              backgroundColor: 'rgba(255,255,255,0.16)',
               color: 'var(--on-primary)',
             }}
           >
-            <ServiceIcon type={selectedService.icon} className="w-6 h-6" />
-          </div>
-          <div className="min-w-0">
-            <span
-              className="block text-xs font-bold uppercase tracking-wider"
-              style={{ color: 'var(--text-muted)' }}
-            >
-              {isVi ? 'Dịch vụ đã chọn' : 'Selected service'}
+            <Clock className="w-3.5 h-3.5" />
+            <span>
+              {durationMinutes} {isVi ? 'phút' : 'min'}
             </span>
-            <h3
-              data-testid="summary-service-name"
-              className="font-heading text-xl font-bold leading-snug"
-              style={{ color: 'var(--text)' }}
-            >
-              {selectedService.name[lang]}
-            </h3>
-            <span
-              className="text-xs font-semibold flex items-center gap-1 mt-0.5"
-              style={{ color: 'var(--text-muted)' }}
-            >
-              <Clock className="w-3.5 h-3.5" style={{ color: 'var(--coral)' }} />
-              {selectedService.duration[lang]}
-            </span>
-          </div>
+          </span>
         </div>
 
-        <div
-          className="space-y-3 pt-4 border-t text-sm"
-          style={{ borderColor: 'var(--border)' }}
-        >
-          <div className="flex items-start justify-between gap-3">
-            <span style={{ color: 'var(--text-muted)' }}>
-              {isVi ? 'Thú cưng:' : 'Pet:'}
-            </span>
+        <div className="p-5 sm:p-6 space-y-4">
+          {/* Selected Services List */}
+          <div className="space-y-2.5">
             <span
-              data-testid="summary-pet-info"
-              className="font-bold text-right"
-              style={{ color: 'var(--text)' }}
+              className="block text-[11px] font-extrabold uppercase tracking-wider"
+              style={{ color: 'var(--text-muted)' }}
             >
-              {formState.petName || getPetTypeLabel(formState.petType, lang)}
+              {isVi
+                ? `Dịch vụ đã chọn (${serviceList.length})`
+                : `Selected services (${serviceList.length})`}
             </span>
+
+            <div className="space-y-2">
+              {serviceList.map((srv, idx) => (
+                <div
+                  key={srv.slug}
+                  className="flex items-center gap-3 p-2.5 rounded-2xl border"
+                  style={{
+                    backgroundColor: 'var(--bg)',
+                    borderColor: 'var(--border)',
+                  }}
+                >
+                  <div
+                    className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
+                    style={{
+                      backgroundColor:
+                        idx === 0 ? 'var(--primary)' : 'var(--surface-2)',
+                      color: idx === 0 ? 'var(--on-primary)' : 'var(--primary)',
+                    }}
+                  >
+                    <ServiceIcon type={srv.icon} className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <h3
+                      data-testid={idx === 0 ? 'summary-service-name' : undefined}
+                      className="font-heading text-sm font-bold leading-snug truncate"
+                      style={{ color: 'var(--text)' }}
+                    >
+                      {srv.name[lang]}
+                    </h3>
+                    <span
+                      className="text-[11px] font-medium"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      {srv.duration[lang]}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
 
-          <div className="flex items-start justify-between gap-3">
-            <span style={{ color: 'var(--text-muted)' }}>
-              {isVi ? 'Ngày & giờ:' : 'Date & time:'}
-            </span>
-            <div
-              data-testid="summary-datetime"
-              className="font-bold text-right tabular-nums"
-              style={{ color: 'var(--text)' }}
-            >
-              <div>{formatIsoDateForDisplay(formState.date, lang)}</div>
-              {formState.timeSlot && (
-                <div
-                  className="text-xs font-extrabold mt-0.5"
-                  style={{ color: 'var(--primary)' }}
-                >
-                  {formState.timeSlot} – {calculateServiceEndTime(formState.timeSlot, durationMinutes)}
-                  <span
-                    className="block text-[11px] font-normal"
+          {/* Core Appointment Metadata */}
+          <div
+            className="space-y-2.5 pt-3.5 border-t text-xs sm:text-[13px]"
+            style={{ borderColor: 'var(--border)' }}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <span
+                className="inline-flex items-center gap-1.5 shrink-0"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                <PawPrint className="w-3.5 h-3.5" style={{ color: 'var(--coral)' }} />
+                <span>{isVi ? 'Thú cưng' : 'Pet'}</span>
+              </span>
+              <span
+                data-testid="summary-pet-info"
+                className="font-bold text-right"
+                style={{ color: 'var(--text)' }}
+              >
+                {formState.petName || getPetTypeLabel(formState.petType, lang)}
+              </span>
+            </div>
+
+            <div className="flex items-start justify-between gap-3">
+              <span
+                className="inline-flex items-center gap-1.5 shrink-0"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                <Calendar className="w-3.5 h-3.5" style={{ color: 'var(--coral)' }} />
+                <span>{isVi ? 'Ngày & giờ' : 'Date & time'}</span>
+              </span>
+              <div
+                data-testid="summary-datetime"
+                className="font-bold text-right tabular-nums"
+                style={{ color: 'var(--text)' }}
+              >
+                <div>{formatIsoDateForDisplay(formState.date, lang)}</div>
+                {formState.timeSlot ? (
+                  <div
+                    className="text-xs font-extrabold mt-0.5"
+                    style={{ color: 'var(--primary)' }}
+                  >
+                    {formState.timeSlot} – {endTime}
+                  </div>
+                ) : (
+                  <div
+                    className="text-[11px] font-medium italic mt-0.5"
                     style={{ color: 'var(--text-muted)' }}
                   >
-                    {selectedService.duration[lang]}
+                    {isVi ? 'Chưa chọn khung giờ' : 'Select a time slot'}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-start justify-between gap-3">
+              <span
+                className="inline-flex items-center gap-1.5 shrink-0"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                <Stethoscope className="w-3.5 h-3.5" style={{ color: 'var(--coral)' }} />
+                <span>{isVi ? 'Chuyên viên' : 'Specialist'}</span>
+              </span>
+              <span
+                data-testid="summary-specialist"
+                className="font-bold text-right"
+                style={{ color: 'var(--text)' }}
+              >
+                {formState.isPreferredStaff && formState.doctorName ? (
+                  <>
+                    <span>{formState.doctorName}</span>
+                    <span className="block text-[10.5px] font-bold text-amber-600 dark:text-amber-300">
+                      {isVi ? 'Chọn đích danh (+10%)' : 'Preferred (+10%)'}
+                    </span>
+                  </>
+                ) : (
+                  <span className="inline-flex items-center gap-1">
+                    <Sparkles className="w-3 h-3" style={{ color: 'var(--primary)' }} />
+                    <span>{isVi ? 'Tự phân công (0₫)' : 'Auto-assign (0₫)'}</span>
+                  </span>
+                )}
+              </span>
+            </div>
+          </div>
+
+          {/* Transparent Pricing Block */}
+          <div
+            className="rounded-2xl p-4 space-y-1.5 border"
+            style={{
+              backgroundColor: 'var(--surface-2)',
+              borderColor: 'var(--border)',
+            }}
+          >
+            {multiServicePlan && multiServicePlan.preferredStaffSurcharge > 0 && (
+              <div
+                className="space-y-1 pb-2 mb-1.5 border-b text-xs"
+                style={{ borderColor: 'var(--border)' }}
+              >
+                <div className="flex items-center justify-between">
+                  <span style={{ color: 'var(--text-muted)' }}>
+                    {isVi ? 'Tạm tính dịch vụ' : 'Services subtotal'}
+                  </span>
+                  <span className="font-bold tabular-nums" style={{ color: 'var(--text)' }}>
+                    {multiServicePlan.baseSubtotal.toLocaleString('vi-VN')}đ
                   </span>
                 </div>
-              )}
+                <div className="flex items-center justify-between text-amber-700 dark:text-amber-300">
+                  <span>{isVi ? 'Phụ phí đích danh (+10%)' : 'Preferred staff (+10%)'}</span>
+                  <span className="font-bold tabular-nums">
+                    +{multiServicePlan.preferredStaffSurcharge.toLocaleString('vi-VN')}đ
+                  </span>
+                </div>
+              </div>
+            )}
+            {appliedVoucherCode && voucherDiscountAmount > 0 && (
+              <div
+                className="flex items-center justify-between text-xs pb-1.5 text-emerald-700 dark:text-emerald-400 font-bold"
+              >
+                <span>
+                  {isVi
+                    ? `Voucher (${appliedVoucherCode})`
+                    : `Voucher (${appliedVoucherCode})`}
+                </span>
+                <span className="tabular-nums">
+                  -{voucherDiscountAmount.toLocaleString('vi-VN')}đ
+                </span>
+              </div>
+            )}
+            <div className="flex items-baseline justify-between gap-2">
+              <span
+                className="text-xs font-extrabold uppercase tracking-wider"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                {isVi ? 'Chi phí dự kiến' : 'Estimated total'}
+              </span>
+              <span
+                data-testid="summary-estimated-price"
+                className="font-heading text-xl sm:text-2xl font-extrabold tabular-nums"
+                style={{ color: 'var(--primary)' }}
+              >
+                {estimatedPriceDisplay}
+              </span>
+            </div>
+            <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+              {isVi
+                ? 'Giá cuối cùng xác nhận theo cân nặng thực tế của bé tại quầy.'
+                : "Final price is confirmed by your pet's actual weight at check-in."}
+            </p>
+          </div>
+
+          {/* Compact Policy & Support Strip */}
+          <div
+            className="pt-3 border-t space-y-2 text-xs"
+            style={{ borderColor: 'var(--border)' }}
+          >
+            <div className="flex items-center gap-2 font-semibold" style={{ color: 'var(--text)' }}>
+              <RefreshCw className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--primary)' }} />
+              <span>
+                {isVi
+                  ? `Đổi / hủy miễn phí trước giờ hẹn ≥ ${policies.lateCancelThresholdHours} giờ`
+                  : `Free reschedule or cancel ≥ ${policies.lateCancelThresholdHours}h before visit`}
+              </span>
+            </div>
+            <div className="flex items-center gap-2 font-semibold" style={{ color: 'var(--text)' }}>
+              <ShieldCheck className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--primary)' }} />
+              <span>
+                {isVi
+                  ? 'Hồ sơ y tế & nhắc tiêm đồng bộ tự động'
+                  : 'Medical records & vaccine reminders auto-synced'}
+              </span>
+            </div>
+
+            <div
+              className="pt-2 flex flex-wrap items-center justify-between gap-2 text-[11.5px] font-bold"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              <a
+                href={phoneHref}
+                className="inline-flex items-center gap-1.5 hover:underline"
+                style={{ color: 'var(--primary)' }}
+              >
+                <Phone className="w-3.5 h-3.5" style={{ color: 'var(--coral)' }} />
+                <span>{clinic.hotline}</span>
+              </a>
+              <a
+                href={mailtoHref}
+                className="inline-flex items-center gap-1.5 hover:underline truncate"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                <Mail className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--coral)' }} />
+                <span className="truncate">{clinic.supportEmail}</span>
+              </a>
             </div>
           </div>
         </div>
-
-        <div
-          className="rounded-2xl p-4 space-y-1.5"
-          style={{ backgroundColor: 'var(--surface-2)' }}
-        >
-          <div className="flex items-baseline justify-between gap-2">
-            <span
-              className="text-xs font-bold uppercase tracking-wider"
-              style={{ color: 'var(--text-muted)' }}
-            >
-              {isVi ? 'Chi phí dự kiến' : 'Estimated price'}
-            </span>
-            <span
-              data-testid="summary-estimated-price"
-              className="font-heading text-2xl font-extrabold tabular-nums"
-              style={{ color: 'var(--primary)' }}
-            >
-              {estimatedPriceDisplay}
-            </span>
-          </div>
-          <p className="text-xs leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-            {isVi
-              ? 'Giá cuối cùng phụ thuộc cân nặng và tình trạng của bé'
-              : "Final price depends on your pet's weight and condition"}
-          </p>
-        </div>
-
-        <div
-          className="rounded-2xl border p-4 space-y-2.5"
-          style={{
-            backgroundColor: 'var(--bg)',
-            borderColor: 'var(--border)',
-          }}
-        >
-          <span className="block text-sm font-bold" style={{ color: 'var(--primary)' }}>
-            {isVi ? 'Cần hỗ trợ?' : 'Need help?'}
-          </span>
-          <div className="space-y-1.5 text-sm">
-            <a
-              href={CONTACT_INFO.phoneHref}
-              className="flex items-center gap-2 font-bold hover:underline focus-visible:outline-2 focus-visible:outline-[#FF7F6B] rounded"
-              style={{ color: 'var(--text)' }}
-            >
-              <Phone className="w-4 h-4 shrink-0" style={{ color: 'var(--coral)' }} />
-              <span>
-                {isVi
-                  ? `Gọi: ${CONTACT_INFO.phoneDisplay}`
-                  : `Call: ${CONTACT_INFO.phoneDisplay}`}
-              </span>
-            </a>
-            <a
-              href={`mailto:${CONTACT_INFO.email}`}
-              className="flex items-center gap-2 font-bold hover:underline break-all focus-visible:outline-2 focus-visible:outline-[#FF7F6B] rounded"
-              style={{ color: 'var(--text)' }}
-            >
-              <Mail className="w-4 h-4 shrink-0" style={{ color: 'var(--coral)' }} />
-              <span>{CONTACT_INFO.email}</span>
-            </a>
-          </div>
-        </div>
-
-        <ul
-          className="space-y-2.5 pt-2 text-sm font-semibold"
-          style={{ color: 'var(--text)' }}
-        >
-          <li className="flex items-center gap-2.5">
-            <Clock className="w-4 h-4 shrink-0" style={{ color: 'var(--primary)' }} />
-            <span>
-              {isVi ? 'Xác nhận lịch nhanh' : 'Fast appointment confirmation'}
-            </span>
-          </li>
-          <li className="flex items-center gap-2.5">
-            <RefreshCw className="w-4 h-4 shrink-0" style={{ color: 'var(--primary)' }} />
-            <span>
-              {isVi
-                ? 'Đổi lịch miễn phí trước 24 giờ'
-                : 'Free rescheduling up to 24h in advance'}
-            </span>
-          </li>
-          <li className="flex items-center gap-2.5">
-            <Heart className="w-4 h-4 shrink-0" style={{ color: 'var(--primary)' }} />
-            <span>
-              {isVi ? 'Đội ngũ yêu thú cưng' : 'Dedicated pet-loving team'}
-            </span>
-          </li>
-        </ul>
       </div>
     </aside>
   );
 };
-

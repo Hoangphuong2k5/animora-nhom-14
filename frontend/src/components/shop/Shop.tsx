@@ -3,12 +3,13 @@
 import React, { useState } from 'react';
 import { ArrowRight, PawPrint } from 'lucide-react';
 import { Product, ProductCategory, Language } from '@/types';
+import { isPublicShopProduct } from '@/data/shopData';
 import { ProductCard } from './ShopPage';
 
 interface ShopProps {
   lang: Language;
   products: Product[];
-  onAddToCart: (product: Product, quantity?: number, selectedSpec?: string) => void;
+  onAddToCart: (product: Product, quantity?: number, selectedSpec?: string) => boolean | void;
   onBuyNow?: (product: Product, quantity?: number, selectedSpec?: string) => void;
   onOpenDetail?: (slug?: string) => void;
 }
@@ -26,13 +27,15 @@ export const Shop = ({
 
   const filteredProducts = products
     .filter((prod) => {
+      if (!isPublicShopProduct(prod)) return false;
       if (activeCategory === 'all') return true;
       return prod.category === activeCategory;
     })
     .slice(0, 8);
 
   const handleAdd = (product: Product) => {
-    onAddToCart(product, 1);
+    const added = onAddToCart(product, 1);
+    if (added === false) return;
     setAddedItemIds((prev) => ({ ...prev, [product.id]: true }));
     window.setTimeout(() => {
       setAddedItemIds((prev) => ({ ...prev, [product.id]: false }));
@@ -198,7 +201,6 @@ export const Shop = ({
                   { id: 'toys' as const, label: lang === 'vi' ? 'Đồ chơi' : 'Toys' },
                   { id: 'accessories' as const, label: lang === 'vi' ? 'Phụ kiện' : 'Accessories' },
                   { id: 'care' as const, label: lang === 'vi' ? 'Chăm sóc' : 'Care' },
-                  { id: 'medicine' as const, label: lang === 'vi' ? 'Thuốc kê đơn' : 'Rx Medicine' },
                 ].map((cat) => (
                   <button
                     key={cat.id}

@@ -2,10 +2,12 @@
 
 import React from "react";
 import {
+  ArrowRight,
   ArrowRightLeft,
   CheckCircle2,
   CreditCard,
   FileText,
+  PawPrint,
   Printer,
   Scale,
   Undo2,
@@ -24,9 +26,16 @@ import { formatDateTimeDdMmYyyy } from "@/utils/dateFormat";
 import { getWeightRangeLabel } from "@/data/serviceBookingData";
 import type { ExtendedBooking } from "@/components/shared/operations/bookings/bookingsTypesAndData";
 import type {
+  PetWeightValidationResult,
   ServiceInvoiceRecord,
   WeightPriceAdjustmentQuote,
 } from "@/data/receptionistOpsData";
+import { printServiceInvoiceReceipt } from "../audit/auditHelpers";
+
+export const INVOICE_QUICK_NOTE_OPTIONS = [
+  { value: "Thu tại quầy", label: "Thu tại quầy" },
+  { value: "Thu sau (sau khi hoàn thành dịch vụ)", label: "Thu sau" },
+] as const;
 
 export interface CounterActionModalsProps {
   // 1. Hoàn tác Không đến
@@ -42,6 +51,7 @@ export interface CounterActionModalsProps {
   weightSource: "vet_measured" | "counter_measured";
   weightDecisionReason: string;
   currentWeightQuote: WeightPriceAdjustmentQuote | null;
+  weightInputValidation?: PetWeightValidationResult | null;
   onChangeActualWeight: (val: string) => void;
   onChangeWeightSource: (val: "vet_measured" | "counter_measured") => void;
   onChangeWeightReason: (val: string) => void;
@@ -151,113 +161,212 @@ export function CounterActionModals(props: CounterActionModalsProps) {
           if (!open) props.onCloseWeightModal();
         }}
       >
-        <DialogContent className="sm:max-w-lg rounded-2xl">
-          <DialogHeader>
-            <DialogTitle className="text-base font-bold flex items-center gap-2">
-              <Scale className="w-5 h-5 text-purple-600" />
-              <span>Điều Chỉnh Giá Theo Cân Nặng Thực Tế</span>
-            </DialogTitle>
-            <DialogDescription className="text-xs">
-              Hệ thống tự động tính giá mới theo bảng giá và hạng cân. Lễ tân chỉ xác nhận theo ý
-              kiến khách hàng, tuyệt đối không nhập giá tay.
-            </DialogDescription>
-          </DialogHeader>
+        <DialogContent className="sm:max-w-[520px] p-0 overflow-hidden rounded-2xl gap-0">
+          <div className="p-5 pb-4 border-b border-zinc-100 dark:border-border">
+            <DialogHeader className="space-y-1 text-left">
+              <DialogTitle className="text-base font-extrabold flex items-center gap-2 text-zinc-900 dark:text-foreground">
+                <span className="w-8 h-8 rounded-xl bg-[#6B1F2E]/10 text-[#6B1F2E] dark:bg-[#FF7F6B]/15 dark:text-[#FF7F6B] inline-flex items-center justify-center shrink-0">
+                  <Scale className="w-4 h-4" />
+                </span>
+                <span>Cân Thực Tế &amp; Tính Lại Giá</span>
+              </DialogTitle>
+              <DialogDescription className="text-xs text-zinc-500">
+                Giá mới được hệ thống tự tính theo bảng giá hạng cân — không nhập giá tay.
+              </DialogDescription>
+            </DialogHeader>
+          </div>
 
           {props.weightModalTarget && (
-            <div className="space-y-4 text-xs">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="font-bold block mb-1">Nguồn số cân thực tế:</label>
-                  <select
-                    value={props.weightSource}
-                    onChange={(e) =>
-                      props.onChangeWeightSource(
-                        e.target.value as "vet_measured" | "counter_measured"
-                      )
-                    }
-                    className="w-full h-10 px-3 rounded-xl border border-zinc-200 dark:border-border bg-zinc-50 dark:bg-muted text-xs font-semibold"
-                  >
-                    <option value="vet_measured">Bác sĩ cân &amp; cập nhật</option>
-                    <option value="counter_measured">
-                      Cân thực tế tại quầy (Ca Spa/Tắm không có BS)
-                    </option>
-                  </select>
+            <div className="p-5 space-y-4 text-xs">
+              {/* Thông tin bé & khách đang cân */}
+              <div className="px-3.5 py-2.5 rounded-xl bg-zinc-50 dark:bg-muted/50 border border-zinc-200/80 dark:border-border flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <PawPrint className="w-4 h-4 text-[#6B1F2E] dark:text-[#FF7F6B] shrink-0" />
+                  <div className="min-w-0">
+                    <div className="font-extrabold text-zinc-900 dark:text-foreground truncate">
+                      Bé {props.weightModalTarget.petName || "cưng"} ({props.weightModalTarget.petType})
+                    </div>
+                    <div className="text-[11px] text-zinc-500 truncate">
+                      Khách: {props.weightModalTarget.fullName} • {props.weightModalTarget.code || props.weightModalTarget.id}
+                    </div>
+                  </div>
                 </div>
-
-                <div>
-                  <label className="font-bold block mb-1">Cân nặng thực tế (kg):</label>
-                  <input
-                    type="number"
-                    step="0.1"
-                    min="0.1"
-                    value={props.actualWeightInput}
-                    onChange={(e) => props.onChangeActualWeight(e.target.value)}
-                    className="w-full h-10 px-3 rounded-xl border border-zinc-200 dark:border-border bg-white dark:bg-muted text-xs font-extrabold"
-                  />
-                </div>
+                <span className="px-2 py-0.5 rounded-md bg-white dark:bg-card border border-zinc-200/80 dark:border-border text-[11px] font-bold text-zinc-600 dark:text-zinc-300 shrink-0">
+                  {props.weightModalTarget.paymentTiming === "prepaid"
+                    ? "Trả trước"
+                    : "Trả sau"}
+                </span>
               </div>
 
-              {props.currentWeightQuote && (
-                <div className="p-4 rounded-2xl bg-purple-500/5 border border-purple-500/25 space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-zinc-500">Dịch vụ:</span>
-                    <span className="font-bold">{props.currentWeightQuote.serviceName}</span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-zinc-500">Cân nặng &amp; Hạng cân:</span>
-                    <span className="font-bold">
-                      {props.currentWeightQuote.oldWeightKg}kg (
-                      {getWeightRangeLabel(props.currentWeightQuote.oldWeightRange, "vi")}) &rarr;{" "}
-                      <strong className="text-purple-700 dark:text-purple-300">
-                        {props.currentWeightQuote.newWeightKg}kg (
-                        {getWeightRangeLabel(props.currentWeightQuote.newWeightRange, "vi")})
+              {/* Ô nhập cân thực tế gọn có đơn vị kg & ràng buộc theo loài */}
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-1">
+                  <label className="text-[11px] font-bold uppercase tracking-wide text-zinc-500">
+                    Cân nặng thực tế
+                    {props.weightInputValidation && (
+                      <span className="ml-1.5 normal-case font-semibold text-[#6B1F2E] dark:text-[#FF7F6B]">
+                        ({props.weightInputValidation.bounds.species}:{" "}
+                        {props.weightInputValidation.bounds.minKg} –{" "}
+                        {props.weightInputValidation.bounds.maxKg} kg)
+                      </span>
+                    )}
+                  </label>
+                  {props.currentWeightQuote && (
+                    <span className="text-[11px] text-zinc-400">
+                      Lúc đặt khai:{" "}
+                      <strong className="text-zinc-600 dark:text-zinc-300">
+                        {props.currentWeightQuote.oldWeightKg} kg
                       </strong>
                     </span>
-                  </div>
-                  <div className="flex items-center justify-between pt-2 border-t border-purple-500/20">
-                    <span className="text-zinc-500">Giá hệ thống tự tính (Read-only):</span>
-                    <span className="text-sm font-extrabold text-[#6B1F2E] dark:text-[#FF7F6B]">
-                      {props.currentWeightQuote.oldPrice.toLocaleString("vi-VN")}đ &rarr;{" "}
-                      {props.currentWeightQuote.newPrice.toLocaleString("vi-VN")}đ
+                  )}
+                </div>
+                <div className="relative">
+                  <input
+                    type="number"
+                    step={props.weightInputValidation?.bounds.stepKg ?? 0.1}
+                    min={props.weightInputValidation?.bounds.minKg ?? 0.05}
+                    max={props.weightInputValidation?.bounds.maxKg ?? 60}
+                    value={props.actualWeightInput}
+                    onChange={(e) => props.onChangeActualWeight(e.target.value)}
+                    placeholder="Nhập cân nặng..."
+                    className={`w-full h-11 pl-3.5 pr-12 rounded-xl! border bg-white dark:bg-background text-base font-extrabold font-mono text-zinc-900 dark:text-foreground focus:outline-none focus:ring-2 ${
+                      props.weightInputValidation &&
+                      !props.weightInputValidation.valid
+                        ? "border-rose-500 focus:ring-rose-500/25 focus:border-rose-500"
+                        : "border-zinc-300 dark:border-border focus:ring-[#6B1F2E]/25 focus:border-[#6B1F2E]"
+                    }`}
+                  />
+                  <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-extrabold text-zinc-400 pointer-events-none">
+                    kg
+                  </span>
+                </div>
+                {props.weightInputValidation &&
+                  !props.weightInputValidation.valid &&
+                  props.weightInputValidation.error && (
+                    <p className="text-[11px] font-bold text-rose-600 dark:text-rose-400">
+                      {props.weightInputValidation.error}
+                    </p>
+                  )}
+              </div>
+
+              {/* Thẻ đối chiếu Trước → Sau trực quan */}
+              {props.currentWeightQuote && (
+                <div className="p-3.5 rounded-2xl bg-zinc-50/90 dark:bg-muted/40 border border-zinc-200/90 dark:border-border space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-zinc-800 dark:text-foreground truncate">
+                      {props.currentWeightQuote.serviceName}
                     </span>
+                    {props.currentWeightQuote.isPriceChanged ? (
+                      <span
+                        className={`px-2 py-0.5 rounded-md text-[11px] font-extrabold font-mono shrink-0 ${
+                          props.currentWeightQuote.differenceAmount > 0
+                            ? "bg-amber-500/15 text-amber-800 dark:text-amber-300"
+                            : "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                        }`}
+                      >
+                        {props.currentWeightQuote.differenceAmount > 0 ? "+" : "-"}
+                        {Math.abs(
+                          props.currentWeightQuote.differenceAmount
+                        ).toLocaleString("vi-VN")}
+                        đ
+                      </span>
+                    ) : (
+                      <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-zinc-200/70 dark:bg-muted text-zinc-600 dark:text-zinc-300 shrink-0">
+                        Không đổi giá
+                      </span>
+                    )}
                   </div>
-                  <div className="p-2.5 rounded-xl bg-white dark:bg-card border border-zinc-200 dark:border-border font-semibold text-zinc-700 dark:text-foreground">
+
+                  <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
+                    <div className="p-2.5 rounded-xl bg-white dark:bg-card border border-zinc-200/80 dark:border-border">
+                      <div className="text-[10px] uppercase font-bold text-zinc-400">
+                        Lúc đặt
+                      </div>
+                      <div className="text-sm font-extrabold font-mono text-zinc-700 dark:text-zinc-200 mt-0.5">
+                        {props.currentWeightQuote.oldPrice.toLocaleString("vi-VN")}đ
+                      </div>
+                      <div className="text-[11px] text-zinc-500 mt-0.5">
+                        {props.currentWeightQuote.oldWeightKg}kg •{" "}
+                        {getWeightRangeLabel(
+                          props.currentWeightQuote.oldWeightRange,
+                          "vi"
+                        )}
+                      </div>
+                    </div>
+
+                    <ArrowRight className="w-4 h-4 text-zinc-400 shrink-0" />
+
+                    <div className="p-2.5 rounded-xl bg-[#6B1F2E]/5 dark:bg-[#FF7F6B]/10 border border-[#6B1F2E]/25 dark:border-[#FF7F6B]/30">
+                      <div className="text-[10px] uppercase font-bold text-[#6B1F2E] dark:text-[#FF7F6B]">
+                        Giá mới (Tự tính)
+                      </div>
+                      <div className="text-sm font-extrabold font-mono text-[#6B1F2E] dark:text-[#FF7F6B] mt-0.5">
+                        {props.currentWeightQuote.newPrice.toLocaleString("vi-VN")}đ
+                      </div>
+                      <div className="text-[11px] text-zinc-700 dark:text-zinc-300 font-semibold mt-0.5">
+                        {props.currentWeightQuote.newWeightKg}kg •{" "}
+                        {getWeightRangeLabel(
+                          props.currentWeightQuote.newWeightRange,
+                          "vi"
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <p className="text-[11px] text-zinc-600 dark:text-zinc-300 leading-relaxed pt-1 border-t border-zinc-200/70 dark:border-border">
                     {props.currentWeightQuote.financialSummary}
-                  </div>
+                  </p>
                 </div>
               )}
 
-              <div>
-                <label className="font-bold block mb-1">Ghi chú / Lý do ghi Audit Log:</label>
+              {/* Ghi chú tùy chọn */}
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-bold uppercase tracking-wide text-zinc-500 block">
+                  Ghi chú xác nhận (tùy chọn)
+                </label>
                 <input
                   type="text"
                   value={props.weightDecisionReason}
                   onChange={(e) => props.onChangeWeightReason(e.target.value)}
-                  placeholder="Ghi chú xác nhận với chủ thú cưng..."
-                  className="w-full h-9 px-3 rounded-xl border border-zinc-200 dark:border-border bg-zinc-50 dark:bg-muted text-xs"
+                  placeholder="Ví dụ: Đã báo giá mới, khách đồng ý..."
+                  className="w-full h-9 px-3 rounded-xl! border border-zinc-200 dark:border-border bg-white dark:bg-background text-xs focus:outline-none focus:ring-2 focus:ring-[#6B1F2E]/20 focus:border-[#6B1F2E]"
                 />
               </div>
             </div>
           )}
 
-          <DialogFooter className="flex-col sm:flex-row gap-2">
+          {/* Footer gọn 2 nút cân đối 1 hàng */}
+          <div className="px-5 py-3.5 bg-zinc-50/80 dark:bg-muted/30 border-t border-zinc-100 dark:border-border grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <button
               type="button"
+              disabled={Boolean(
+                props.weightInputValidation &&
+                  !props.weightInputValidation.valid
+              )}
               onClick={() => props.onApplyWeightDecision(false)}
-              className="px-3.5 py-2.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 border border-rose-500/25 font-bold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              title="Trả bé, hủy miễn phí 0đ và không tính vi phạm"
+              className="h-10 px-3.5 rounded-xl! bg-white dark:bg-card hover:bg-rose-50 dark:hover:bg-rose-950/30 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-900 font-bold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
             >
-              <XCircle className="w-4 h-4" />
-              <span>Khách không đồng ý — Trả bé (0đ, 0 Violation)</span>
+              <XCircle className="w-4 h-4 shrink-0" />
+              <span>Khách từ chối (Hủy 0đ)</span>
             </button>
             <button
               type="button"
+              disabled={Boolean(
+                props.weightInputValidation &&
+                  !props.weightInputValidation.valid
+              )}
               onClick={() => props.onApplyWeightDecision(true)}
-              className="px-4 py-2.5 rounded-xl bg-[#6B1F2E] hover:bg-[#8C2B3E] text-white font-bold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              className="h-10 px-4 rounded-xl! bg-[#6B1F2E] hover:bg-[#581825] text-white font-bold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed shadow-xs transition-colors whitespace-nowrap"
             >
-              <CheckCircle2 className="w-4 h-4" />
-              <span>Khách đồng ý giá mới</span>
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>
+                {props.currentWeightQuote
+                  ? `Đồng ý • ${props.currentWeightQuote.newPrice.toLocaleString("vi-VN")}đ`
+                  : "Xác nhận giá mới"}
+              </span>
             </button>
-          </DialogFooter>
+          </div>
         </DialogContent>
       </Dialog>
 
@@ -268,41 +377,53 @@ export function CounterActionModals(props: CounterActionModalsProps) {
           if (!open) props.onCloseCollect();
         }}
       >
-        <DialogContent className="sm:max-w-md rounded-2xl">
-          <DialogHeader>
-            <DialogTitle className="text-base font-bold flex items-center gap-2">
-              <CreditCard className="w-5 h-5 text-emerald-600" />
-              <span>Xác Nhận &quot;Đã Thu&quot; &amp; Xuất Hóa Đơn</span>
-            </DialogTitle>
-            <DialogDescription className="text-xs">
-              Thu tiền dịch vụ tại quầy cho khách và xuất phiếu hóa đơn dịch vụ chính thức.
-            </DialogDescription>
-          </DialogHeader>
+        <DialogContent className="sm:max-w-[480px] p-0 overflow-hidden rounded-2xl gap-0">
+          <div className="p-5 pb-4 border-b border-zinc-100 dark:border-border">
+            <DialogHeader className="space-y-1 text-left">
+              <DialogTitle className="text-base font-extrabold flex items-center gap-2 text-zinc-900 dark:text-foreground">
+                <span className="w-8 h-8 rounded-xl bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 inline-flex items-center justify-center shrink-0">
+                  <CreditCard className="w-4 h-4" />
+                </span>
+                <span>Xác Nhận &quot;Đã Thu&quot; &amp; Xuất Hóa Đơn</span>
+              </DialogTitle>
+              <DialogDescription className="text-xs text-zinc-500">
+                Chọn hình thức thu và ghi chú nhanh để xuất hóa đơn ngay.
+              </DialogDescription>
+            </DialogHeader>
+          </div>
 
           {props.collectTarget && (
-            <div className="space-y-3 text-xs">
-              <div className="p-3.5 rounded-2xl bg-zinc-50 dark:bg-muted border border-zinc-200 dark:border-border space-y-1">
-                <div className="font-bold text-sm">
-                  {props.collectTarget.fullName} • {props.collectTarget.phone}
+            <div className="p-5 space-y-4 text-xs">
+              <div className="p-3.5 rounded-2xl bg-zinc-50 dark:bg-muted/50 border border-zinc-200/80 dark:border-border flex items-center justify-between gap-3">
+                <div className="min-w-0 space-y-0.5">
+                  <div className="font-extrabold text-sm text-zinc-900 dark:text-foreground truncate">
+                    {props.collectTarget.fullName} • {props.collectTarget.phone}
+                  </div>
+                  <div className="text-zinc-500 truncate">
+                    {props.collectTarget.service} • Bé{" "}
+                    <strong>{props.collectTarget.petName || "cưng"}</strong>
+                  </div>
                 </div>
-                <div className="text-zinc-500">
-                  Dịch vụ: {props.collectTarget.service} (Bé{" "}
-                  {props.collectTarget.petName || "cưng"})
-                </div>
-                <div className="text-base font-extrabold text-[#6B1F2E] dark:text-[#FF7F6B] pt-1">
-                  Số tiền thu:{" "}
-                  {(
-                    props.collectTarget.adjustedPrice ??
-                    props.collectTarget.estimatedPrice ??
-                    props.collectTarget.price ??
-                    350000
-                  ).toLocaleString("vi-VN")}
-                  đ
+                <div className="text-right shrink-0">
+                  <div className="text-[10px] uppercase font-bold text-zinc-400">
+                    Số tiền thu
+                  </div>
+                  <div className="text-lg font-extrabold font-mono text-[#6B1F2E] dark:text-[#FF7F6B]">
+                    {(
+                      props.collectTarget.adjustedPrice ??
+                      props.collectTarget.estimatedPrice ??
+                      props.collectTarget.price ??
+                      350000
+                    ).toLocaleString("vi-VN")}
+                    đ
+                  </div>
                 </div>
               </div>
 
-              <div>
-                <label className="font-bold block mb-1">Hình thức thu tại quầy:</label>
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-bold uppercase tracking-wide text-zinc-500 block">
+                  Hình thức thu tại quầy
+                </label>
                 <div className="grid grid-cols-2 gap-2">
                   {[
                     { id: "cash" as const, label: "Tiền mặt tại quầy" },
@@ -312,10 +433,10 @@ export function CounterActionModals(props: CounterActionModalsProps) {
                       key={m.id}
                       type="button"
                       onClick={() => props.onChangeCollectMethod(m.id)}
-                      className={`py-2.5 px-3 rounded-xl border font-bold text-xs cursor-pointer ${
+                      className={`py-2.5 px-3 rounded-xl! border font-bold text-xs cursor-pointer transition-all ${
                         props.collectMethod === m.id
-                          ? "bg-[#6B1F2E] text-white border-[#6B1F2E]"
-                          : "bg-white dark:bg-muted border-zinc-200 dark:border-border"
+                          ? "bg-[#6B1F2E] text-white border-[#6B1F2E] dark:bg-[#FF7F6B] dark:text-zinc-950 dark:border-[#FF7F6B] shadow-xs"
+                          : "bg-white dark:bg-card text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-border hover:bg-zinc-50"
                       }`}
                     >
                       {m.label}
@@ -324,35 +445,51 @@ export function CounterActionModals(props: CounterActionModalsProps) {
                 </div>
               </div>
 
-              <div>
-                <label className="font-bold block mb-1">Ghi chú hóa đơn (Tùy chọn):</label>
-                <input
-                  type="text"
-                  value={props.collectNote}
-                  onChange={(e) => props.onChangeCollectNote(e.target.value)}
-                  placeholder="Ví dụ: Khách thanh toán đủ tại quầy..."
-                  className="w-full h-9 px-3 rounded-xl border border-zinc-200 dark:border-border bg-white dark:bg-muted text-xs"
-                />
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-bold uppercase tracking-wide text-zinc-500 block">
+                  Ghi chú hóa đơn (chọn nhanh)
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  {INVOICE_QUICK_NOTE_OPTIONS.map((opt) => {
+                    const isSelected = props.collectNote === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => props.onChangeCollectNote(opt.value)}
+                        className={`py-2.5 px-3 rounded-xl! border font-bold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
+                          isSelected
+                            ? "bg-emerald-600 text-white border-emerald-600 shadow-xs"
+                            : "bg-white dark:bg-card text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-border hover:bg-zinc-50"
+                        }`}
+                      >
+                        {isSelected && <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />}
+                        <span>{opt.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           )}
 
-          <DialogFooter className="gap-2">
+          <div className="px-5 py-3.5 bg-zinc-50/80 dark:bg-muted/30 border-t border-zinc-100 dark:border-border flex items-center justify-end gap-2">
             <button
               type="button"
               onClick={props.onCloseCollect}
-              className="px-4 py-2 rounded-xl border text-xs font-bold cursor-pointer"
+              className="h-10 px-4 rounded-xl! border border-zinc-200 dark:border-border bg-white dark:bg-card hover:bg-zinc-100 dark:hover:bg-muted text-xs font-bold text-zinc-700 dark:text-zinc-300 cursor-pointer"
             >
               Hủy
             </button>
             <button
               type="button"
               onClick={props.onConfirmCollect}
-              className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+              className="h-10 px-4 rounded-xl! bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
             >
-              Xác nhận Đã thu &amp; Xuất hóa đơn
+              <CheckCircle2 className="w-4 h-4" />
+              <span>Xác nhận &amp; Xuất hóa đơn</span>
             </button>
-          </DialogFooter>
+          </div>
         </DialogContent>
       </Dialog>
 
@@ -534,9 +671,18 @@ export function CounterActionModals(props: CounterActionModalsProps) {
             <button
               type="button"
               onClick={() => {
-                toast.success(
-                  `Đã gửi lệnh in hóa đơn ${props.previewInvoice?.invoiceCode}!`
-                );
+                if (props.previewInvoice) {
+                  const opened = printServiceInvoiceReceipt(props.previewInvoice);
+                  if (!opened) {
+                    toast.error(
+                      "Trình duyệt đang chặn cửa sổ in. Vui lòng bật popup để in hóa đơn."
+                    );
+                    return;
+                  }
+                  toast.success(
+                    `Đã mở bản in hóa đơn ${props.previewInvoice.invoiceCode}!`
+                  );
+                }
                 props.onCloseInvoice();
               }}
               className="px-4 py-2 rounded-xl bg-[#6B1F2E] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"

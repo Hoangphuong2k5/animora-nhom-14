@@ -4,6 +4,7 @@ import {
   mapWeightStringToRangeId,
   resolveServiceBySlugOrName,
 } from "@/data/serviceBookingData";
+import { PREFERRED_STAFF_SURCHARGE_RATE } from "@/utils/bookingPolicy";
 import {
   createAuditLogEntry,
   type ManualRefundCompensationEntry,
@@ -11,6 +12,11 @@ import {
   type ServiceInvoiceRecord,
   type WeightPriceAdjustmentQuote,
 } from "./types";
+import {
+  mapValidatedWeightToRangeId,
+  resolveBookingSpeciesForWeight,
+  validatePetWeightForSpecies,
+} from "./petWeightConstraints";
 
 export function computeBookingEstimatedPriceSafe(booking: Booking): number {
   const extPrice = (booking as Booking & { price?: number }).price;
@@ -24,7 +30,7 @@ export function computeBookingEstimatedPriceSafe(booking: Booking): number {
     return extPrice;
   }
   const srv = resolveServiceBySlugOrName(booking.serviceSlug || booking.service);
-  return estimateServicePrice(srv, booking.weightRange);
+  return estimateServicePrice(srv, booking.weightRange, booking.petType);
 }
 
 export function resolveDeclaredWeightKg(booking: Booking): number {
@@ -59,28 +65,81 @@ export function evaluateWeightPriceAdjustment(
   booking: Booking,
   actualWeightKg: number
 ): WeightPriceAdjustmentQuote {
-  if (!Number.isFinite(actualWeightKg) || actualWeightKg <= 0) {
-    throw new Error("Cân nặng thực tế phải lớn hơn 0 kg.");
+  const speciesForWeight = resolveBookingSpeciesForWeight(booking);
+  const weightCheck = validatePetWeightForSpecies(
+    speciesForWeight,
+    actualWeightKg
+  );
+  if (!weightCheck.valid || typeof weightCheck.weightKg !== "number") {
+    throw new Error(
+      weightCheck.error || "Cân nặng thực tế không nằm trong ngưỡng hợp lệ."
+    );
   }
 
-  const service = resolveServiceBySlugOrName(
-    booking.serviceSlug || booking.service
-  );
   const oldWeightKg = resolveDeclaredWeightKg(booking);
   const oldWeightRange: BookingWeightRangeId =
     (booking.weightRange as BookingWeightRangeId) ||
-    mapWeightStringToRangeId(`${oldWeightKg}`);
-  const newWeightRange = mapWeightStringToRangeId(`${actualWeightKg}`);
+    mapValidatedWeightToRangeId(speciesForWeight, oldWeightKg);
+  const newWeightRange =
+    weightCheck.weightRange ||
+    mapValidatedWeightToRangeId(speciesForWeight, weightCheck.weightKg);
 
-  const oldPrice =
-    booking.originalEstimatedPrice ||
-    (service.dependsOnWeight
-      ? estimateServicePrice(service, oldWeightRange)
-      : computeBookingEstimatedPriceSafe(booking));
+  const activeItems = (booking.items || []).filter(
+    (it) => it.status !== "cancelled"
+  );
 
-  const newPrice = service.dependsOnWeight
-    ? estimateServicePrice(service, newWeightRange)
-    : oldPrice;
+  let serviceName: string;
+  let dependsOnWeight: boolean;
+  let oldPrice: number;
+  let newPrice: number;
+
+  if (activeItems.length > 0) {
+    // Đơn có items[] (đặc biệt đơn 2+ dịch vụ): chỉ tính lại dòng có cờ `weightBased`, giữ nguyên dòng giá cố định
+    serviceName = activeItems.map((it) => it.serviceName).join(" + ");
+    dependsOnWeight = activeItems.some((it) => Boolean(it.weightBased));
+    oldPrice = activeItems.reduce(
+      (sum, it) =>
+        sum +
+        (it.finalPrice ||
+          (it.basePrice || 0) + (it.preferredStaffSurcharge || 0)),
+      0
+    );
+    newPrice = activeItems.reduce((sum, it) => {
+      if (!it.weightBased) {
+        return (
+          sum +
+          (it.finalPrice ||
+            (it.basePrice || 0) + (it.preferredStaffSurcharge || 0))
+        );
+      }
+      const lineSrv = resolveServiceBySlugOrName(
+        it.serviceSlug || it.serviceName
+      );
+      const nextBase = estimateServicePrice(
+        lineSrv,
+        newWeightRange,
+        booking.petType
+      );
+      const nextSurcharge = it.isPreferredStaff
+        ? Math.round(nextBase * PREFERRED_STAFF_SURCHARGE_RATE)
+        : 0;
+      return sum + nextBase + nextSurcharge;
+    }, 0);
+  } else {
+    const service = resolveServiceBySlugOrName(
+      booking.serviceSlug || booking.service
+    );
+    serviceName = service.name.vi;
+    dependsOnWeight = service.dependsOnWeight;
+    oldPrice =
+      booking.originalEstimatedPrice ||
+      (service.dependsOnWeight
+        ? estimateServicePrice(service, oldWeightRange, booking.petType)
+        : computeBookingEstimatedPriceSafe(booking));
+    newPrice = service.dependsOnWeight
+      ? estimateServicePrice(service, newWeightRange, booking.petType)
+      : oldPrice;
+  }
 
   const differenceAmount = newPrice - oldPrice;
   const isPriceChanged = differenceAmount !== 0;
@@ -116,8 +175,8 @@ export function evaluateWeightPriceAdjustment(
 
   return {
     bookingId: booking.id,
-    serviceName: service.name.vi,
-    dependsOnWeight: service.dependsOnWeight,
+    serviceName,
+    dependsOnWeight,
     oldWeightKg,
     newWeightKg: Number(actualWeightKg.toFixed(2)),
     oldWeightRange,
@@ -152,6 +211,17 @@ export function applyWeightPriceDecision(params: {
   manualLedgerEntry?: ManualRefundCompensationEntry;
   auditLog: ReceptionistAuditLogEntry;
 } {
+  const alreadyRecordedWeight =
+    (typeof params.booking.actualWeightKg === "number" &&
+      params.booking.actualWeightKg > 0) ||
+    params.booking.weightAdjustmentStatus === "accepted" ||
+    params.booking.weightAdjustmentStatus === "declined_returned";
+  if (alreadyRecordedWeight) {
+    throw new Error(
+      "Lịch hẹn này đã ghi nhận cân nặng thực tế, không cần nhập lại."
+    );
+  }
+
   const now = params.now || new Date();
   const quote = evaluateWeightPriceAdjustment(
     params.booking,
@@ -175,6 +245,78 @@ export function applyWeightPriceDecision(params: {
       (params.booking.paymentState === "paid" ||
         (params.booking as Booking & { paymentStatus?: string }).paymentStatus ===
           "paid");
+
+    // v1.5 Module 4.2: Nếu lịch có nhiều dòng dịch vụ nối tiếp, chỉ hủy riêng dòng bị đội giá theo cân
+    const activeItems = (params.booking.items || []).filter(
+      (it) => it.status !== "cancelled"
+    );
+    const weightItem = activeItems.find((it) => it.weightBased);
+    const isPartialLineDecline = Boolean(weightItem && activeItems.length > 1);
+
+    if (isPartialLineDecline && weightItem) {
+      const nextItems = (params.booking.items || []).map((it) =>
+        it.id === weightItem.id
+          ? { ...it, status: "cancelled" as const, finalPrice: 0 }
+          : it
+      );
+      const remainingTotal = nextItems
+        .filter((it) => it.status !== "cancelled")
+        .reduce((sum, it) => sum + (it.finalPrice || it.basePrice || 0), 0);
+      const cancelledLinePrice = weightItem.finalPrice || weightItem.basePrice || 0;
+
+      const updatedBooking: Booking & {
+        price?: number;
+        paymentStatus?: "paid" | "unpaid" | "partial_fee" | "refunded";
+      } = {
+        ...params.booking,
+        items: nextItems,
+        declaredWeightKg: quote.oldWeightKg,
+        actualWeightKg: quote.newWeightKg,
+        weightSource: params.weightSource,
+        weightUpdatedBy: params.actorName,
+        adjustedPrice: remainingTotal,
+        estimatedPrice: remainingTotal,
+        price: remainingTotal,
+        weightAdjustmentStatus: "declined_returned",
+        cancelWithoutPenalty: true,
+        refundAmount: isPrepaidPaid ? cancelledLinePrice : 0,
+        internalNote: `Khách từ chối giá mới cho dòng "${weightItem.serviceName}" sau khi cân ${quote.newWeightKg}kg — Đã hủy riêng dòng này (0đ, 0 violation); giữ các dịch vụ còn lại (${remainingTotal.toLocaleString("vi-VN")}đ).`,
+      };
+
+      const manualLedgerEntry: ManualRefundCompensationEntry | undefined =
+        isPrepaidPaid && cancelledLinePrice > 0
+          ? {
+              id: `led-${now.getTime()}`,
+              code: `REF-LINE-${now.getTime().toString().slice(-6)}`,
+              bookingId: params.booking.id,
+              bookingCode: params.booking.code || params.booking.id,
+              customerName: params.booking.fullName,
+              customerPhone: params.booking.phone,
+              kind: "refund",
+              amount: cancelledLinePrice,
+              method: "cash",
+              reason: `Hoàn 100% riêng dòng "${weightItem.serviceName}" do khách từ chối giá cân mới (${quote.oldWeightKg}kg -> ${quote.newWeightKg}kg)`,
+              processedBy: params.actorName,
+              createdAt: now.toISOString(),
+            }
+          : undefined;
+
+      const auditLog = createAuditLogEntry({
+        action: "weight_price_decline",
+        actionLabel: "Hủy riêng dòng dịch vụ đội giá cân (0đ, giữ dòng khác)",
+        actorId: params.actorId,
+        actorName: params.actorName,
+        targetCode: params.booking.code || params.booking.id,
+        customerName: params.booking.fullName,
+        customerPhone: params.booking.phone,
+        beforeState: `Tổng cũ: ${quote.oldPrice.toLocaleString("vi-VN")}đ (${activeItems.length} dịch vụ)`,
+        afterState: `Hủy riêng "${weightItem.serviceName}" (0đ, 0 violation) • Còn ${remainingTotal.toLocaleString("vi-VN")}đ`,
+        reason: resolvedReason,
+        now,
+      });
+
+      return { updatedBooking, quote, manualLedgerEntry, auditLog };
+    }
 
     const updatedBooking: Booking & {
       price?: number;
@@ -246,8 +388,33 @@ export function applyWeightPriceDecision(params: {
     return { updatedBooking, quote, manualLedgerEntry, auditLog };
   }
 
+  const updatedItems =
+    params.booking.items && params.booking.items.length > 0
+      ? params.booking.items.map((it) => {
+          if (it.status === "cancelled" || !it.weightBased) return it;
+          const lineSrv = resolveServiceBySlugOrName(
+            it.serviceSlug || it.serviceName
+          );
+          const nextBase = estimateServicePrice(
+            lineSrv,
+            quote.newWeightRange,
+            params.booking.petType
+          );
+          const nextSurcharge = it.isPreferredStaff
+            ? Math.round(nextBase * PREFERRED_STAFF_SURCHARGE_RATE)
+            : 0;
+          return {
+            ...it,
+            basePrice: nextBase,
+            preferredStaffSurcharge: nextSurcharge,
+            finalPrice: nextBase + nextSurcharge,
+          };
+        })
+      : params.booking.items;
+
   const updatedBooking: Booking & { price?: number } = {
     ...params.booking,
+    items: updatedItems,
     declaredWeightKg: quote.oldWeightKg,
     actualWeightKg: quote.newWeightKg,
     petWeight: `${quote.newWeightKg} kg`,

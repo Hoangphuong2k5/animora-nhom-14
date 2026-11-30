@@ -14,17 +14,15 @@ export type PaymentState = "paid" | "unpaid" | "refunded" | "partial_fee";
 
 export type PetSpeciesCode = "dog" | "cat" | "rabbit" | "hamster";
 
-export type ExpertCertificateStatus = "approved" | "pending" | "rejected";
 export type EmploymentType = "full_time";
 
+/** Văn bằng/chứng chỉ chuyên môn chỉ đọc — đã được AD/QL xác minh thủ công khi cấp tài khoản (Animora v1.5) */
 export interface ExpertCertificate {
   id: string;
   name: string;
   issuer: string;
   year: number;
-  status?: ExpertCertificateStatus;
   scanUrl?: string;
-  rejectReason?: string;
 }
 
 export interface ExpertProfile {
@@ -101,6 +99,9 @@ export interface ExpertPet {
   medicalLocked?: boolean;
   /** Lịch sử Audit Log các lần Bác sĩ cập nhật cân nặng, dị ứng, hành vi, triệt sản */
   medicalUpdateLogs?: PetMedicalAuditLogEntry[];
+  /** Trạng thái thú cưng đã bị Khách hàng ẩn trên cổng cá nhân (chỉ đọc lịch sử, không đặt lịch mới) */
+  isHidden?: boolean;
+  hiddenAt?: string;
   createdByExpertId?: string;
 }
 
@@ -151,6 +152,8 @@ export interface ExpertAppointment {
   paymentState: PaymentState;
   /** Cờ đánh dấu lịch hẹn do khách chọn đích danh nhân sự này (true) hay hệ thống tự gán (false/undefined) */
   isPreferredStaff?: boolean;
+  /** Phụ phí +10% khi khách chọn đích danh nhân sự này */
+  preferredStaffSurcharge?: number;
   customerNote?: string;
   createdAt: string;
   /** Thời điểm Lễ tân xác nhận khách đã đến (check-in tại quầy) */
@@ -357,6 +360,8 @@ export interface MedicineBoxItem {
   minShelfThreshold: number;
   /** Mặt hàng mới được nhập vào kho nhưng chưa từng lên kệ (shelfStock = 0) */
   isNewInWarehouse?: boolean;
+  /** True nếu sản phẩm thuộc nhóm Thuốc kê đơn (Cần đơn BS - v1.5 Module 6.3) */
+  requiresPrescription?: boolean;
   /** True nếu sản phẩm đã bị Quản lý ngừng kinh doanh khỏi danh mục Shop */
   isHidden?: boolean;
   lastUpdatedAt: string;
@@ -397,6 +402,9 @@ export type MedicineBoxLogAction =
   | "po_allocation"
   | "request_add"
   | "usage"
+  | "sale"
+  | "sale_return"
+  | "adjustment"
   | "remove_return"
   | "remove_dispose"
   | "discontinue";

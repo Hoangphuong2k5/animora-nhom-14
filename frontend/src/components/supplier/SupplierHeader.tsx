@@ -5,7 +5,6 @@ import { useRouter } from "next/navigation";
 import {
   Building2,
   ClipboardCheck,
-  FileSpreadsheet,
   Package,
   Truck,
 } from "lucide-react";
@@ -67,18 +66,14 @@ export default function SupplierHeader() {
             onValueChange={(val) => {
               if (val) setActiveSupplier(val);
             }}
-            items={{
-              all: "Tất cả Nhà cung cấp (Chế độ liên kết)",
-              ...Object.fromEntries(profiles.map((p) => [p.name, p.name])),
-            }}
           >
             <SelectTrigger className="w-full sm:w-80 h-9! rounded-xl bg-zinc-50 dark:bg-muted/60 border-zinc-200 dark:border-border text-xs font-semibold px-3">
-              <SelectValue />
+              <SelectValue>{currentProfile?.name || activeSupplier}</SelectValue>
             </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all" className="text-xs font-semibold">
-                Tất cả Nhà cung cấp (Chế độ liên kết)
-              </SelectItem>
+            <SelectContent
+              align="start"
+              className="w-auto min-w-[290px] rounded-2xl"
+            >
               {profiles.map((p) => (
                 <SelectItem key={p.id} value={p.name} className="text-xs">
                   {p.name}
@@ -109,7 +104,7 @@ export default function SupplierHeader() {
           }}
           menuItems={[
             {
-              label: "Đơn nhập hàng (PO)",
+              label: "Đơn đặt hàng",
               icon: ClipboardCheck,
               iconClassName: "text-teal-600 dark:text-teal-400",
               onClick: () => router.push("/supplier"),
@@ -119,12 +114,6 @@ export default function SupplierHeader() {
               icon: Package,
               iconClassName: "text-teal-600 dark:text-teal-400",
               onClick: () => router.push("/supplier/catalog"),
-            },
-            {
-              label: "Đối soát & Lịch sử giao",
-              icon: FileSpreadsheet,
-              iconClassName: "text-teal-600 dark:text-teal-400",
-              onClick: () => router.push("/supplier/reconciliation"),
             },
             {
               label: "Hồ sơ Nhà cung cấp",

@@ -74,7 +74,6 @@ export default function ExpertOverviewPage() {
     completedAppointmentsCount,
     sortedToday,
     pendingAppointments,
-    rescheduleRequests,
     completedNoRecord,
     pendingShifts,
     exhaustedPrescriptions,
@@ -254,7 +253,6 @@ export default function ExpertOverviewPage() {
       <ActionNeededGrid
         isVet={isVet}
         pendingCount={pendingAppointments.length}
-        rescheduleCount={rescheduleRequests.length}
         completedNoRecordCount={completedNoRecord.length}
         pendingShiftCount={pendingShifts.length}
         exhaustedRxCount={exhaustedPrescriptions.length}

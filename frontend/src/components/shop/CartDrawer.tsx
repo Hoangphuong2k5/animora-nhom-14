@@ -13,12 +13,15 @@ import {
   ShoppingBag,
   ArrowRight,
   Truck,
+  Check,
   CheckCircle2,
   Sparkles,
 } from 'lucide-react';
 import { CartItem, Language, Product } from '@/types';
+import { isPublicShopProduct } from '@/data/shopData';
 import {
   calculateCartSummary,
+  filterSelectedCartItems,
   formatVnd,
   getCartItemKey,
   resolveProductSpecDetails,
@@ -30,10 +33,14 @@ interface CartDrawerProps {
   isOpen: boolean;
   onClose: () => void;
   cart: CartItem[];
+  selectedCartKeys?: string[];
   products: Product[];
+  onToggleSelectItem?: (itemKey: string) => void;
+  onToggleSelectAll?: (selectAll: boolean) => void;
   onUpdateQuantity: (itemKey: string, delta: number) => void;
   onRemoveItemWithUndo: (item: CartItem) => void;
   onAddToCart: (product: Product, quantity?: number, selectedSpec?: string) => void;
+  onProceedToCheckout?: () => void;
   onNavigateUrl: (path: string) => void;
   onContinueShopping?: () => void;
 }
@@ -43,17 +50,30 @@ export const CartDrawer = ({
   isOpen,
   onClose,
   cart,
+  selectedCartKeys,
   products,
+  onToggleSelectItem,
+  onToggleSelectAll,
   onUpdateQuantity,
   onRemoveItemWithUndo,
   onAddToCart,
+  onProceedToCheckout,
   onNavigateUrl,
   onContinueShopping,
 }: CartDrawerProps) => {
   const [liveAnnouncement, setLiveAnnouncement] = useState('');
 
-  const summary = calculateCartSummary(cart, '', products);
+  const allCartKeys = cart.map((item) =>
+    getCartItemKey(item.productId, item.selectedSpec)
+  );
+  const effectiveSelectedKeys = selectedCartKeys ?? allCartKeys;
+  const selectedKeySet = new Set(effectiveSelectedKeys);
+  const selectedItems = filterSelectedCartItems(cart, effectiveSelectedKeys);
+  const allSelected = cart.length > 0 && selectedItems.length === cart.length;
+
+  const summary = calculateCartSummary(selectedItems, '', products);
   const isEmpty = cart.length === 0;
+  const hasSelection = selectedItems.length > 0;
   const showCrossSell = cart.length > 0 && cart.length <= 2;
 
   // Pick 2 compact in-stock products not currently in the cart
@@ -61,6 +81,7 @@ export const CartDrawer = ({
   const crossSellProducts = products
     .filter(
       (p) =>
+        isPublicShopProduct(p) &&
         !cartProductIds.has(p.id) &&
         (p.stock ?? 20) > 0 &&
         !p.badges?.includes('out_of_stock')
@@ -244,6 +265,44 @@ export const CartDrawer = ({
               </div>
             ) : (
               <>
+                {onToggleSelectAll && (
+                  <div className="flex items-center justify-between pb-1">
+                    <button
+                      type="button"
+                      role="checkbox"
+                      aria-checked={allSelected}
+                      data-testid="drawer-select-all-checkbox"
+                      onClick={() => onToggleSelectAll(!allSelected)}
+                      className="inline-flex items-center gap-2 text-xs font-extrabold cursor-pointer"
+                      style={{ color: 'var(--text)' }}
+                    >
+                      <span
+                        className="w-4 h-4 rounded border-2 shrink-0 flex items-center justify-center transition-colors"
+                        style={{
+                          backgroundColor: allSelected
+                            ? 'var(--primary)'
+                            : 'transparent',
+                          borderColor: allSelected
+                            ? 'var(--primary)'
+                            : 'var(--border)',
+                          color: allSelected
+                            ? 'var(--on-primary)'
+                            : 'transparent',
+                        }}
+                      >
+                        {allSelected && <Check className="w-3 h-3 stroke-[3]" />}
+                      </span>
+                      <span>
+                        {lang === 'vi' ? (
+                          <>Chọn tất cả ({selectedItems.length}/{cart.length})</>
+                        ) : (
+                          <>Select all ({selectedItems.length}/{cart.length})</>
+                        )}
+                      </span>
+                    </button>
+                  </div>
+                )}
+
                 <div className="space-y-3">
                   {cart.map((item) => {
                     const catalogProd =
@@ -257,6 +316,7 @@ export const CartDrawer = ({
                       item.productId,
                       item.selectedSpec
                     );
+                    const isSelected = selectedKeySet.has(itemKey);
                     const displayName =
                       lang === 'en' && item.product.nameEn
                         ? item.product.nameEn
@@ -271,12 +331,42 @@ export const CartDrawer = ({
                       <div
                         key={itemKey}
                         data-testid={`drawer-item-${item.productId}`}
-                        className="p-3.5 rounded-2xl border flex gap-3.5 items-start"
+                        className={`p-3.5 rounded-2xl border flex gap-3 items-start transition-opacity ${
+                          isSelected ? 'opacity-100' : 'opacity-70'
+                        }`}
                         style={{
                           backgroundColor: 'var(--bg)',
                           borderColor: 'var(--border)',
                         }}
                       >
+                        {onToggleSelectItem && (
+                          <button
+                            type="button"
+                            role="checkbox"
+                            aria-checked={isSelected}
+                            data-testid={`drawer-pick-item-${item.productId}`}
+                            aria-label={
+                              lang === 'vi'
+                                ? `${isSelected ? 'Bỏ chọn' : 'Chọn'} ${displayName}`
+                                : `${isSelected ? 'Uncheck' : 'Check'} ${displayName}`
+                            }
+                            onClick={() => onToggleSelectItem(itemKey)}
+                            className="mt-6 w-4 h-4 rounded border-2 shrink-0 flex items-center justify-center transition-colors cursor-pointer"
+                            style={{
+                              backgroundColor: isSelected
+                                ? 'var(--primary)'
+                                : 'transparent',
+                              borderColor: isSelected
+                                ? 'var(--primary)'
+                                : 'var(--border)',
+                              color: isSelected
+                                ? 'var(--on-primary)'
+                                : 'transparent',
+                            }}
+                          >
+                            {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
+                          </button>
+                        )}
                         <a
                           href={`/cua-hang/${productSlug}`}
                           onClick={(e) =>
@@ -552,7 +642,7 @@ export const CartDrawer = ({
               {lang === 'vi' ? 'Xem giỏ hàng' : 'View cart'}
             </a>
 
-            {isEmpty ? (
+            {isEmpty || !hasSelection ? (
               <button
                 type="button"
                 disabled
@@ -560,17 +650,32 @@ export const CartDrawer = ({
                 aria-disabled="true"
                 className="btn-primary min-h-[46px] px-4 rounded-full text-sm font-bold flex items-center justify-center gap-1.5 opacity-50 cursor-not-allowed"
               >
-                <span>{lang === 'vi' ? 'Thanh toán →' : 'Checkout →'}</span>
+                <span>
+                  {lang === 'vi'
+                    ? `Thanh toán (${summary.totalQuantity}) →`
+                    : `Checkout (${summary.totalQuantity}) →`}
+                </span>
               </button>
             ) : (
-              <a
-                href="/thanh-toan"
+              <button
+                type="button"
                 data-testid="drawer-checkout-link"
-                onClick={(e) => handleLinkNavigation(e, '/thanh-toan')}
+                onClick={() => {
+                  if (onProceedToCheckout) {
+                    onProceedToCheckout();
+                  } else {
+                    onClose();
+                    onNavigateUrl('/thanh-toan');
+                  }
+                }}
                 className="btn-primary min-h-[46px] px-4 rounded-full text-sm font-bold flex items-center justify-center gap-1.5 shadow-md text-center focus-visible:outline-2 focus-visible:outline-[#FF7F6B] cursor-pointer"
               >
-                <span>{lang === 'vi' ? 'Thanh toán →' : 'Checkout →'}</span>
-              </a>
+                <span>
+                  {lang === 'vi'
+                    ? `Thanh toán (${summary.totalQuantity}) →`
+                    : `Checkout (${summary.totalQuantity}) →`}
+                </span>
+              </button>
             )}
           </div>
         </div>

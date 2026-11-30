@@ -12,8 +12,12 @@ import {
   Plus,
   Minus,
 } from 'lucide-react';
-import { Language, Product } from '@/types';
+import { Language, Product, ProductReview } from '@/types';
 import { PRODUCT_REVIEWS, formatVndPrice } from '@/data/shopData';
+import {
+  PRODUCT_REVIEWS_SYNC_EVENT,
+  getMergedProductReviews,
+} from '@/utils/productReviewSync';
 import { CONTACT_INFO } from '@/constants/contact.constant';
 import { ProductCard, PawPlaceholderSVG } from './ProductCard';
 import { CATEGORY_LABELS } from './ShopHeroAndToolbar';
@@ -48,18 +52,45 @@ export const ProductDetailView = ({
   const [detailQty, setDetailQty] = useState(1);
   const [activeDetailTab, setActiveDetailTab] = useState<DetailTabId>('description');
   const [reviewStarFilter, setReviewStarFilter] = useState<number | 'all'>('all');
+  const [syncedProductReviews, setSyncedProductReviews] = useState<ProductReview[] | null>(
+    null
+  );
 
   useEffect(() => {
-    setSelectedImageIdx(0);
-    setSelectedSpecIdx(0);
-    setDetailQty(1);
-    setActiveDetailTab('description');
-    setReviewStarFilter('all');
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      setSelectedImageIdx(0);
+      setSelectedSpecIdx(0);
+      setDetailQty(1);
+      setActiveDetailTab('description');
+      setReviewStarFilter('all');
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [selectedSlug]);
 
   const detailProduct = catalogProducts.find(
     (p) => p.slug === selectedSlug || p.id === selectedSlug
   );
+
+  useEffect(() => {
+    if (!detailProduct) return;
+    let cancelled = false;
+    const syncReviews = () => {
+      if (cancelled) return;
+      setSyncedProductReviews(getMergedProductReviews(detailProduct.id));
+    };
+    queueMicrotask(syncReviews);
+    window.addEventListener(PRODUCT_REVIEWS_SYNC_EVENT, syncReviews);
+    window.addEventListener('storage', syncReviews);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(PRODUCT_REVIEWS_SYNC_EVENT, syncReviews);
+      window.removeEventListener('storage', syncReviews);
+    };
+  }, [detailProduct]);
 
   if (!detailProduct) {
     return (
@@ -136,8 +167,9 @@ export const ProductDetailView = ({
   const allProductReviews = PRODUCT_REVIEWS.filter(
     (r) => r.productId === detailProduct.id
   );
-  const reviewsToUse =
+  const fallbackReviews =
     allProductReviews.length > 0 ? allProductReviews : PRODUCT_REVIEWS.slice(0, 3);
+  const reviewsToUse = syncedProductReviews ?? fallbackReviews;
   const filteredReviews =
     reviewStarFilter === 'all'
       ? reviewsToUse

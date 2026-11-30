@@ -3,11 +3,7 @@ import { createSyncEntityId } from "./expertStorage";
 export const MANAGER_NOTIF_STORAGE_KEY = "animora_manager_notifications_v1";
 export const MANAGER_NOTIF_SYNC_EVENT = "animora_manager_notif_sync";
 
-export type ManagerNotificationType =
-  | "booking"
-  | "staff"
-  | "certificate"
-  | "stock";
+export type ManagerNotificationType = "booking" | "staff" | "stock";
 
 export interface ManagerNotificationRecord {
   id: string;
@@ -58,7 +54,13 @@ export function readManagerNotifications(): ManagerNotificationRecord[] {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed as ManagerNotificationRecord[];
+        // v1.5: lọc bỏ thông báo duyệt chứng chỉ tồn dư từ phiên bản cũ trong localStorage
+        const cleaned = (
+          parsed as Array<Omit<ManagerNotificationRecord, "type"> & { type: string }>
+        ).filter((n): n is ManagerNotificationRecord => n.type !== "certificate");
+        if (cleaned.length > 0) {
+          return cleaned;
+        }
       }
     }
   } catch {

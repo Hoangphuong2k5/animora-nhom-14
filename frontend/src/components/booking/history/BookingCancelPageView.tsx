@@ -24,6 +24,7 @@ import {
   getBookingModificationPolicy,
   getCancellationOutcome,
 } from '@/utils/bookingHistoryUtils';
+import { useLiveClinicSettings } from '@/hooks/portal/useLiveClinicSettings';
 import { ServiceIcon } from '../shared/ServiceIcon';
 import { BookingActionUnavailable } from './BookingActionUnavailable';
 import {
@@ -67,6 +68,10 @@ export const BookingCancelPageView = ({
   onConfirmCancel,
 }: BookingCancelPageViewProps) => {
   const isVi = lang === 'vi';
+  const { policies } = useLiveClinicSettings();
+  const thresholdHours = policies.lateCancelThresholdHours;
+  const lateFeePct = policies.lateCancelFeePct;
+  const refundPct = Math.max(0, 100 - lateFeePct);
 
   if (!bk || !getBookingModificationPolicy(bk, referenceNow).canCancel) {
     return (
@@ -109,15 +114,37 @@ export const BookingCancelPageView = ({
       ? `Hoàn lại toàn bộ 100% (${formatVnd(outcome.refundAmount)})`
       : `Full 100% refund of ${formatVnd(outcome.refundAmount)}`;
     outcomeBody = isVi
-      ? 'Lịch hẹn đã thanh toán trước sẽ được hoàn lại toàn bộ 100% về phương thức thanh toán ban đầu của bạn.'
-      : 'This prepaid appointment qualifies for a 100% full refund to your original payment method.';
+      ? `Hủy trước giờ hẹn ≥ ${thresholdHours} giờ: đơn đã thanh toán trước được hoàn lại 100% về phương thức thanh toán ban đầu và không tính vi phạm.`
+      : `Cancelled ≥ ${thresholdHours}h before appointment: 100% full refund to your original payment method with 0 violation.`;
+  } else if (outcome.kind === 'refund_partial') {
+    outcomeToneBg = '#FFF4E5';
+    outcomeToneBorder = '#FDBA74';
+    outcomeToneColor = '#9A4A06';
+    outcomeIcon = <AlertTriangle className="w-5 h-5" />;
+    outcomeTitle = isVi
+      ? `Hủy dưới ${thresholdHours} giờ: Giữ ${outcome.feePercent}% (${formatVnd(outcome.feeAmount)}), hoàn ${100 - outcome.feePercent}% (${formatVnd(outcome.refundAmount)})`
+      : `Under ${thresholdHours}h cancel: ${outcome.feePercent}% fee (${formatVnd(outcome.feeAmount)}), ${100 - outcome.feePercent}% refund (${formatVnd(outcome.refundAmount)})`;
+    outcomeBody = isVi
+      ? `Theo chính sách Animora, hủy đơn đã thanh toán trước trong vòng dưới ${thresholdHours} giờ sẽ giữ ${outcome.feePercent}% phí giữ chỗ, hoàn ${100 - outcome.feePercent}% tiền về phương thức ban đầu và không tính vi phạm.`
+      : `Prepaid cancellations under ${thresholdHours} hours retain a ${outcome.feePercent}% hold fee and refund ${100 - outcome.feePercent}% with 0 violation.`;
+  } else if (outcome.kind === 'postpaid_violation') {
+    outcomeToneBg = '#FDECEC';
+    outcomeToneBorder = '#F2B1B1';
+    outcomeToneColor = '#A32121';
+    outcomeIcon = <AlertTriangle className="w-5 h-5" />;
+    outcomeTitle = isVi
+      ? `Hủy trả sau dưới ${thresholdHours} giờ: Phí 0đ · Ghi nhận +1 lần vi phạm`
+      : `Postpaid cancel < ${thresholdHours}h: 0 VND fee · +1 Violation recorded`;
+    outcomeBody = isVi
+      ? `Không thu tiền phạt, nhưng hệ thống sẽ ghi nhận +1 vi phạm hủy muộn (đạt ${policies.violationLockThresholdCount} lần trong ${policies.violationWindowDays} ngày sẽ tạm khóa thanh toán Trả sau).`
+      : `No monetary fee is charged, but +1 violation is recorded (${policies.violationLockThresholdCount} violations within ${policies.violationWindowDays} days temporarily locks postpaid booking).`;
   } else {
     outcomeTitle = isVi
-      ? 'Hủy lịch miễn phí (0đ)'
-      : 'Free cancellation (0 VND)';
+      ? 'Hủy lịch miễn phí (0đ · 0 vi phạm)'
+      : 'Free cancellation (0 VND · 0 violation)';
     outcomeBody = isVi
-      ? 'Lịch hẹn trả sau tại quầy được hủy trực tiếp và không phát sinh bất kỳ khoản phí nào.'
-      : 'Postpaid appointment is cancelled with 0 VND fee.';
+      ? `Hủy trước giờ hẹn ≥ ${thresholdHours} giờ: không phát sinh chi phí và không ghi nhận vi phạm.`
+      : `Cancelled ≥ ${thresholdHours}h in advance: no fee and 0 violation.`;
   }
 
   return (
@@ -475,7 +502,7 @@ export const BookingCancelPageView = ({
                   }}
                 >
                   {hasFee
-                    ? `${formatVnd(outcome.feeAmount)} (50%)`
+                    ? `${formatVnd(outcome.feeAmount)} (${outcome.feePercent}%)`
                     : isVi
                     ? '0đ (Miễn phí)'
                     : '0 VND (Free)'}
@@ -522,8 +549,8 @@ export const BookingCancelPageView = ({
                 />
                 <span>
                   {isVi
-                    ? `Tôi hiểu việc hủy lịch dưới 3 giờ áp dụng phí 50% (${formatVnd(outcome.feeAmount)}).`
-                    : `I understand cancelling under 3 hours incurs a 50% fee (${formatVnd(outcome.feeAmount)}).`}
+                    ? `Tôi hiểu việc hủy lịch dưới ${thresholdHours} giờ giữ ${outcome.feePercent}% phí giữ chỗ (${formatVnd(outcome.feeAmount)}) và hoàn lại ${formatVnd(outcome.refundAmount)}.`
+                    : `I understand cancelling under ${thresholdHours} hours retains a ${outcome.feePercent}% fee (${formatVnd(outcome.feeAmount)}) and refunds ${formatVnd(outcome.refundAmount)}.`}
                 </span>
               </label>
             )}
@@ -577,8 +604,8 @@ export const BookingCancelPageView = ({
             </div>
             <p className="leading-relaxed font-semibold">
               {isVi
-                ? 'Với lịch trả trước đã thanh toán: hoàn lại toàn bộ 100% khi hủy trước giờ hẹn. Với lịch trả sau: hủy miễn phí 0đ, không phát sinh chi phí.'
-                : 'For prepaid appointments: 100% full refund when cancelled before appointment. For postpaid: free cancellation with 0 VND fee.'}
+                ? `Hủy trước ≥ ${thresholdHours} giờ: hoàn 100% đơn trả trước (0 vi phạm). Hủy < ${thresholdHours} giờ: đơn trả trước giữ ${lateFeePct}% & hoàn ${refundPct}%; đơn trả sau 0đ (+1 vi phạm).`
+                : `Cancel ≥ ${thresholdHours}h ahead: 100% refund for prepaid (0 violation). Under ${thresholdHours}h: prepaid retains ${lateFeePct}% & refunds ${refundPct}%; postpaid is 0 VND (+1 violation).`}
             </p>
           </section>
         </aside>

@@ -45,16 +45,16 @@ export const Hero = ({ lang, darkMode = false, onOpenConsultation }: HeroProps) 
           <PawIcon className="w-14 h-14 min-[960px]:w-16 min-[960px]:h-16" />
         </div>
 
-        {/* Cute Corgi Puppy Cutout (Tucked cleanly behind the bottom natural wave) */}
-        <picture className="hidden min-[960px]:block h-[92%] max-h-[760px] w-auto">
-          <source srcSet="/assets/aistudio/cute_dog_transparent.webp" type="image/webp" />
+        {/* Freshly Groomed 4-Pet Spa Cutout (Dog, Cat, Rabbit & Hamster cleanly above bottom wave) */}
+        <picture className="hidden min-[960px]:block h-[84%] max-h-[690px] w-auto">
+          <source srcSet="/assets/aistudio/hero_4pets_spa.webp" type="image/webp" />
           <img
-            src="/assets/aistudio/cute_dog_transparent.png"
-            alt="Animora Pet Care Spa Cute Corgi Puppy"
+            src="/assets/aistudio/hero_4pets_spa.png"
+            alt="Animora Pet Care Spa — Dog, Cat, Rabbit and Hamster"
             loading="eager"
             fetchPriority="high"
             decoding="sync"
-            className="h-full w-auto object-contain object-bottom translate-x-[2%] translate-y-[18px]"
+            className="h-full w-auto object-contain object-bottom translate-x-[2%] -translate-y-[clamp(22px,2.8vw,42px)]"
           />
         </picture>
       </div>
@@ -63,17 +63,17 @@ export const Hero = ({ lang, darkMode = false, onOpenConsultation }: HeroProps) 
       {/* 2. Right Content Column (Matching Reference Layout & Proportions, z-15)   */}
       {/* ========================================================================= */}
       <div className="shared-container w-full relative z-15 flex flex-col min-[960px]:flex-row items-center justify-end">
-        {/* Mobile Puppy Preview (<960px) */}
+        {/* Mobile 4-Pet Preview (<960px) */}
         <div className="min-[960px]:hidden w-full flex justify-center mb-4">
           <picture>
-            <source srcSet="/assets/aistudio/cute_dog_transparent.webp" type="image/webp" />
+            <source srcSet="/assets/aistudio/hero_4pets_spa.webp" type="image/webp" />
             <img
-              src="/assets/aistudio/cute_dog_transparent.png"
-              alt="Animora Pet Care Spa Cute Corgi Puppy"
+              src="/assets/aistudio/hero_4pets_spa.png"
+              alt="Animora Pet Care Spa — Dog, Cat, Rabbit and Hamster"
               loading="eager"
               fetchPriority="high"
               decoding="sync"
-              className="h-[280px] sm:h-[340px] w-auto object-contain object-bottom"
+              className="h-[290px] sm:h-[350px] w-auto object-contain object-bottom"
             />
           </picture>
         </div>

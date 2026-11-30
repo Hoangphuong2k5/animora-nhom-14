@@ -10,8 +10,6 @@ import {
   Dog,
   Cat,
   Rabbit,
-  Bird,
-  Fish,
   PawPrint,
 } from 'lucide-react';
 import { Language, Pet, Product, ProductCategory, ShopPetGroup } from '@/types';
@@ -49,13 +47,6 @@ const PET_GROUP_OPTIONS: {
     labelVi: 'Thỏ & chuột',
     labelEn: 'Rabbits & rodents',
     icon: <Rabbit className="w-3.5 h-3.5" />,
-  },
-  { id: 'bird', labelVi: 'Chim', labelEn: 'Birds', icon: <Bird className="w-3.5 h-3.5" /> },
-  {
-    id: 'fish_reptile',
-    labelVi: 'Cá & bò sát',
-    labelEn: 'Fish & reptiles',
-    icon: <Fish className="w-3.5 h-3.5" />,
   },
 ];
 
@@ -341,8 +332,8 @@ export const ShopHeroAndToolbar = ({
             className="flex items-center flex-nowrap overflow-x-auto gap-1.5 pt-0.5"
             style={{ scrollbarWidth: 'none' }}
           >
-            {/* Category Chips (filled/outlined pills) */}
-            {(['all', 'food', 'toys', 'accessories', 'care', 'medicine'] as const).map((cat) => {
+            {/* Category Chips (filled/outlined pills) — không hiển thị danh mục Thuốc kê đơn trên Cửa hàng công khai */}
+            {(['all', 'food', 'toys', 'accessories', 'care'] as const).map((cat) => {
               const active = activeCategory === cat;
               return (
                 <button
@@ -469,7 +460,7 @@ export const ShopHeroAndToolbar = ({
                   color: 'var(--primary)',
                 }}
               >
-                <span>"{debouncedQuery}"</span>
+                <span>&quot;{debouncedQuery}&quot;</span>
                 <X className="w-3 h-3" />
               </button>
             )}

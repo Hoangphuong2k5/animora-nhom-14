@@ -50,12 +50,24 @@ const PAGE_PUSH_CONFIG: Partial<
   'pet-profiles': { path: '/ho-so-thu-cung', aliases: ['/pet-profiles'] },
 };
 
+export type CheckoutMode = 'cart' | 'buy-now';
+
+function parseCheckoutModeFromSearch(search: string): CheckoutMode {
+  try {
+    const params = new URLSearchParams(search);
+    return params.get('mode') === 'buy-now' ? 'buy-now' : 'cart';
+  } catch {
+    return 'cart';
+  }
+}
+
 /**
  * Manages client-side SPA page routing, URL synchronization (popstate/pushState),
  * and deep-link parsing for booking and adoption routes.
  */
 export function useAnimoraRouter(initialPage: PageId) {
   const [activePage, setActivePage] = useState<PageId>(initialPage);
+  const [checkoutMode, setCheckoutMode] = useState<CheckoutMode>('cart');
   const [returnPageAfterAuth, setReturnPageAfterAuth] = useState<PageId | null>(null);
   const scrollSpyPage = activePage;
 
@@ -79,6 +91,7 @@ export function useAnimoraRouter(initialPage: PageId) {
   useEffect(() => {
     const handlePopState = () => {
       const path = window.location.pathname;
+      setCheckoutMode(parseCheckoutModeFromSearch(window.location.search));
       setBookingUrlState(
         parseServiceBookingUrl(window.location.pathname, window.location.search)
       );
@@ -124,7 +137,12 @@ export function useAnimoraRouter(initialPage: PageId) {
             Boolean(config.aliases?.some((a) => currentPath.startsWith(a)));
 
         if (!alreadyOnPath) {
-          window.history.pushState({}, '', config.path);
+          const preserveAuthSearch =
+            (page === 'login' || page === 'register') &&
+            (activePage === 'login' || activePage === 'register')
+              ? window.location.search
+              : '';
+          window.history.pushState({}, '', `${config.path}${preserveAuthSearch}`);
           if (config.dispatchPopState) {
             window.dispatchEvent(new PopStateEvent('popstate'));
           }
@@ -142,10 +160,15 @@ export function useAnimoraRouter(initialPage: PageId) {
   const handleNavigateCustomUrl = useCallback((path: string) => {
     window.history.pushState({}, '', path);
     window.dispatchEvent(new PopStateEvent('popstate'));
-    const matched = resolvePageFromPathname(path);
-    if (matched && !['login', 'register', 'account', 'pet-profiles', 'about'].includes(matched)) {
+    const qIdx = path.indexOf('?');
+    setCheckoutMode(
+      parseCheckoutModeFromSearch(qIdx >= 0 ? path.slice(qIdx) : '')
+    );
+    const pathnameOnly = qIdx >= 0 ? path.slice(0, qIdx) : path;
+    const matched = resolvePageFromPathname(pathnameOnly);
+    if (matched) {
       setActivePage(matched);
-    } else if (path === '/' || path === '') {
+    } else if (pathnameOnly === '/' || pathnameOnly === '') {
       setActivePage('home');
     }
     window.scrollTo({ top: 0, left: 0 });
@@ -165,6 +188,7 @@ export function useAnimoraRouter(initialPage: PageId) {
 
   return {
     activePage,
+    checkoutMode,
     returnPageAfterAuth,
     setReturnPageAfterAuth,
     bookingUrlState,

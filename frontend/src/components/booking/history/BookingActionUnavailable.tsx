@@ -43,6 +43,17 @@ export const BookingActionUnavailable = ({
       reason = isVi
         ? `Lịch hẹn đang ở trạng thái "${booking.status}" nên không thể ${actionLabel}.`
         : `This appointment is "${booking.status}" and cannot be changed.`;
+    } else if (
+      action === 'reschedule' &&
+      (policy.reason === 'under_3h_fee_30' || policy.reason === 'under_3h_postpaid_violation')
+    ) {
+      reason = isVi
+        ? 'Lịch hẹn còn dưới 3 giờ nên không thể đổi giờ trực tuyến trên web. Vui lòng liên hệ Lễ tân tại quầy để được hỗ trợ, hoặc thực hiện hủy lịch theo chính sách dưới 3 giờ.'
+        : 'Online rescheduling is locked within 3 hours of the appointment. Please contact reception for assistance or cancel under the <3h policy.';
+    } else if (policy.reason === 'overdue') {
+      reason = isVi
+        ? 'Lịch hẹn đã qua giờ bắt đầu nên không thể thao tác trực tuyến. Vui lòng gọi hotline phòng khám.'
+        : 'This appointment time has passed and cannot be modified online.';
     } else {
       reason = isVi
         ? `Hiện không thể ${actionLabel} lịch hẹn này.`

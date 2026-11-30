@@ -47,8 +47,8 @@ export const AboutUs = ({ lang, onOpenDetail }: AboutUsProps) => {
               style={{ color: 'var(--text)' }}
             >
               {isVi
-                ? 'Khởi nguồn từ niềm tin sâu sắc rằng mỗi người bạn nhỏ — dù là chú cún trung thành, bé mèo kiêu kỳ, bạn thỏ hiền lành, chú hamster tí hon hay cánh chim líu lo — đều xứng đáng được yêu thương, tôn trọng và chăm sóc bằng sự thấu hiểu y khoa tận tâm nhất.'
-                : 'Founded on the deep belief that every animal companion — whether a loyal canine, gentle feline, rabbit, tiny hamster, or bird — deserves boundless love, respect, and compassionate veterinary excellence.'}
+                ? 'Khởi nguồn từ niềm tin sâu sắc rằng mỗi người bạn nhỏ — dù là chú cún trung thành, bé mèo kiêu kỳ, bạn thỏ hiền lành hay chú hamster tí hon — đều xứng đáng được yêu thương, tôn trọng và chăm sóc bằng sự thấu hiểu y khoa tận tâm nhất.'
+                : 'Founded on the deep belief that every animal companion — whether a loyal canine, gentle feline, sweet rabbit, or tiny hamster — deserves boundless love, respect, and compassionate veterinary excellence.'}
             </p>
 
             <div className="space-y-2.5 pt-1">
@@ -57,8 +57,8 @@ export const AboutUs = ({ lang, onOpenDetail }: AboutUsProps) => {
                   ? 'Quy trình tiếp xúc nhẹ nhàng (Fear-Free) giảm thiểu tối đa căng thẳng'
                   : 'Certified Fear-Free protocols ensuring calm, stress-free clinical visits',
                 isVi
-                  ? 'Chuyên khoa chăm sóc đa loài riêng biệt: Chó, Mèo, Thỏ, Hamster, Chim'
-                  : 'Dedicated multi-species wings for Dogs, Cats, Rabbits, Hamsters & Birds',
+                  ? 'Chuyên khoa chăm sóc đa loài riêng biệt: Chó, Mèo, Thỏ, Chuột cảnh'
+                  : 'Dedicated multi-species wings for Dogs, Cats, Rabbits & Rodents',
                 isVi
                   ? 'Trạm cứu trợ & nhà chung nhận nuôi nhân đạo phi lợi nhuận'
                   : 'Non-profit animal sanctuary and ethical companion adoption network',

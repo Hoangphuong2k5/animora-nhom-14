@@ -60,13 +60,7 @@ export const CartRecommendedGrid = ({
         </div>
       </div>
 
-      <div
-        className={
-          isFeatured
-            ? 'grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6'
-            : 'grid grid-cols-2 md:grid-cols-4 gap-4 sm:gap-5'
-        }
-      >
+      <div className="grid grid-cols-1 min-[480px]:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
         {products.map((product) => (
           <ProductCard
             key={product.id}

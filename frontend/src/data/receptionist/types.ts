@@ -7,6 +7,8 @@ export const RECEPTIONIST_STORAGE_KEYS = {
   manualLedgers: "animora_receptionist_manual_ledgers_v1",
   invoices: "animora_receptionist_invoices_v1",
   leaveRequests: "animora_receptionist_leave_requests_v1",
+  notifications: "animora_receptionist_notifications_v1",
+  paidPrescriptionIds: "animora_receptionist_paid_rx_v1",
 } as const;
 
 export const RECEPTIONIST_SYNC_EVENT = "animora_receptionist_sync";
@@ -47,6 +49,11 @@ export interface WalkInPetRecord {
   declarationSource: "customer_declared" | "vet_locked";
   lockedByVet: boolean;
   isHidden?: boolean;
+  hiddenAt?: string;
+  hiddenReason?: string;
+  restoredAt?: string;
+  restoredBy?: string;
+  restoredReason?: string;
   createdBy: string;
   createdAt: string;
 }
@@ -59,19 +66,21 @@ export type ReceptionistAuditActionType =
   | "booking_checkin"
   | "booking_delay_30m"
   | "booking_reschedule"
+  | "booking_emergency_sync"
   | "booking_cancel"
   | "booking_noshow"
   | "booking_undo_noshow"
   | "weight_price_adjust"
   | "weight_price_decline"
   | "payment_collect"
+  | "prescription_collect"
   | "manual_refund_compensation"
   | "invoice_issue"
   | "leave_request_submit"
   | "leave_request_cancel"
   | "leave_request_review";
 
-export type ReceptionistLeaveType = "rotational" | "sick" | "unpaid";
+export type ReceptionistLeaveType = "rotational" | "sick" | "unpaid" | "emergency";
 
 export interface ReceptionistLeaveRequest {
   id: string;
@@ -87,8 +96,23 @@ export interface ReceptionistLeaveRequest {
   reviewedBy?: string;
   reviewedAt?: string;
   managerNote?: string;
+  /** Người trực quầy thay thế khi LT nghỉ phép / nghỉ gấp */
+  coverStaffName?: string;
+  /** Đánh dấu bản ghi nghỉ gấp do Quản lý tạo hộ */
+  createdByManager?: boolean;
   exceedsMonthlyLeaveLimit?: boolean;
   policyWarnings?: string[];
+}
+
+export interface ReceptionistNotification {
+  id: string;
+  staffId: string;
+  type: "leave_approved" | "leave_rejected" | "leave_urgent_created";
+  title: string;
+  body: string;
+  dateIso: string;
+  createdAt: string;
+  unread: boolean;
 }
 
 export interface ReceptionistAuditLogEntry {
@@ -144,6 +168,27 @@ export interface ServiceInvoiceRecord {
   note?: string;
 }
 
+export interface CustomerViolationBookingRef {
+  bookingId: string;
+  code: string;
+  date: string;
+  timeSlot?: string;
+  service: string;
+  petName?: string;
+  kind: "late_cancel" | "no_show";
+  occurredAt: string;
+  reason?: string;
+}
+
+export interface CustomerPrepaidUnlockRef {
+  bookingId: string;
+  code: string;
+  date: string;
+  service: string;
+  completedAt: string;
+  amount: number;
+}
+
 export interface CustomerViolationAssessment {
   phone: string;
   violationCount: number;
@@ -151,11 +196,17 @@ export interface CustomerViolationAssessment {
   noShowCount: number;
   prepaidCompletedSinceLock: number;
   isPostpaidLocked: boolean;
+  /** Mốc thời điểm bị khóa Trả sau (khi chạm vi phạm thứ 2 trong chu kỳ hiện tại) */
+  lockedAt?: string | null;
   /** Mốc thời điểm mở khóa trả sau gần nhất (tương ứng violation_reset_at ở DB) */
   postpaidUnlockedAt?: string | null;
   hasWarning: boolean;
   warningMessage: string | null;
   lockReasonMessage: string | null;
+  /** Chi tiết từng ca vi phạm trong chu kỳ 90 ngày hiện hành (phục vụ đối chiếu trong Hồ sơ 360°) */
+  violatingBookings?: CustomerViolationBookingRef[];
+  /** Chi tiết các ca Trả trước (paid) đã hoàn thành kể từ lúc khóa (tiến độ X/2) */
+  qualifyingPrepaidBookings?: CustomerPrepaidUnlockRef[];
 }
 
 export interface WeightPriceAdjustmentQuote {
@@ -295,6 +346,28 @@ export const INITIAL_WALK_IN_PETS: WalkInPetRecord[] = [
     isHidden: false,
     createdBy: "LT. Trần Ngọc Bảo Trâm",
     createdAt: "2026-11-21T09:16:00.000Z",
+  },
+  {
+    id: "wpet-3",
+    customerId: "cus-walkin-2",
+    ownerName: "Nguyễn Minh Anh",
+    ownerPhone: "0901234567",
+    name: "Cà Phê",
+    species: "Mèo",
+    breed: "Mèo Anh lông ngắn",
+    gender: "Đực",
+    age: "2.5 tuổi",
+    weightKg: 4.9,
+    allergies: "Không ghi nhận",
+    behaviorNote: "Hiền, dễ hợp tác khi khám",
+    neutered: true,
+    declarationSource: "vet_locked",
+    lockedByVet: true,
+    isHidden: true,
+    hiddenAt: "2026-11-12T09:30:00.000Z",
+    hiddenReason: "Khách tạm gửi bé cho người thân chăm sóc dài ngày",
+    createdBy: "Hệ thống",
+    createdAt: "2026-02-04T09:10:00.000Z",
   },
 ];
 

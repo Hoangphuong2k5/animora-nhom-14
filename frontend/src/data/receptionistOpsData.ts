@@ -4,9 +4,11 @@
  */
 export * from "./receptionist/types";
 export * from "./receptionist/storage";
+export * from "./receptionist/petWeightConstraints";
 export * from "./receptionist/customerPetOps";
 export * from "./receptionist/violationOps";
 export * from "./receptionist/counterFlowOps";
 export * from "./receptionist/billingOps";
 export * from "./receptionist/leaveOps";
 export * from "./receptionist/posOps";
+export * from "./receptionist/rxAndCounterV15Ops";

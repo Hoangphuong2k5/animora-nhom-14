@@ -7,7 +7,6 @@ import {
   formatEstimatedPriceText,
   formatIsoDateForDisplay,
   getPetTypeLabel,
-  getPreferredContactLabel,
   resolveServiceBySlugOrName,
 } from '@/data/serviceBookingData';
 import { ServiceBookingDraft } from '@/hooks/booking/useServiceBookingWizard';
@@ -57,7 +56,6 @@ export const BookingSuccessView = ({
   };
 
   const bkService = resolveServiceBySlugOrName(bk.serviceSlug || bk.service);
-  const contactMethodLabel = getPreferredContactLabel(bk.preferredContact, lang);
 
   return (
     <div
@@ -122,8 +120,8 @@ export const BookingSuccessView = ({
             style={{ color: 'var(--text-muted)' }}
           >
             {isVi
-              ? `Chúng tôi sẽ liên hệ xác nhận qua ${contactMethodLabel} trong thời gian sớm nhất.`
-              : `We will contact you via ${contactMethodLabel} as soon as possible to confirm.`}
+              ? 'Chúng tôi sẽ liên hệ xác nhận trong thời gian sớm nhất.'
+              : 'We will contact you as soon as possible to confirm.'}
           </p>
         </div>
 

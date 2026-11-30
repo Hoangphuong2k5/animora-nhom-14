@@ -5,7 +5,7 @@ import ReceptionistSidebar from "@/components/receptionist/ReceptionistSidebar";
 export const metadata: Metadata = {
   title: "Animora Lễ Tân | Vận hành Quầy & Thu Ngân",
   description:
-    "Cổng Lễ tân Animora v1.4: Tiếp nhận khách vãng lai, đặt lịch giúp, check-in, điều chỉnh giá theo cân thực tế và thu ngân.",
+    "Cổng Lễ tân Animora: Tiếp nhận khách vãng lai, đặt lịch POS, check-in, cân thực tế, thu dịch vụ & đơn thuốc theo ca.",
 };
 
 export default function ReceptionistLayout({

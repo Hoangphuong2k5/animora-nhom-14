@@ -41,8 +41,8 @@ export const initialPets: Pet[] = [
   {
     id: 'pet-4',
     name: 'Hạt Dẻ',
-    species: 'Hamster',
-    breed: 'Golden Syrian Hamster',
+    species: 'Chuột',
+    breed: 'Chuột lang / Hamster',
     gender: 'Đực',
     age: '6 tháng',
     weight: '0.14 kg',
@@ -52,12 +52,12 @@ export const initialPets: Pet[] = [
   },
   {
     id: 'pet-5',
-    name: 'Rio',
-    species: 'Chim',
-    breed: 'Vẹt Cockatiel Má Hồng',
+    name: 'Mây Trắng',
+    species: 'Thỏ',
+    breed: 'Thỏ Mini Lop',
     gender: 'Đực',
     age: '1 tuổi',
-    weight: '0.11 kg',
+    weight: '1.4 kg',
     photo: '/assets/adoption/kiwi-1.jpg',
     nextCheckupDate: '10/12/2026',
     owner: 'Phạm Bảo Ngọc',
@@ -95,9 +95,9 @@ export const initialVaccinations: Vaccination[] = [
   { id: 'vac-9', petId: 'pet-4', vaccineName: 'Khám tổng quát & Kiểm tra túi má', status: 'vaccinated', date: '02/09/2026' },
   { id: 'vac-10', petId: 'pet-4', vaccineName: 'Chăm sóc da lông & Ký sinh trùng', status: 'due_soon', date: '25/11/2026' },
 
-  // Rio (Chim / Vẹt)
-  { id: 'vac-11', petId: 'pet-5', vaccineName: 'Vắc-xin Polyomavirus ở vẹt', status: 'vaccinated', date: '19/07/2026' },
-  { id: 'vac-12', petId: 'pet-5', vaccineName: 'Tỉa móng & Kiểm tra mỏ định kỳ', status: 'due_soon', date: '10/12/2026' },
+  // Mây Trắng (Thỏ)
+  { id: 'vac-11', petId: 'pet-5', vaccineName: 'Vắc-xin Xuất huyết Thỏ (RHDV2)', status: 'vaccinated', date: '19/07/2026' },
+  { id: 'vac-12', petId: 'pet-5', vaccineName: 'Kiểm tra răng cửa & cắt móng định kỳ', status: 'due_soon', date: '10/12/2026' },
 
   // Mochi (Chó)
   { id: 'vac-13', petId: 'pet-6', vaccineName: '5 Bệnh ở chó puppy', status: 'vaccinated', date: '05/08/2026' },

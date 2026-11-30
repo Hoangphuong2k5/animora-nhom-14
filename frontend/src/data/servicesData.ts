@@ -1,12 +1,10 @@
-export type ServiceCategoryId = 'all' | 'vet' | 'spa' | 'training';
+export type ServiceCategoryId = 'all' | 'vet' | 'spa';
 
 export type ServiceIconType =
   | 'checkup'
   | 'vaccine'
   | 'deworm'
   | 'spa'
-  | 'training'
-  | 'boarding'
   | 'dental';
 
 export interface ServiceStep {
@@ -30,7 +28,7 @@ export interface ServiceFaqItem {
 }
 
 export interface ServiceEntity {
-  id: 'checkup' | 'vaccine' | 'deworm' | 'spa' | 'training' | 'dental';
+  id: 'checkup' | 'vaccine' | 'deworm' | 'spa' | 'dental';
   slug: string;
   name: {
     vi: string;
@@ -88,7 +86,6 @@ export const SERVICE_CATEGORIES: {
   { id: 'all', labelVi: 'Tất cả dịch vụ', labelEn: 'All Services' },
   { id: 'vet', labelVi: 'Thú y & Nha khoa', labelEn: 'Veterinary & Dental' },
   { id: 'spa', labelVi: 'Spa & Grooming', labelEn: 'Spa & Grooming' },
-  { id: 'training', labelVi: 'Huấn luyện', labelEn: 'Training' },
 ];
 
 export const formatServicePrice = (price: number): string => {
@@ -111,8 +108,8 @@ export const SERVICES_DATA: ServiceEntity[] = [
     },
     icon: 'checkup',
     shortDescription: {
-      vi: 'Khám lâm sàng 12 bước, siêu âm ổ bụng, xét nghiệm máu sinh hóa và phác đồ tiêm chủng chuẩn quốc tế cho chó, mèo, thỏ, hamster và chim cảnh.',
-      en: '12-point clinical exam, abdominal ultrasound, blood panel, and customized vaccination schedules across dogs, cats, rabbits, hamsters, and birds.',
+      vi: 'Khám lâm sàng 12 bước, siêu âm ổ bụng, xét nghiệm máu sinh hóa và phác đồ tiêm chủng chuẩn quốc tế cho chó, mèo, chuột và thỏ.',
+      en: '12-point clinical exam, abdominal ultrasound, blood panel, and customized vaccination schedules across dogs, cats, rodents, and rabbits.',
     },
     description: {
       vi: [
@@ -135,8 +132,8 @@ export const SERVICES_DATA: ServiceEntity[] = [
     dependsOnWeight: true,
     defaultPaymentTiming: 'postpaid',
     suitablePets: {
-      vi: 'Chó, Mèo, Thỏ, Hamster, Chim cảnh',
-      en: 'Dogs, Cats, Rabbits, Hamsters, Exotic Birds',
+      vi: 'Chó, Mèo, Chuột, Thỏ',
+      en: 'Dogs, Cats, Rodents, Rabbits',
     },
     included: {
       vi: [
@@ -220,12 +217,12 @@ export const SERVICES_DATA: ServiceEntity[] = [
           'The package covers pre-vaccine screening and scheduling. Specific vaccine doses are quoted transparently based on species and required protection.',
       },
       {
-        questionVi: 'Thỏ cảnh và Hamster có bác sĩ chuyên khoa riêng không?',
-        questionEn: 'Do you have dedicated specialists for rabbits and hamsters?',
+        questionVi: 'Thỏ cảnh và chuột cảnh có bác sĩ chuyên khoa riêng không?',
+        questionEn: 'Do you have dedicated specialists for rabbits and rodents?',
         answerVi:
-          'Có. Animora có chuyên khoa Thú nhỏ & Ngoại lai riêng biệt với thiết bị soi răng hàm, nghe nhịp tim tần số cao chuyên dụng cho thỏ, chuột lang, hamster và chim vẹt.',
+          'Có. Animora có chuyên khoa Thú nhỏ riêng biệt với thiết bị soi răng hàm, nghe nhịp tim tần số cao chuyên dụng cho thỏ và chuột cảnh.',
         answerEn:
-          'Yes. Animora has a dedicated Exotic & Small Pet wing with specialized dental otoscopes and high-frequency stethoscopes for rabbits, guinea pigs, hamsters, and birds.',
+          'Yes. Animora has a dedicated Small Pet wing with specialized dental otoscopes and high-frequency stethoscopes for rabbits and rodents.',
       },
     ],
   },
@@ -363,143 +360,12 @@ export const SERVICES_DATA: ServiceEntity[] = [
     ],
   },
   {
-    id: 'training',
-    slug: 'huan-luyen',
-    minAdvanceHours: 12,
-    name: {
-      vi: 'Huấn luyện',
-      en: 'Positive Behavioral Training',
-    },
-    category: 'training',
-    categoryLabel: {
-      vi: 'Huấn luyện',
-      en: 'Training',
-    },
-    icon: 'training',
-    shortDescription: {
-      vi: 'Phương pháp khen thưởng tích cực (Positive Reinforcement) giúp bé xây dựng thói quen đi vệ sinh đúng chỗ, giao tiếp tự tin và giảm lo âu.',
-      en: '100% force-free positive reinforcement training for potty habits, calm leash manners, socialization, and anxiety relief.',
-    },
-    description: {
-      vi: [
-        'Chương trình Huấn luyện & Giao tiếp Hành vi tại Animora áp dụng 100% phương pháp củng cố tích cực (Positive Reinforcement) đạt chuẩn Hiệp hội Hành vi Động vật Quốc tế (IAABC) — tuyệt đối không dùng quát mắng hay áp lực tâm lý.',
-        'Huấn luyện viên làm việc trực tiếp 1-kèm-1 cùng bé và chủ nuôi để giải mã ngôn ngữ cơ thể, xây dựng thói quen đi vệ sinh đúng khay, đi dạo không kéo dây và khắc phục chứng lo âu khi xa chủ.',
-        'Mỗi buổi học kết thúc bằng cẩm nang thực hành 10 phút mỗi ngày tại nhà, giúp gắn kết tình cảm bền chặt giữa bé và cả gia đình.',
-      ],
-      en: [
-        'Animora’s Positive Behavioral Training uses 100% force-free, reward-based methods certified by the International Association of Animal Behavior Consultants (IAABC)—never punishment or intimidation.',
-        'Our behaviorists work 1-on-1 with your pet and family to decode body language, establish reliable potty habits, master loose-leash walking, and soothe separation anxiety.',
-        'Every session includes a practical 10-minute daily home routine to strengthen trust and joyful communication between you and your companion.',
-      ],
-    },
-    duration: {
-      vi: '60 phút / buổi',
-      en: '60 mins / session',
-    },
-    durationMinutes: 60,
-    priceFrom: 690000,
-    dependsOnWeight: false,
-    defaultPaymentTiming: 'postpaid',
-    suitablePets: {
-      vi: 'Chó, Mèo, Thỏ cảnh, Vẹt cảnh',
-      en: 'Dogs, Cats, Rabbits, Parrots',
-    },
-    included: {
-      vi: [
-        'Đánh giá tâm lý & thói quen hành vi 1-kèm-1',
-        'Rèn nếp đi vệ sinh đúng khay cho chó, mèo & thỏ',
-        'Khắc phục thói quen sủa nhiều hoặc sợ người lạ',
-        'Hướng dẫn chủ nuôi đồng hành thực hành tại nhà',
-        'Bài tập kích thích trí thông minh (Enrichment Puzzle)',
-        'Báo cáo tiến độ video & hỗ trợ giải đáp trực tuyến',
-      ],
-      en: [
-        '1-on-1 behavioral & temperament assessment',
-        'Litter & potty training for puppies, kittens & rabbits',
-        'Reactivity, barking & separation anxiety coaching',
-        'Take-home parent coaching guide',
-        'Cognitive enrichment & puzzle games',
-        'Video progress log & ongoing online support',
-      ],
-    },
-    steps: [
-      {
-        titleVi: 'Đánh giá tính cách & môi trường sống',
-        titleEn: 'Temperament & Lifestyle Assessment',
-        textVi: 'Tìm hiểu thói quen sinh hoạt, nguyên nhân gây căng thẳng hoặc hành vi chưa mong muốn.',
-        textEn: 'Analyze daily routines, triggers, and underlying emotional needs.',
-      },
-      {
-        titleVi: 'Thiết lập tín hiệu thưởng Clicker êm ái',
-        titleEn: 'Clicker & Reward Marker Conditioning',
-        textVi: 'Giúp bé hiểu rõ hành vi đúng thông qua tín hiệu âm thanh nhẹ và phần thưởng hữu cơ.',
-        textEn: 'Build clear communication using gentle clicker markers and high-value organic treats.',
-      },
-      {
-        titleVi: 'Thực hành tình huống thực tế 1-kèm-1',
-        titleEn: '1-on-1 Real-World Scenario Practice',
-        textVi: 'Rèn kỹ năng bình tĩnh khi gặp người lạ, thú cưng khác và nghe hiệu lệnh cơ bản.',
-        textEn: 'Practice calm greetings, impulse control, and reliable recall in our enrichment garden.',
-      },
-      {
-        titleVi: 'Chuyển giao kỹ năng cho chủ nuôi',
-        titleEn: 'Pet Parent Handover & Home Plan',
-        textVi: 'Hướng dẫn ba mẹ cách duy trì phản xạ tích cực chỉ với 10 phút tương tác mỗi ngày.',
-        textEn: 'Coach pet parents on maintaining progress with simple 10-minute daily games.',
-      },
-    ],
-    priceTable: [
-      { weightRangeVi: 'Dưới 5kg', weightRangeEn: 'Under 5kg', price: 690000 },
-      { weightRangeVi: '5 - 10kg', weightRangeEn: '5 - 10kg', price: 750000 },
-      { weightRangeVi: '10 - 20kg', weightRangeEn: '10 - 20kg', price: 850000 },
-      { weightRangeVi: 'Trên 20kg', weightRangeEn: 'Over 20kg', price: 950000 },
-    ],
-    tips: {
-      vi: [
-        'Cho bé ăn bữa nhẹ (khoảng 50% khẩu phần) trước buổi học để bé hào hứng với bánh thưởng huấn luyện.',
-        'Mang theo dây dắt ngực (Harness) vừa vặn và món đồ chơi bé yêu thích nhất.',
-        'Khuyến khích các thành viên trong gia đình cùng tham gia 15 phút cuối buổi để thống nhất khẩu lệnh.',
-      ],
-      en: [
-        'Feed a light half-meal before class so your pet stays motivated for training treats.',
-        'Bring a comfortable front-clip harness and your pet’s favorite toy.',
-        'Family members are encouraged to join the final 15 minutes to keep cues consistent at home.',
-      ],
-    },
-    faq: [
-      {
-        questionVi: 'Bé đã lớn tuổi (trên 3 tuổi) có còn huấn luyện sửa thói quen được không?',
-        questionEn: 'Can adult pets over 3 years old still learn new habits?',
-        answerVi:
-          'Hoàn toàn được. Với phương pháp củng cố tích cực, thú cưng ở mọi lứa tuổi đều có thể học thói quen mới và giảm lo âu hiệu quả.',
-        answerEn:
-          'Yes! With positive reinforcement, adult and senior pets learn new habits and overcome anxiety wonderfully.',
-      },
-      {
-        questionVi: 'Cần bao nhiêu buổi để bé đi vệ sinh đúng chỗ?',
-        questionEn: 'How many sessions does potty training usually take?',
-        answerVi:
-          'Thông thường sau 2–3 buổi hướng dẫn kết hợp sắp xếp lại khu vực khay vệ sinh tại nhà, hơn 90% các bé đã hình thành phản xạ đúng chỗ.',
-        answerEn:
-          'Most puppies, kittens, and rabbits master consistent litter or pad habits within 2–3 guided sessions plus home setup.',
-      },
-      {
-        questionVi: 'Animora có nhận huấn luyện thỏ cảnh và vẹt cảnh không?',
-        questionEn: 'Do you offer training for rabbits and parrots?',
-        answerVi:
-          'Có. Chúng tôi có các bài tập Clicker giúp thỏ đi vệ sinh đúng khay, tự nguyện vào lồng và giúp vẹt làm quen đứng tay thân thiện.',
-        answerEn:
-          'Yes. We offer clicker training for rabbit litter habits, voluntary carrier entry, and gentle parrot step-up bonding.',
-      },
-    ],
-  },
-  {
     id: 'dental',
     slug: 'nha-khoa-thu-nho',
-    minAdvanceHours: 24,
+    minAdvanceHours: 3,
     name: {
       vi: 'Nha khoa',
-      en: 'Dental & Exotic Small Pet Care',
+      en: 'Dental & Small Pet Care',
     },
     category: 'vet',
     categoryLabel: {
@@ -508,8 +374,8 @@ export const SERVICES_DATA: ServiceEntity[] = [
     },
     icon: 'dental',
     shortDescription: {
-      vi: 'Lấy cao răng sóng siêu âm êm ái cho chó mèo, chỉnh nha & mài răng chuyên sâu cho thỏ cảnh, chuột lang và tỉa mỏ/móng an toàn cho chim vẹt.',
-      en: 'Ultrasonic dental scaling for dogs and cats, specialized molar trimming for rabbits & guinea pigs, and avian beak/nail care.',
+      vi: 'Lấy cao răng sóng siêu âm êm ái cho chó mèo, chỉnh nha & mài răng chuyên sâu cho thỏ cảnh và chuột cảnh.',
+      en: 'Ultrasonic dental scaling for dogs and cats, plus specialized molar trimming for rabbits & rodents.',
     },
     description: {
       vi: [
@@ -532,14 +398,14 @@ export const SERVICES_DATA: ServiceEntity[] = [
     dependsOnWeight: true,
     defaultPaymentTiming: 'prepaid',
     suitablePets: {
-      vi: 'Thỏ, Hamster, Chuột lang, Chim vẹt, Chó, Mèo',
-      en: 'Rabbits, Hamsters, Guinea Pigs, Parrots, Dogs, Cats',
+      vi: 'Thỏ, Hamster, Chuột lang, Chó, Mèo',
+      en: 'Rabbits, Hamsters, Guinea Pigs, Dogs, Cats',
     },
     included: {
       vi: [
         'Kiểm tra khớp cắn & răng hàm chuyên sâu cho Thỏ/Bọ ú',
         'Làm sạch mảng bám bằng sóng siêu âm không đau',
-        'Kiểm tra túi má Hamster & tỉa mỏ/móng Chim cảnh',
+        'Kiểm tra túi má Hamster & cắt tỉa móng an toàn cho thú nhỏ',
         'Gel thảo mộc kháng khuẩn bảo vệ nướu sau chăm sóc',
         'Đánh bóng bề mặt men răng hạn chế bám mảng mới',
         'Tư vấn khẩu phần cỏ khô Timothy & đồ chơi mài răng',
@@ -547,7 +413,7 @@ export const SERVICES_DATA: ServiceEntity[] = [
       en: [
         'Deep molar & occlusal check for Rabbits & Guinea Pigs',
         'Gentle ultrasonic plaque removal',
-        'Hamster cheek pouch & avian grooming check',
+        'Hamster cheek pouch & gentle small-pet nail grooming check',
         'Post-care herbal gum protection gel',
         'Enamel polishing to slow future tartar buildup',
         'Timothy hay & natural dental chew nutrition guide',
@@ -615,12 +481,12 @@ export const SERVICES_DATA: ServiceEntity[] = [
           'No. Piezo ultrasonic tips vibrate at a frequency that shatters tartar while leaving enamel intact, followed by protective polishing.',
       },
       {
-        questionVi: 'Chim vẹt tỉa mỏ và móng có bị chảy máu hay đau không?',
-        questionEn: 'Is avian beak and nail reshaping painful for parrots?',
+        questionVi: 'Kiểm tra túi má và cắt móng cho Hamster, Chuột lang có làm bé hoảng sợ không?',
+        questionEn: 'Is cheek pouch and nail care stressful for hamsters and guinea pigs?',
         answerVi:
-          'Bác sĩ sử dụng đầu mài kim cương mịn tốc độ thấp có đèn soi mạch máu, hoàn toàn không gây đau hay chảy máu cho bé.',
+          'Bác sĩ thực hiện trong phòng khám cách âm, thao tác nhẹ nhàng chuẩn Fear-Free bằng dụng cụ chuyên dụng cỡ siêu nhỏ, hoàn toàn không gây đau hay căng thẳng cho bé.',
         answerEn:
-          'Our avian specialist uses low-speed diamond burrs with vascular transillumination, ensuring a painless, blood-free trim.',
+          'Our small-pet specialist works in a sound-insulated Fear-Free suite using micro-precision instruments, ensuring a gentle, stress-free experience.',
       },
     ],
   },

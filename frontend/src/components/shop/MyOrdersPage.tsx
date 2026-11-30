@@ -1,16 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  CheckCircle2,
-  Clock,
   Package,
-  PackageCheck,
-  RotateCcw,
   Search,
   ShoppingBag,
+  Star,
   Truck,
-  XCircle,
+  X,
 } from 'lucide-react';
-import { Language, PageId, UserAccount } from '@/types';
+import { Language, PageId, Pet, Product, UserAccount } from '@/types';
 import type {
   CustomerOrder,
   ReturnRefundRequest,
@@ -18,56 +15,95 @@ import type {
 } from '@/types/order.type';
 import {
   ORDERS_SYNC_EVENT,
+  cancelCustomerOrderInStorage,
   createReturnRefundRequest,
   doesOrderBelongToUser,
-  getOrderStatusLabel,
   readOrdersFromStorage,
   readReturnsFromStorage,
   updateOrderStatusInStorage,
 } from '@/utils/orderSync';
+import {
+  PRODUCT_REVIEWS_SYNC_EVENT,
+  createCustomerProductReviewInStorage,
+  getOrderItemReviewKey,
+  isOrderEligibleForReview,
+  readCustomerProductReviewsFromStorage,
+  resolveOrderItemProduct,
+  type CustomerProductReview,
+  type OrderReviewableItemTarget,
+} from '@/utils/productReviewSync';
 import { cleanBookingPhoneDigits } from '@/data/serviceBookingData';
-import { formatVnd } from '@/utils/cartLogic';
+import { evaluateOrderReturnEligibility } from '@/utils/orderReturnPolicy';
 import { OrderReturnPageView } from './OrderReturnPageView';
+import { OrderCard } from './orders/OrderCard';
+import { OrderReviewsSection } from './orders/OrderReviewsSection';
+import { ProductReviewDialog } from './orders/ProductReviewDialog';
+import { CancelOrderDialog } from './orders/CancelOrderDialog';
 
 interface MyOrdersPageProps {
   lang: Language;
   currentUser: UserAccount | null;
+  products?: Product[];
+  pets?: Pet[];
+  onReorderToCheckout?: (
+    items: Array<{ product: Product; quantity: number; selectedSpec?: string }>
+  ) => void;
   onNavigate: (page: PageId) => void;
+  onNavigateUrl?: (path: string) => void;
   onShowToast: (text: string) => void;
 }
 
-type OrdersMainTab = 'orders' | 'returns';
-type OrderStatusFilter = 'all' | 'pending' | 'in_progress' | 'delivered' | 'received' | 'returned';
+type OrderStatusFilter =
+  | 'all'
+  | 'pending'
+  | 'in_progress'
+  | 'delivered'
+  | 'received'
+  | 'reviews'
+  | 'returned'
+  | 'cancelled';
 
 function parseMyOrdersRoute(): {
   isReturnRoute: boolean;
   orderCodeParam: string | null;
-  activeTab: OrdersMainTab;
+  initialFilter: OrderStatusFilter;
 } {
   if (typeof window === 'undefined') {
-    return { isReturnRoute: false, orderCodeParam: null, activeTab: 'orders' };
+    return { isReturnRoute: false, orderCodeParam: null, initialFilter: 'all' };
   }
   const path = window.location.pathname;
   const params = new URLSearchParams(window.location.search);
   const isReturnRoute = path.startsWith('/don-hang/doi-tra');
   const orderCodeParam = params.get('order');
   const tabParam = params.get('tab');
+  const initialFilter: OrderStatusFilter =
+    tabParam === 'returns'
+      ? 'returned'
+      : tabParam === 'reviews'
+        ? 'reviews'
+        : 'all';
   return {
     isReturnRoute,
     orderCodeParam,
-    activeTab: tabParam === 'returns' ? 'returns' : 'orders',
+    initialFilter,
   };
 }
 
 export const MyOrdersPage = ({
   lang,
   currentUser,
+  products = [],
+  pets = [],
+  onReorderToCheckout,
   onNavigate,
+  onNavigateUrl,
   onShowToast,
 }: MyOrdersPageProps) => {
   const isVi = lang === 'vi';
   const [orders, setOrders] = useState<CustomerOrder[]>([]);
   const [returns, setReturns] = useState<ReturnRefundRequest[]>([]);
+  const [productReviews, setProductReviews] = useState<CustomerProductReview[]>([]);
+  const [searchQuery, setSearchQuery] = useState('');
   const [lookupCode, setLookupCode] = useState('');
   const [lookupPhone, setLookupPhone] = useState('');
   const [verifiedGuestOrderCode, setVerifiedGuestOrderCode] = useState<string | null>(
@@ -76,21 +112,28 @@ export const MyOrdersPage = ({
   const [lookupError, setLookupError] = useState<string | null>(null);
 
   const initialRoute = parseMyOrdersRoute();
-  const [activeTab, setActiveTab] = useState<OrdersMainTab>(initialRoute.activeTab);
-  const [statusFilter, setStatusFilter] = useState<OrderStatusFilter>('all');
+  const [statusFilter, setStatusFilter] = useState<OrderStatusFilter>(
+    initialRoute.initialFilter
+  );
   const [isReturnRoute, setIsReturnRoute] = useState<boolean>(initialRoute.isReturnRoute);
   const [returningOrder, setReturningOrder] = useState<CustomerOrder | null>(null);
+  const [cancellingOrder, setCancellingOrder] = useState<CustomerOrder | null>(null);
+  const [reviewingTarget, setReviewingTarget] =
+    useState<OrderReviewableItemTarget | null>(null);
 
   useEffect(() => {
     const syncData = () => {
       setOrders(readOrdersFromStorage());
       setReturns(readReturnsFromStorage());
+      setProductReviews(readCustomerProductReviewsFromStorage());
     };
     syncData();
     window.addEventListener(ORDERS_SYNC_EVENT, syncData);
+    window.addEventListener(PRODUCT_REVIEWS_SYNC_EVENT, syncData);
     window.addEventListener('storage', syncData);
     return () => {
       window.removeEventListener(ORDERS_SYNC_EVENT, syncData);
+      window.removeEventListener(PRODUCT_REVIEWS_SYNC_EVENT, syncData);
       window.removeEventListener('storage', syncData);
     };
   }, []);
@@ -112,7 +155,9 @@ export const MyOrdersPage = ({
     const syncRouteState = () => {
       const parsed = parseMyOrdersRoute();
       setIsReturnRoute(parsed.isReturnRoute);
-      setActiveTab(parsed.activeTab);
+      if (parsed.initialFilter === 'returned' || parsed.initialFilter === 'reviews') {
+        setStatusFilter(parsed.initialFilter);
+      }
       if (parsed.isReturnRoute) {
         const matched = parsed.orderCodeParam
           ? visibleOrders.find(
@@ -131,42 +176,131 @@ export const MyOrdersPage = ({
     return () => window.removeEventListener('popstate', syncRouteState);
   }, [visibleOrders]);
 
-  const visibleReturns = useMemo(() => {
-    const orderCodes = new Set(visibleOrders.map((o) => o.orderCode.toUpperCase()));
-    return returns.filter((r) => {
-      if (orderCodes.has(r.orderCode.toUpperCase())) return true;
-      if (currentUser) {
-        if (r.userId && r.userId === currentUser.id) return true;
-        const rPhone = cleanBookingPhoneDigits(r.phone || '');
-        const uPhone = cleanBookingPhoneDigits(currentUser.phone || '');
-        if (rPhone && uPhone && rPhone === uPhone) return true;
+  const returnsByOrderCode = useMemo(() => {
+    const map = new Map<string, ReturnRefundRequest>();
+    for (const r of returns) {
+      const key = r.orderCode.toUpperCase();
+      if (!map.has(key)) {
+        map.set(key, r);
       }
-      return false;
-    });
-  }, [returns, visibleOrders, currentUser]);
+    }
+    return map;
+  }, [returns]);
+
+  const reviewsByKey = useMemo(() => {
+    const map = new Map<string, CustomerProductReview>();
+    for (const rev of productReviews) {
+      if (!map.has(rev.reviewKey)) {
+        map.set(rev.reviewKey, rev);
+      }
+    }
+    return map;
+  }, [productReviews]);
+
+  const visibleOrderCodesSet = useMemo(
+    () => new Set(visibleOrders.map((o) => o.orderCode.toUpperCase())),
+    [visibleOrders]
+  );
+
+  const userSubmittedReviews = useMemo(
+    () =>
+      productReviews.filter((r) =>
+        visibleOrderCodesSet.has(r.orderCode.toUpperCase())
+      ),
+    [productReviews, visibleOrderCodesSet]
+  );
+
+  const pendingReviewTargets = useMemo<OrderReviewableItemTarget[]>(() => {
+    const list: OrderReviewableItemTarget[] = [];
+    for (const order of visibleOrders) {
+      if (!isOrderEligibleForReview(order)) continue;
+      for (const item of order.items) {
+        const resolvedProduct = resolveOrderItemProduct(item, products);
+        const productId = item.productId || resolvedProduct?.id || item.productName;
+        const reviewKey = getOrderItemReviewKey(
+          order.orderCode,
+          productId,
+          item.productName,
+          item.selectedSpec
+        );
+        if (!reviewsByKey.has(reviewKey)) {
+          list.push({
+            reviewKey,
+            order,
+            item,
+            resolvedProduct,
+            productId,
+            productSlug: resolvedProduct?.slug,
+            productImage: item.image || resolvedProduct?.image,
+          });
+        }
+      }
+    }
+    return list;
+  }, [visibleOrders, products, reviewsByKey]);
 
   const eligibleOrdersForReturn = useMemo(() => {
     const requestedCodes = new Set(returns.map((r) => r.orderCode.toUpperCase()));
-    const list = visibleOrders.filter(
+    return visibleOrders.filter(
       (o) =>
-        o.status !== 'returned' && !requestedCodes.has(o.orderCode.toUpperCase())
+        !requestedCodes.has(o.orderCode.toUpperCase()) &&
+        evaluateOrderReturnEligibility(o).eligible
     );
-    return list.length > 0 ? list : visibleOrders;
   }, [visibleOrders, returns]);
 
+  const inProgressCount = useMemo(
+    () =>
+      visibleOrders.filter(
+        (o) => o.status === 'pending' || o.status === 'packing' || o.status === 'shipping'
+      ).length,
+    [visibleOrders]
+  );
+
+  const returnRelatedCount = useMemo(
+    () =>
+      visibleOrders.filter(
+        (o) =>
+          o.status === 'returned' || returnsByOrderCode.has(o.orderCode.toUpperCase())
+      ).length,
+    [visibleOrders, returnsByOrderCode]
+  );
+
+  const cancelledCount = useMemo(
+    () => visibleOrders.filter((o) => o.status === 'cancelled').length,
+    [visibleOrders]
+  );
+
   const filteredOrders = useMemo(() => {
-    if (statusFilter === 'all') return visibleOrders;
-    if (statusFilter === 'in_progress') {
-      return visibleOrders.filter(
-        (o) => o.status === 'packing' || o.status === 'shipping'
-      );
-    }
-    return visibleOrders.filter((o) => o.status === statusFilter);
-  }, [visibleOrders, statusFilter]);
+    const byStatus =
+      statusFilter === 'all' || statusFilter === 'reviews'
+        ? visibleOrders
+        : statusFilter === 'in_progress'
+          ? visibleOrders.filter(
+              (o) => o.status === 'packing' || o.status === 'shipping'
+            )
+          : statusFilter === 'returned'
+            ? visibleOrders.filter(
+                (o) =>
+                  o.status === 'returned' ||
+                  returnsByOrderCode.has(o.orderCode.toUpperCase())
+              )
+            : visibleOrders.filter((o) => o.status === statusFilter);
+
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return byStatus;
+    return byStatus.filter(
+      (o) =>
+        o.orderCode.toLowerCase().includes(q) ||
+        o.items.some((it) => it.productName.toLowerCase().includes(q))
+    );
+  }, [visibleOrders, statusFilter, returnsByOrderCode, searchQuery]);
 
   const openReturnPageForOrder = (order: CustomerOrder) => {
     const targetUrl = `/don-hang/doi-tra?order=${encodeURIComponent(order.orderCode)}`;
-    if (typeof window !== 'undefined' && window.location.pathname + window.location.search !== targetUrl) {
+    if (
+      typeof window !== 'undefined' &&
+      window.location.pathname + window.location.search !== targetUrl
+    ) {
       window.history.pushState({}, '', targetUrl);
     }
     setReturningOrder(order);
@@ -176,24 +310,16 @@ export const MyOrdersPage = ({
     }
   };
 
-  const closeReturnPage = (nextTab: OrdersMainTab = 'orders') => {
-    const targetUrl = nextTab === 'returns' ? '/don-hang?tab=returns' : '/don-hang';
+  const closeReturnPage = (nextFilter: OrderStatusFilter = 'all') => {
+    const targetUrl = '/don-hang';
     if (typeof window !== 'undefined') {
       window.history.pushState({}, '', targetUrl);
     }
     setIsReturnRoute(false);
     setReturningOrder(null);
-    setActiveTab(nextTab);
+    setStatusFilter(nextFilter);
     if (typeof window !== 'undefined') {
       window.scrollTo({ top: 0, left: 0, behavior: 'smooth' });
-    }
-  };
-
-  const handleSwitchMainTab = (tab: OrdersMainTab) => {
-    setActiveTab(tab);
-    if (typeof window !== 'undefined') {
-      const targetUrl = tab === 'returns' ? '/don-hang?tab=returns' : '/don-hang';
-      window.history.replaceState({}, '', targetUrl);
     }
   };
 
@@ -237,7 +363,7 @@ export const MyOrdersPage = ({
       refundAmount: payload.refundAmount,
     });
     setReturns(readReturnsFromStorage());
-    closeReturnPage('returns');
+    closeReturnPage('returned');
     onShowToast(
       isVi
         ? `Đã gửi yêu cầu đổi trả/hoàn hàng cho đơn ${payload.order.orderCode}!`
@@ -250,26 +376,109 @@ export const MyOrdersPage = ({
     setOrders(nextOrders);
     onShowToast(
       isVi
-        ? `Đã xác nhận nhận hàng thành công cho đơn ${order.orderCode}!`
-        : `Confirmed receipt for order ${order.orderCode}!`
+        ? `Đã xác nhận nhận hàng thành công cho đơn ${order.orderCode}! Bạn có thể đánh giá sản phẩm ngay.`
+        : `Confirmed receipt for order ${order.orderCode}! You can review your items now.`
     );
   };
 
-  const renderStatusIcon = (status: CustomerOrder['status']) => {
-    switch (status) {
-      case 'pending':
-        return <Clock className="w-3.5 h-3.5" />;
-      case 'packing':
-        return <Package className="w-3.5 h-3.5" />;
-      case 'shipping':
-        return <Truck className="w-3.5 h-3.5" />;
-      case 'delivered':
-        return <CheckCircle2 className="w-3.5 h-3.5" />;
-      case 'received':
-        return <PackageCheck className="w-3.5 h-3.5" />;
-      case 'returned':
-        return <RotateCcw className="w-3.5 h-3.5" />;
+  const handleConfirmCancelOrder = (order: CustomerOrder, finalReason: string) => {
+    const result = cancelCustomerOrderInStorage(order.id, finalReason);
+    if (!result.ok) {
+      onShowToast(
+        result.reason ||
+          (isVi ? 'Không thể hủy đơn hàng này.' : 'Cannot cancel this order.')
+      );
+      setCancellingOrder(null);
+      return;
     }
+
+    setOrders(result.orders);
+    const hadVoucher = Boolean(order.couponCode);
+    setCancellingOrder(null);
+    onShowToast(
+      isVi
+        ? `Đã hủy đơn ${order.orderCode}${hadVoucher ? ' và hoàn lại lượt dùng voucher' : ''}.`
+        : `Cancelled order ${order.orderCode}${hadVoucher ? ' and restored your voucher' : ''}.`
+    );
+  };
+
+  const handleSubmitProductReview = (payload: {
+    target: OrderReviewableItemTarget;
+    stars: 1 | 2 | 3 | 4 | 5;
+    tags: string[];
+    petInfoVi: string;
+    petInfoEn: string;
+    comment: string;
+  }) => {
+    const { target, stars, tags, petInfoVi, petInfoEn, comment } = payload;
+    const res = createCustomerProductReviewInStorage({
+      reviewKey: target.reviewKey,
+      orderCode: target.order.orderCode,
+      userId: currentUser?.id ?? null,
+      productId: target.productId,
+      productName: target.item.productName,
+      selectedSpec: target.item.selectedSpec,
+      productImage: target.productImage,
+      author: currentUser?.fullName || target.order.customerName || 'Khách hàng Animora',
+      petInfoVi,
+      petInfoEn,
+      stars,
+      textVi: comment,
+      textEn: comment,
+      tags,
+    });
+
+    setReviewingTarget(null);
+    if (!res.ok) {
+      onShowToast(
+        res.reason ||
+          (isVi
+            ? 'Sản phẩm này đã được đánh giá trước đó.'
+            : 'This product has already been reviewed.')
+      );
+      return;
+    }
+
+    setProductReviews(res.reviews);
+    onShowToast(
+      isVi
+        ? `Cảm ơn bạn đã đánh giá ${stars}★ cho "${target.item.productName}"!`
+        : `Thank you for rating "${target.item.productName}" ${stars}★!`
+    );
+  };
+
+  const handleReorderOrder = (order: CustomerOrder) => {
+    if (!onReorderToCheckout) {
+      onNavigate('shop');
+      return;
+    }
+    const mappedItems: Array<{
+      product: Product;
+      quantity: number;
+      selectedSpec?: string;
+    }> = [];
+
+    for (const item of order.items) {
+      const matched = resolveOrderItemProduct(item, products);
+      if (matched) {
+        mappedItems.push({
+          product: matched,
+          quantity: item.quantity,
+          selectedSpec: item.selectedSpec,
+        });
+      }
+    }
+
+    if (mappedItems.length === 0) {
+      onShowToast(
+        isVi
+          ? 'Sản phẩm trong đơn cũ hiện không còn kinh doanh trên cửa hàng.'
+          : 'Products from this order are no longer available in the shop.'
+      );
+      return;
+    }
+
+    onReorderToCheckout(mappedItems);
   };
 
   // CHẾ ĐỘ TRANG RIÊNG: /don-hang/doi-tra?order=...
@@ -280,7 +489,7 @@ export const MyOrdersPage = ({
         eligibleOrders={eligibleOrdersForReturn}
         lang={lang}
         onSelectOrder={(nextOrd) => openReturnPageForOrder(nextOrd)}
-        onBack={() => closeReturnPage('orders')}
+        onBack={() => closeReturnPage('all')}
         onSubmitReturn={handleSubmitReturn}
       />
     );
@@ -289,168 +498,407 @@ export const MyOrdersPage = ({
   return (
     <div
       data-testid="page-my-orders"
-      className="min-h-screen pt-24 sm:pt-28 pb-24 shared-container space-y-8"
+      className="min-h-screen pt-24 sm:pt-28 pb-24 shared-container space-y-6"
     >
-      <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div className="space-y-2.5 max-w-2xl">
+      {/* Harmonized Header */}
+      <header className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+        <div className="space-y-1.5 max-w-2xl">
           <span
-            className="block uppercase font-bold"
+            className="inline-flex items-center gap-1.5 uppercase font-bold"
             style={{
               fontFamily: 'var(--font-body)',
-              fontSize: '13px',
+              fontSize: '12px',
               fontWeight: 700,
               letterSpacing: '0.12em',
               color: 'var(--primary)',
             }}
           >
-            {currentUser
-              ? (isVi ? 'ĐƠN HÀNG THÀNH VIÊN' : 'MEMBER ORDERS')
-              : (isVi ? 'TRA CỨU ĐƠN HÀNG' : 'ORDER LOOKUP')}
+            <Package className="w-3.5 h-3.5" />
+            <span>
+              {currentUser
+                ? isVi
+                  ? 'ĐƠN HÀNG THÀNH VIÊN'
+                  : 'MEMBER ORDERS'
+                : isVi
+                  ? 'TRA CỨU ĐƠN HÀNG'
+                  : 'ORDER LOOKUP'}
+            </span>
           </span>
           <h1
             data-testid="my-orders-title"
-            className="font-heading font-extrabold leading-[1.14] tracking-[-0.02em]"
+            className="font-heading font-extrabold leading-[1.15] tracking-[-0.02em]"
             style={{
-              fontSize: 'clamp(32px, 4vw, 48px)',
+              fontSize: 'clamp(26px, 3.2vw, 38px)',
               color: 'var(--primary)',
             }}
           >
             {currentUser
-              ? (isVi ? 'Đơn hàng của tôi' : 'My orders')
-              : (isVi ? 'Tra cứu đơn hàng' : 'Order tracking')}
+              ? isVi
+                ? 'Đơn hàng của tôi'
+                : 'My orders'
+              : isVi
+                ? 'Tra cứu đơn hàng'
+                : 'Order tracking'}
           </h1>
-          <p className="text-[18px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+          <p className="text-sm sm:text-[15px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
             {currentUser
-              ? (isVi
-                  ? 'Theo dõi trạng thái giao hàng và gửi yêu cầu đổi trả / hoàn tiền.'
-                  : 'Track delivery progress and manage return or refund requests.')
-              : (isVi
-                  ? 'Tra cứu nhanh tiến độ giao hàng bằng mã đơn và số điện thoại người nhận.'
-                  : 'Track your package progress using order code and recipient phone number.')}
+              ? isVi
+                ? 'Theo dõi hành trình giao hàng, đánh giá sản phẩm đã mua và mua lại chỉ với 1 chạm.'
+                : 'Track deliveries, review purchased products, and reorder your favorites in one tap.'
+              : isVi
+                ? 'Tra cứu nhanh tiến độ giao hàng bằng mã đơn và số điện thoại người nhận.'
+                : 'Track your package progress using order code and recipient phone number.'}
           </p>
         </div>
 
         <button
           type="button"
           onClick={() => onNavigate('shop')}
-          className="btn-primary min-h-[46px] px-6 py-2.5 text-sm font-bold inline-flex items-center gap-2 shrink-0 cursor-pointer"
+          className="btn-primary min-h-[46px] px-6 py-2.5 text-sm font-bold inline-flex items-center gap-2 shrink-0 self-start lg:self-auto cursor-pointer"
         >
           <ShoppingBag className="w-4 h-4" />
           <span>{isVi ? 'Tiếp tục mua sắm' : 'Continue shopping'}</span>
         </button>
       </header>
 
-      {/* Thanh chuyển 2 Tab chính: Đơn hàng mua sắm vs Trung tâm Đổi trả & Hoàn tiền */}
+      {/* Quick KPI Summary Strip */}
       {visibleOrders.length > 0 && (
-        <div
-          className="flex flex-wrap items-center justify-between gap-4 border-b pb-4"
-          style={{ borderColor: 'var(--border)' }}
-        >
-          <div
-            className="inline-flex p-1 rounded-2xl border gap-1"
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <button
+            type="button"
+            onClick={() => setStatusFilter('all')}
+            className="rounded-2xl border p-4 flex items-center gap-3.5 text-left transition-all cursor-pointer hover:opacity-95"
             style={{
               backgroundColor: 'var(--surface)',
-              borderColor: 'var(--border)',
+              borderColor: statusFilter === 'all' ? 'var(--primary)' : 'var(--border)',
+              boxShadow: 'var(--shadow)',
             }}
           >
-            <button
-              type="button"
-              data-testid="tab-orders-list"
-              onClick={() => handleSwitchMainTab('orders')}
-              className="px-4 py-2 rounded-xl text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 cursor-pointer transition-colors"
+            <div
+              className="w-11 h-11 rounded-xl flex items-center justify-center shrink-0"
               style={{
-                backgroundColor:
-                  activeTab === 'orders' ? 'var(--primary)' : 'transparent',
-                color:
-                  activeTab === 'orders' ? 'var(--on-primary)' : 'var(--text)',
+                backgroundColor: 'var(--surface-2)',
+                color: 'var(--primary)',
               }}
             >
-              <Package className="w-4 h-4" />
-              <span>{isVi ? 'Đơn hàng mua sắm' : 'Orders'}</span>
-              <span
-                className="px-2 py-0.5 rounded-full text-[11px]"
-                style={{
-                  backgroundColor:
-                    activeTab === 'orders'
-                      ? 'rgba(255,255,255,0.2)'
-                      : 'var(--surface-2)',
-                  color:
-                    activeTab === 'orders'
-                      ? 'var(--on-primary)'
-                      : 'var(--primary)',
-                }}
-              >
+              <Package className="w-5 h-5" />
+            </div>
+            <div>
+              <span className="block text-xs font-bold" style={{ color: 'var(--text-muted)' }}>
+                {isVi ? 'Tổng đơn hàng' : 'Total orders'}
+              </span>
+              <span className="font-heading text-2xl font-extrabold tabular-nums" style={{ color: 'var(--primary)' }}>
                 {visibleOrders.length}
               </span>
-            </button>
+            </div>
+          </button>
 
-            <button
-              type="button"
-              data-testid="tab-returns-center"
-              onClick={() => handleSwitchMainTab('returns')}
-              className="px-4 py-2 rounded-xl text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 cursor-pointer transition-colors"
+          <button
+            type="button"
+            onClick={() => setStatusFilter('in_progress')}
+            className="rounded-2xl border p-4 flex items-center gap-3.5 text-left transition-all cursor-pointer hover:opacity-95"
+            style={{
+              backgroundColor: 'var(--surface)',
+              borderColor:
+                statusFilter === 'in_progress' || statusFilter === 'pending'
+                  ? 'var(--primary)'
+                  : 'var(--border)',
+              boxShadow: 'var(--shadow)',
+            }}
+          >
+            <div
+              className="w-11 h-11 rounded-xl flex items-center justify-center shrink-0"
               style={{
-                backgroundColor:
-                  activeTab === 'returns' ? 'var(--primary)' : 'transparent',
-                color:
-                  activeTab === 'returns' ? 'var(--on-primary)' : 'var(--text)',
+                backgroundColor: 'rgba(14, 165, 233, 0.12)',
+                color: '#0369A1',
               }}
             >
-              <RotateCcw className="w-4 h-4" />
-              <span>{isVi ? 'Đổi trả & Hoàn tiền' : 'Returns & Refunds'}</span>
-              <span
-                className="px-2 py-0.5 rounded-full text-[11px]"
+              <Truck className="w-5 h-5" />
+            </div>
+            <div>
+              <span className="block text-xs font-bold" style={{ color: 'var(--text-muted)' }}>
+                {isVi ? 'Đang xử lý & giao' : 'Active & shipping'}
+              </span>
+              <span className="font-heading text-2xl font-extrabold tabular-nums" style={{ color: 'var(--text)' }}>
+                {inProgressCount}
+              </span>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            data-testid="kpi-pending-reviews-btn"
+            onClick={() => setStatusFilter('reviews')}
+            className="rounded-2xl border p-4 flex items-center gap-3.5 text-left transition-all cursor-pointer hover:opacity-95"
+            style={{
+              backgroundColor: 'var(--surface)',
+              borderColor: statusFilter === 'reviews' ? 'var(--primary)' : 'var(--border)',
+              boxShadow: 'var(--shadow)',
+            }}
+          >
+            <div
+              className="w-11 h-11 rounded-xl flex items-center justify-center shrink-0"
+              style={{
+                backgroundColor: 'rgba(232, 163, 61, 0.16)',
+                color: '#C6821E',
+              }}
+            >
+              <Star className="w-5 h-5 fill-[#E8A33D] text-[#E8A33D]" />
+            </div>
+            <div className="min-w-0">
+              <span className="block text-xs font-bold" style={{ color: 'var(--text-muted)' }}>
+                {isVi ? 'Sản phẩm chờ đánh giá' : 'Products to review'}
+              </span>
+              <div className="flex items-baseline gap-2">
+                <span className="font-heading text-2xl font-extrabold tabular-nums" style={{ color: '#9A6310' }}>
+                  {pendingReviewTargets.length}
+                </span>
+                <span className="text-[11px] font-semibold truncate" style={{ color: 'var(--text-muted)' }}>
+                  · {userSubmittedReviews.length} {isVi ? 'đã đánh giá' : 'reviewed'}
+                </span>
+              </div>
+            </div>
+          </button>
+        </div>
+      )}
+
+      {/* Redesigned 2-Tier Navigation & Search Toolbar */}
+      {visibleOrders.length > 0 && (
+        <div
+          className="rounded-[24px] border overflow-hidden"
+          style={{
+            backgroundColor: 'var(--surface)',
+            borderColor: 'var(--border)',
+            boxShadow: 'var(--shadow)',
+          }}
+        >
+          {/* Tier 1: Primary Mode Switcher (Orders vs. Product Reviews) + Search */}
+          <div className="px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div
+              className="inline-flex items-center gap-1 p-1 rounded-full border self-start"
+              style={{
+                backgroundColor: 'var(--bg)',
+                borderColor: 'var(--border)',
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  if (statusFilter === 'reviews') setStatusFilter('all');
+                }}
+                className="px-4 py-2 rounded-full text-xs font-extrabold inline-flex items-center gap-1.5 transition-all cursor-pointer"
                 style={{
                   backgroundColor:
-                    activeTab === 'returns'
-                      ? 'rgba(255,255,255,0.2)'
-                      : 'var(--surface-2)',
+                    statusFilter !== 'reviews' ? 'var(--primary)' : 'transparent',
                   color:
-                    activeTab === 'returns'
+                    statusFilter !== 'reviews'
                       ? 'var(--on-primary)'
-                      : 'var(--primary)',
+                      : 'var(--text-muted)',
                 }}
               >
-                {visibleReturns.length}
-              </span>
-            </button>
-          </div>
+                <Package className="w-3.5 h-3.5" />
+                <span>{isVi ? 'Đơn hàng' : 'Orders'}</span>
+                <span
+                  className="px-1.5 py-0.5 rounded-full text-[10.5px] font-extrabold tabular-nums"
+                  style={{
+                    backgroundColor:
+                      statusFilter !== 'reviews'
+                        ? 'rgba(255,255,255,0.2)'
+                        : 'var(--surface-2)',
+                    color:
+                      statusFilter !== 'reviews'
+                        ? 'var(--on-primary)'
+                        : 'var(--primary)',
+                  }}
+                >
+                  {visibleOrders.length}
+                </span>
+              </button>
 
-          {/* Bộ lọc trạng thái đơn hàng khi đang ở Tab Đơn hàng */}
-          {activeTab === 'orders' && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              {(
-                [
-                  { id: 'all', vi: 'Tất cả', en: 'All' },
-                  { id: 'pending', vi: 'Chờ xác nhận', en: 'Pending' },
-                  { id: 'in_progress', vi: 'Đang giao', en: 'Shipping' },
-                  { id: 'delivered', vi: 'Đã giao', en: 'Delivered' },
-                  { id: 'received', vi: 'Đã nhận', en: 'Received' },
-                  { id: 'returned', vi: 'Đã đổi trả', en: 'Returned' },
-                ] as const
-              ).map((flt) => {
-                const active = statusFilter === flt.id;
-                return (
-                  <button
-                    key={flt.id}
-                    type="button"
-                    onClick={() => setStatusFilter(flt.id)}
-                    className="px-3 py-1.5 rounded-full text-xs font-bold border cursor-pointer transition-colors"
+              <button
+                type="button"
+                data-testid="order-filter-reviews"
+                onClick={() => setStatusFilter('reviews')}
+                className="px-4 py-2 rounded-full text-xs font-extrabold inline-flex items-center gap-1.5 transition-all cursor-pointer"
+                style={{
+                  backgroundColor:
+                    statusFilter === 'reviews' ? 'var(--primary)' : 'transparent',
+                  color:
+                    statusFilter === 'reviews'
+                      ? 'var(--on-primary)'
+                      : 'var(--text-muted)',
+                }}
+              >
+                <Star
+                  className="w-3.5 h-3.5"
+                  style={{
+                    fill: statusFilter === 'reviews' ? 'var(--on-primary)' : '#E8A33D',
+                    color: statusFilter === 'reviews' ? 'var(--on-primary)' : '#E8A33D',
+                  }}
+                />
+                <span>{isVi ? 'Đánh giá sản phẩm' : 'Product Reviews'}</span>
+                {pendingReviewTargets.length > 0 && (
+                  <span
+                    className="px-1.5 py-0.5 rounded-full text-[10.5px] font-extrabold tabular-nums"
                     style={{
-                      backgroundColor: active ? 'var(--surface-2)' : 'var(--surface)',
-                      borderColor: active ? 'var(--primary)' : 'var(--border)',
-                      color: active ? 'var(--primary)' : 'var(--text-muted)',
+                      backgroundColor:
+                        statusFilter === 'reviews'
+                          ? 'rgba(255,255,255,0.2)'
+                          : 'rgba(232, 163, 61, 0.2)',
+                      color:
+                        statusFilter === 'reviews' ? 'var(--on-primary)' : '#9A6310',
                     }}
                   >
-                    {isVi ? flt.vi : flt.en}
+                    {pendingReviewTargets.length}
+                  </span>
+                )}
+              </button>
+            </div>
+
+            {statusFilter !== 'reviews' && (
+              <div
+                className="flex items-center gap-2 w-full sm:w-72 md:w-80 h-[40px] px-3.5 rounded-full border shrink-0 transition-shadow focus-within:ring-2 focus-within:ring-[var(--coral)] focus-within:border-transparent"
+                style={{
+                  backgroundColor: 'var(--bg)',
+                  borderColor: 'var(--border)',
+                }}
+              >
+                <Search
+                  className="w-4 h-4 shrink-0 pointer-events-none"
+                  style={{ color: 'var(--text-muted)' }}
+                />
+                <input
+                  type="text"
+                  data-testid="my-orders-search-input"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder={
+                    isVi ? 'Tìm mã đơn hoặc tên sản phẩm...' : 'Search order code or product...'
+                  }
+                  className="w-full min-w-0 bg-transparent border-0 outline-none text-xs font-medium placeholder:text-[var(--text-muted)]"
+                  style={{ color: 'var(--text)' }}
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    aria-label={isVi ? 'Xóa tìm kiếm' : 'Clear search'}
+                    className="p-1 rounded-full shrink-0 hover:opacity-80 cursor-pointer"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    <X className="w-3.5 h-3.5" />
                   </button>
-                );
-              })}
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Tier 2: Single-Row Underline Status Tabs (Never wraps orphan pills) */}
+          {statusFilter !== 'reviews' && (
+            <div
+              className="border-t px-2 sm:px-4 overflow-x-auto scrollbar-none"
+              style={{ borderColor: 'var(--border)' }}
+            >
+              <div
+                role="tablist"
+                aria-label={isVi ? 'Lọc theo trạng thái đơn hàng' : 'Filter by order status'}
+                className="flex items-center gap-1 min-w-max"
+              >
+                {(
+                  [
+                    {
+                      id: 'all',
+                      vi: 'Tất cả',
+                      en: 'All',
+                      count: visibleOrders.length,
+                    },
+                    {
+                      id: 'pending',
+                      vi: 'Chờ xác nhận',
+                      en: 'Pending',
+                      count: visibleOrders.filter((o) => o.status === 'pending').length,
+                    },
+                    {
+                      id: 'in_progress',
+                      vi: 'Đang giao',
+                      en: 'Shipping',
+                      count: visibleOrders.filter(
+                        (o) => o.status === 'packing' || o.status === 'shipping'
+                      ).length,
+                    },
+                    {
+                      id: 'delivered',
+                      vi: 'Đã giao',
+                      en: 'Delivered',
+                      count: visibleOrders.filter((o) => o.status === 'delivered').length,
+                    },
+                    {
+                      id: 'received',
+                      vi: 'Đã nhận',
+                      en: 'Received',
+                      count: visibleOrders.filter((o) => o.status === 'received').length,
+                    },
+                    {
+                      id: 'returned',
+                      vi: 'Đổi trả / Hoàn tiền',
+                      en: 'Returns',
+                      count: returnRelatedCount,
+                    },
+                    {
+                      id: 'cancelled',
+                      vi: 'Đã hủy',
+                      en: 'Cancelled',
+                      count: cancelledCount,
+                    },
+                  ] as const
+                ).map((flt) => {
+                  const active = statusFilter === flt.id;
+                  return (
+                    <button
+                      key={flt.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      data-testid={`order-filter-${flt.id}`}
+                      onClick={() => setStatusFilter(flt.id)}
+                      className="relative px-3.5 py-3 text-xs sm:text-[13px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors hover:opacity-90"
+                      style={{
+                        color: active ? 'var(--primary)' : 'var(--text-muted)',
+                      }}
+                    >
+                      <span>{isVi ? flt.vi : flt.en}</span>
+                      {flt.count > 0 && (
+                        <span
+                          className="px-1.5 py-0.5 rounded-full text-[10.5px] font-extrabold tabular-nums leading-none"
+                          style={{
+                            backgroundColor: active
+                              ? 'var(--primary)'
+                              : 'var(--surface-2)',
+                            color: active
+                              ? 'var(--on-primary)'
+                              : 'var(--text-muted)',
+                          }}
+                        >
+                          {flt.count}
+                        </span>
+                      )}
+                      {active && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute bottom-0 left-3 right-3 h-[3px] rounded-t-full"
+                          style={{ backgroundColor: 'var(--primary)' }}
+                        />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           )}
         </div>
       )}
 
+      {/* Guest Lookup Form */}
       {!currentUser && (
         <form
           onSubmit={handleGuestLookup}
@@ -502,439 +950,113 @@ export const MyOrdersPage = ({
         </form>
       )}
 
-      {/* TAB 1: DANH SÁCH ĐƠN HÀNG MUA SẮM */}
-      {activeTab === 'orders' && (
-        <>
-          {visibleOrders.length === 0 ? (
-            currentUser ? (
-              <div
-                className="rounded-[24px] border p-10 text-center space-y-4 max-w-2xl mx-auto"
-                style={{
-                  backgroundColor: 'var(--surface)',
-                  borderColor: 'var(--border)',
-                  boxShadow: 'var(--shadow)',
-                }}
-              >
-                <Package className="w-10 h-10 mx-auto" style={{ color: 'var(--primary)' }} />
-                <h2 className="font-heading text-xl font-bold" style={{ color: 'var(--primary)' }}>
-                  {isVi ? 'Bạn chưa có đơn hàng nào' : 'You have no orders yet'}
-                </h2>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('shop')}
-                  className="btn-primary px-6 py-2.5 text-sm font-bold cursor-pointer"
-                >
-                  {isVi ? 'Khám phá Cửa hàng' : 'Browse Shop'}
-                </button>
-              </div>
-            ) : null
-          ) : filteredOrders.length === 0 ? (
-            <div
-              className="rounded-[24px] border p-8 text-center space-y-3"
-              style={{
-                backgroundColor: 'var(--surface)',
-                borderColor: 'var(--border)',
-              }}
+      {/* Main Content: Product Reviews Tab vs. Orders List */}
+      {visibleOrders.length === 0 ? (
+        currentUser ? (
+          <div
+            className="rounded-[24px] border p-10 text-center space-y-4 max-w-2xl mx-auto"
+            style={{
+              backgroundColor: 'var(--surface)',
+              borderColor: 'var(--border)',
+              boxShadow: 'var(--shadow)',
+            }}
+          >
+            <Package className="w-10 h-10 mx-auto" style={{ color: 'var(--primary)' }} />
+            <h2 className="font-heading text-xl font-bold" style={{ color: 'var(--primary)' }}>
+              {isVi ? 'Bạn chưa có đơn hàng nào' : 'You have no orders yet'}
+            </h2>
+            <p className="text-sm max-w-md mx-auto" style={{ color: 'var(--text-muted)' }}>
+              {isVi
+                ? 'Khám phá thức ăn, phụ kiện và sản phẩm chăm sóc thú cưng chuẩn thú y tại Animora.'
+                : 'Explore vet-curated food, accessories, and pet care essentials at Animora.'}
+            </p>
+            <button
+              type="button"
+              onClick={() => onNavigate('shop')}
+              className="btn-primary px-6 py-2.5 text-sm font-bold cursor-pointer"
             >
-              <p className="text-sm font-bold" style={{ color: 'var(--primary)' }}>
-                {isVi
-                  ? 'Không có đơn hàng nào ở trạng thái này.'
-                  : 'No orders match this status filter.'}
-              </p>
-              <button
-                type="button"
-                onClick={() => setStatusFilter('all')}
-                className="btn-secondary px-4 py-2 text-xs font-bold cursor-pointer"
-              >
-                {isVi ? 'Xem tất cả đơn hàng' : 'View all orders'}
-              </button>
-            </div>
-          ) : (
-            <div className="space-y-4">
-              {filteredOrders.map((order) => {
-                const linkedReturn = returns.find(
-                  (r) => r.orderCode.toUpperCase() === order.orderCode.toUpperCase()
-                );
-                return (
-                  <article
-                    key={order.id}
-                    data-testid={`customer-order-card-${order.orderCode}`}
-                    className="rounded-[20px] border p-5 sm:p-6 space-y-4"
-                    style={{
-                      backgroundColor: 'var(--surface)',
-                      borderColor: 'var(--border)',
-                      boxShadow: 'var(--shadow)',
-                    }}
-                  >
-                    <div
-                      className="flex flex-wrap items-center justify-between gap-3 border-b pb-3"
-                      style={{ borderColor: 'var(--border)' }}
-                    >
-                      <div>
-                        <span
-                          className="font-heading text-lg font-extrabold"
-                          style={{ color: 'var(--primary)' }}
-                        >
-                          {order.orderCode}
-                        </span>
-                        <span
-                          className="block text-xs"
-                          style={{ color: 'var(--text-muted)' }}
-                        >
-                          {order.createdAt} · {order.paymentMethod}
-                        </span>
-                      </div>
-
-                      <span
-                        data-testid={`order-status-badge-${order.orderCode}`}
-                        className="px-3 py-1 rounded-full text-xs font-bold inline-flex items-center gap-1.5 border"
-                        style={{
-                          backgroundColor: 'var(--surface-2)',
-                          borderColor: 'var(--border)',
-                          color: 'var(--primary)',
-                        }}
-                      >
-                        {renderStatusIcon(order.status)}
-                        <span>{getOrderStatusLabel(order.status, lang)}</span>
-                      </span>
-                    </div>
-
-                    <div className="space-y-2">
-                      {order.items.map((item, idx) => (
-                        <div
-                          key={`${order.id}-item-${idx}`}
-                          className="flex items-center justify-between gap-3 text-sm"
-                        >
-                          <span style={{ color: 'var(--text)' }}>
-                            {item.productName}{' '}
-                            {item.selectedSpec ? `(${item.selectedSpec})` : ''} ×{' '}
-                            {item.quantity}
-                          </span>
-                          <span
-                            className="font-bold tabular-nums"
-                            style={{ color: 'var(--text)' }}
-                          >
-                            {formatVnd(item.price * item.quantity)}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-
-                    <div
-                      className="pt-3 border-t flex flex-wrap items-center justify-between gap-3"
-                      style={{ borderColor: 'var(--border)' }}
-                    >
-                      <div className="text-xs space-y-1" style={{ color: 'var(--text-muted)' }}>
-                        <div>
-                          {isVi ? 'Giao tới: ' : 'Ship to: '}
-                          <strong style={{ color: 'var(--text)' }}>
-                            {order.shippingAddress}
-                          </strong>
-                        </div>
-                        {order.couponCode && (
-                          <div className="font-semibold" style={{ color: 'var(--primary)' }}>
-                            {isVi ? 'Voucher áp dụng: ' : 'Voucher applied: '}
-                            <span className="font-mono font-extrabold">{order.couponCode}</span>
-                            {typeof order.discountAmount === 'number' && order.discountAmount > 0
-                              ? ` (-${formatVnd(order.discountAmount)})`
-                              : ''}
-                          </div>
-                        )}
-                      </div>
-                      <div
-                        className="text-base font-extrabold"
-                        style={{ color: 'var(--primary)' }}
-                      >
-                        {isVi ? 'Tổng cộng: ' : 'Total: '}
-                        {formatVnd(order.totalAmount)}
-                      </div>
-                    </div>
-
-                    {/* Thanh tiến trình 5 bước */}
-                    {order.status !== 'returned' && (
-                      <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 pt-1">
-                        {[
-                          { id: 'pending', vi: '1. Chờ xác nhận', en: '1. Pending' },
-                          { id: 'packing', vi: '2. Đóng gói', en: '2. Packing' },
-                          { id: 'shipping', vi: '3. Đang giao', en: '3. Shipping' },
-                          { id: 'delivered', vi: '4. Đã giao', en: '4. Delivered' },
-                          { id: 'received', vi: '5. Đã nhận', en: '5. Received' },
-                        ].map((st, idx) => {
-                          const steps = ['pending', 'packing', 'shipping', 'delivered', 'received'];
-                          const currentIdx = steps.indexOf(order.status);
-                          const isCurrent = order.status === st.id;
-                          const isDone = currentIdx >= idx;
-                          return (
-                            <div
-                              key={st.id}
-                              className="py-1.5 px-2 rounded-xl text-center text-[11px] font-bold border transition-colors"
-                              style={{
-                                backgroundColor: isCurrent
-                                  ? 'var(--primary)'
-                                  : isDone
-                                  ? 'var(--surface-2)'
-                                  : 'var(--bg)',
-                                borderColor:
-                                  isCurrent || isDone
-                                    ? 'var(--primary)'
-                                    : 'var(--border)',
-                                color: isCurrent
-                                  ? 'var(--on-primary)'
-                                  : isDone
-                                  ? 'var(--primary)'
-                                  : 'var(--text-muted)',
-                              }}
-                            >
-                              {isVi ? st.vi : st.en}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-
-                    {linkedReturn ? (
-                      <div
-                        data-testid={`order-return-status-${order.orderCode}`}
-                        className="p-3 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-xs"
-                        style={{
-                          backgroundColor: 'var(--surface-2)',
-                          borderColor: 'var(--border)',
-                        }}
-                      >
-                        <div>
-                          <span
-                            className="font-extrabold"
-                            style={{ color: 'var(--primary)' }}
-                          >
-                            {isVi
-                              ? `Yêu cầu đổi trả ${linkedReturn.requestCode}: `
-                              : `Return ${linkedReturn.requestCode}: `}
-                          </span>
-                          <span style={{ color: 'var(--text)' }}>
-                            {linkedReturn.reason}
-                          </span>
-                        </div>
-                        <span
-                          className={`px-2.5 py-1 rounded-full font-bold inline-flex items-center gap-1 ${
-                            linkedReturn.status === 'approved'
-                              ? 'bg-emerald-100 text-emerald-700'
-                              : linkedReturn.status === 'rejected'
-                              ? 'bg-rose-100 text-rose-700'
-                              : 'bg-amber-100 text-amber-800'
-                          }`}
-                        >
-                          {linkedReturn.status === 'approved' && (
-                            <CheckCircle2 className="w-3 h-3" />
-                          )}
-                          {linkedReturn.status === 'rejected' && (
-                            <XCircle className="w-3 h-3" />
-                          )}
-                          {linkedReturn.status === 'pending' && (
-                            <Clock className="w-3 h-3" />
-                          )}
-                          <span>
-                            {linkedReturn.status === 'approved'
-                              ? isVi
-                                ? `Đã hoàn ${formatVnd(linkedReturn.refundAmount)}`
-                                : `Refunded ${formatVnd(linkedReturn.refundAmount)}`
-                              : linkedReturn.status === 'rejected'
-                              ? isVi
-                                ? 'Từ chối đổi trả'
-                                : 'Rejected'
-                              : isVi
-                              ? 'Đang chờ xử lý đổi trả / hoàn tiền'
-                              : 'Pending return/refund review'}
-                          </span>
-                        </span>
-                      </div>
-                    ) : (
-                      order.status !== 'returned' && (
-                        <div className="pt-2 flex flex-wrap items-center justify-between gap-3">
-                          <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                            {order.status === 'received'
-                              ? isVi
-                                ? 'Bạn đã xác nhận nhận hàng thành công. Nếu sản phẩm lỗi hoặc giao sai, bạn vẫn có thể yêu cầu đổi trả trong 7 ngày.'
-                                : 'You confirmed receipt of this order. You can still request a return within 7 days if items are defective or incorrect.'
-                              : order.status === 'delivered'
-                              ? isVi
-                                ? 'Đơn hàng đã giao thành công. Vui lòng bấm "Đã nhận" khi đã kiểm tra hàng hoặc yêu cầu đổi trả trong 7 ngày.'
-                                : 'Order delivered. Please click "Received" once checked, or request a return within 7 days.'
-                              : isVi
-                              ? 'Đơn hàng đang được xử lý. Bạn có thể gửi yêu cầu đổi trả / hoàn hàng nếu cần hỗ trợ.'
-                              : 'Order is in progress. You can open the return/refund request page if needed.'}
-                          </span>
-
-                          <div className="flex flex-wrap items-center gap-2.5 ml-auto">
-                            {order.status === 'delivered' && (
-                              <button
-                                type="button"
-                                data-testid={`confirm-received-btn-${order.orderCode}`}
-                                onClick={() => handleConfirmReceived(order)}
-                                className="btn-secondary px-4 py-2 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                              >
-                                <PackageCheck className="w-3.5 h-3.5" />
-                                <span>
-                                  {isVi ? 'Đã nhận' : 'Received'}
-                                </span>
-                              </button>
-                            )}
-
-                            <button
-                              type="button"
-                              data-testid={`request-return-btn-${order.orderCode}`}
-                              onClick={() => openReturnPageForOrder(order)}
-                              className="btn-primary px-4 py-2 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                            >
-                              <RotateCcw className="w-3.5 h-3.5" />
-                              <span>
-                                {isVi ? 'Đổi trả / Hoàn hàng' : 'Return / Refund'}
-                              </span>
-                            </button>
-                          </div>
-                        </div>
-                      )
-                    )}
-                  </article>
-                );
-              })}
-            </div>
-          )}
-        </>
-      )}
-
-      {/* TAB 2: TRUNG TÂM ĐỔI TRẢ & HOÀN TIỀN */}
-      {activeTab === 'returns' && (
-        <section data-testid="returns-center-section" className="space-y-4">
-          {visibleReturns.length === 0 ? (
-            <div
-              className="rounded-[24px] border p-10 text-center space-y-3 max-w-2xl mx-auto"
-              style={{
-                backgroundColor: 'var(--surface)',
-                borderColor: 'var(--border)',
-                boxShadow: 'var(--shadow)',
-              }}
-            >
-              <RotateCcw
-                className="w-9 h-9 mx-auto"
-                style={{ color: 'var(--primary)' }}
+              {isVi ? 'Khám phá Cửa hàng' : 'Browse Shop'}
+            </button>
+          </div>
+        ) : null
+      ) : statusFilter === 'reviews' ? (
+        <OrderReviewsSection
+          lang={lang}
+          pendingTargets={pendingReviewTargets}
+          submittedReviews={userSubmittedReviews}
+          products={products}
+          onOpenReviewDialog={setReviewingTarget}
+          onNavigateUrl={onNavigateUrl}
+        />
+      ) : filteredOrders.length === 0 ? (
+        <div
+          className="rounded-[24px] border p-8 text-center space-y-3"
+          style={{
+            backgroundColor: 'var(--surface)',
+            borderColor: 'var(--border)',
+          }}
+        >
+          <p className="text-sm font-bold" style={{ color: 'var(--primary)' }}>
+            {searchQuery
+              ? isVi
+                ? `Không tìm thấy đơn hàng khớp với "${searchQuery}".`
+                : `No orders matched "${searchQuery}".`
+              : isVi
+                ? 'Không có đơn hàng nào ở trạng thái này.'
+                : 'No orders match this status filter.'}
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              setStatusFilter('all');
+              setSearchQuery('');
+            }}
+            className="btn-secondary px-4 py-2 text-xs font-bold cursor-pointer"
+          >
+            {isVi ? 'Xem tất cả đơn hàng' : 'View all orders'}
+          </button>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {filteredOrders.map((order) => {
+            const linkedReturn = returns.find(
+              (r) => r.orderCode.toUpperCase() === order.orderCode.toUpperCase()
+            );
+            return (
+              <OrderCard
+                key={order.id}
+                order={order}
+                lang={lang}
+                products={products}
+                linkedReturn={linkedReturn}
+                reviewsByKey={reviewsByKey}
+                onOpenCancelModal={setCancellingOrder}
+                onOpenReturnPage={openReturnPageForOrder}
+                onConfirmReceived={handleConfirmReceived}
+                onOpenReviewDialog={setReviewingTarget}
+                onReorderOrder={handleReorderOrder}
+                onNavigateUrl={onNavigateUrl}
               />
-              <h3
-                className="font-heading text-lg font-extrabold"
-                style={{ color: 'var(--primary)' }}
-              >
-                {isVi
-                  ? 'Chưa có yêu cầu đổi trả hoặc hoàn tiền nào'
-                  : 'No return or refund requests yet'}
-              </h3>
-              <p className="text-xs max-w-md mx-auto leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-                {isVi
-                  ? 'Để gửi yêu cầu đổi trả hoặc hoàn tiền, hãy chọn đơn hàng tương ứng trong tab "Đơn hàng mua sắm" và bấm "Đổi trả / Hoàn hàng".'
-                  : 'To submit a return or refund request, select your order in the "Orders" tab and click "Return / Refund".'}
-              </p>
-              <div className="pt-2">
-                <button
-                  type="button"
-                  onClick={() => handleSwitchMainTab('orders')}
-                  className="btn-secondary px-5 py-2.5 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Package className="w-3.5 h-3.5" />
-                  <span>
-                    {isVi ? 'Chọn đơn hàng mua sắm' : 'View my orders'}
-                  </span>
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {visibleReturns.map((ret) => (
-                <div
-                  key={ret.id}
-                  data-testid={`return-request-card-${ret.requestCode}`}
-                  className="p-5 rounded-[22px] border space-y-3 text-xs"
-                  style={{
-                    backgroundColor: 'var(--surface)',
-                    borderColor: 'var(--border)',
-                    boxShadow: 'var(--shadow)',
-                  }}
-                >
-                  <div className="flex items-center justify-between gap-2 border-b pb-2.5" style={{ borderColor: 'var(--border)' }}>
-                    <div>
-                      <span
-                        className="font-heading text-sm font-extrabold block"
-                        style={{ color: 'var(--primary)' }}
-                      >
-                        {ret.requestCode} · {isVi ? 'Đơn' : 'Order'} {ret.orderCode}
-                      </span>
-                      <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                        {ret.createdAt}
-                      </span>
-                    </div>
-                    <span
-                      className={`px-2.5 py-1 rounded-full font-bold inline-flex items-center gap-1 ${
-                        ret.status === 'approved'
-                          ? 'bg-emerald-100 text-emerald-700'
-                          : ret.status === 'rejected'
-                          ? 'bg-rose-100 text-rose-700'
-                          : 'bg-amber-100 text-amber-800'
-                      }`}
-                    >
-                      {ret.status === 'approved' && <CheckCircle2 className="w-3 h-3" />}
-                      {ret.status === 'rejected' && <XCircle className="w-3 h-3" />}
-                      {ret.status === 'pending' && <Clock className="w-3 h-3" />}
-                      <span>
-                        {ret.status === 'approved'
-                          ? isVi
-                            ? 'Đã duyệt hoàn tiền'
-                            : 'Approved & Refunded'
-                          : ret.status === 'rejected'
-                          ? isVi
-                            ? 'Từ chối đổi trả'
-                            : 'Rejected'
-                          : isVi
-                          ? 'Đang chờ xét duyệt'
-                          : 'Pending review'}
-                      </span>
-                    </span>
-                  </div>
-
-                  <div className="space-y-1">
-                    <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                      {isVi ? 'Sản phẩm đổi trả:' : 'Returned item(s):'}
-                    </span>
-                    <p className="font-bold text-sm" style={{ color: 'var(--text)' }}>
-                      {ret.productName}
-                    </p>
-                  </div>
-
-                  <div className="space-y-1">
-                    <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                      {isVi ? 'Lý do & Hình thức:' : 'Reason & Method:'}
-                    </span>
-                    <p className="leading-relaxed" style={{ color: 'var(--text)' }}>
-                      {ret.reason}
-                    </p>
-                  </div>
-
-                  <div
-                    className="pt-2.5 border-t flex items-center justify-between"
-                    style={{ borderColor: 'var(--border)' }}
-                  >
-                    <span style={{ color: 'var(--text-muted)' }}>
-                      {isVi ? 'Giá trị hoàn / đổi trả:' : 'Refund / Exchange amount:'}
-                    </span>
-                    <span
-                      className="text-sm font-extrabold"
-                      style={{ color: 'var(--primary)' }}
-                    >
-                      {formatVnd(ret.refundAmount)}
-                    </span>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
+            );
+          })}
+        </div>
       )}
+
+      {/* Dialogs */}
+      <CancelOrderDialog
+        order={cancellingOrder}
+        lang={lang}
+        onClose={() => setCancellingOrder(null)}
+        onConfirmCancel={handleConfirmCancelOrder}
+      />
+
+      <ProductReviewDialog
+        target={reviewingTarget}
+        lang={lang}
+        pets={pets}
+        onClose={() => setReviewingTarget(null)}
+        onSubmitReview={handleSubmitProductReview}
+      />
     </div>
   );
 };

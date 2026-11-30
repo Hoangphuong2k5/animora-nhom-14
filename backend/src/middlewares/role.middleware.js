@@ -1,30 +1,38 @@
 import ApiError from '../utils/ApiError.js';
-import { toDbRoleName } from '../utils/constants.js';
+import { toDbRoleCode } from '../utils/constants.js';
 
 /**
- * Middleware kiểm tra phân quyền RBAC dựa trên req.user.role / req.user.dbRole.
- * Hỗ trợ đối chiếu linh hoạt giữa tên Role trong AnimoraDB (Admin, Manager, Doctor, CareStaff, Customer, Supplier, Receptionist)
- * và các alias ở router (admin, manager, staff, warehouse, expert, customer, supplier, receptionist).
+ * Middleware kiểm tra phân quyền RBAC dựa trên req.user.role / req.user.role_code.
+ * Hỗ trợ 7 role chuẩn v1.5: KH, BS, NVCS, LT, QL, AD, SUP cùng các alias tiếng Anh.
  * @param  {...string} allowedRoles Các vai trò được phép truy cập
  */
-const authorizeRoles = (...allowedRoles) => {
+export const authorizeRoles = (...allowedRoles) => {
   const expandedAllowed = new Set();
   for (const role of allowedRoles) {
     if (!role) continue;
-    expandedAllowed.add(String(role).trim().toLowerCase());
-    expandedAllowed.add(toDbRoleName(role).toLowerCase());
+    const clean = String(role).trim();
+    expandedAllowed.add(clean.toUpperCase());
+    expandedAllowed.add(clean.toLowerCase());
+
+    const code = toDbRoleCode(clean);
+    expandedAllowed.add(code.toUpperCase());
+    expandedAllowed.add(code.toLowerCase());
   }
 
   return (req, res, next) => {
-    if (!req.user || (!req.user.role && !req.user.dbRole)) {
+    if (!req.user || (!req.user.role && !req.user.role_code)) {
       throw new ApiError(401, 'Chưa xác thực danh tính người dùng', 'UNAUTHORIZED');
     }
 
+    const userRole = (req.user.role_code || req.user.role || '').trim();
+    const userRoleCode = toDbRoleCode(userRole);
+
     const userCandidates = [
-      req.user.role ? String(req.user.role).trim().toLowerCase() : null,
-      req.user.dbRole ? String(req.user.dbRole).trim().toLowerCase() : null,
-      req.user.role ? toDbRoleName(req.user.role).toLowerCase() : null,
-    ].filter(Boolean);
+      userRole.toUpperCase(),
+      userRole.toLowerCase(),
+      userRoleCode.toUpperCase(),
+      userRoleCode.toLowerCase(),
+    ];
 
     const hasAccess = userCandidates.some((candidate) => expandedAllowed.has(candidate));
     if (!hasAccess) {
@@ -35,7 +43,5 @@ const authorizeRoles = (...allowedRoles) => {
   };
 };
 
-const authorize = authorizeRoles;
-
-export { authorizeRoles, authorize };
+export const authorize = authorizeRoles;
 export default { authorizeRoles, authorize };

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { BriefcaseMedical, Flower2, GraduationCap } from 'lucide-react';
+import { BriefcaseMedical, Flower2, Syringe } from 'lucide-react';
 import { Language } from '@/types';
 import { translations } from '@/data/translations';
 
@@ -34,12 +34,15 @@ export const Services = ({ lang, onSelectService }: ServicesProps) => {
       serviceName: 'Spa & tắm',
     },
     {
-      id: 'training',
-      icon: GraduationCap,
-      title: t.trainingTitle,
-      desc: t.trainingDesc,
-      price: t.trainingPrice,
-      serviceName: 'Huấn luyện',
+      id: 'vaccine',
+      icon: Syringe,
+      title: lang === 'vi' ? 'Tiêm phòng & Nha khoa' : 'Vaccination & Dental',
+      desc:
+        lang === 'vi'
+          ? 'Sàng lọc trước tiêm, bảo quản lạnh chuẩn 2–8°C và chăm sóc răng miệng cho chó, mèo, chuột, thỏ.'
+          : 'Pre-shot screening, cold-chain vaccines (2–8°C), and dental care for dogs, cats, rodents, and rabbits.',
+      price: lang === 'vi' ? 'Từ 250.000đ' : 'From 250,000₫',
+      serviceName: 'Tiêm phòng',
     },
   ];
 
@@ -180,7 +183,7 @@ export const Services = ({ lang, onSelectService }: ServicesProps) => {
         onTouchEnd={() => setIsTouchPaused(false)}
       >
         <div
-          className={`animate-marquee gap-[20px] md:gap-[50px] ${
+          className={`animate-marquee gap-[20px] md:gap-[50px] pr-[20px] md:pr-[50px] ${
             isTouchPaused ? 'animate-marquee-paused' : ''
           }`}
         >

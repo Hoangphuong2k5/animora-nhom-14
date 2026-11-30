@@ -1,4 +1,4 @@
-// Author: TrungQuanDev & Animora Team (Group 14)
+// Author: ToanNgoDev & Animora Team (Group 14)
 import express from 'express';
 import { StatusCodes } from 'http-status-codes';
 import authRoute from './auth.route.js';
@@ -11,8 +11,15 @@ import notificationRoute from './notification.route.js';
 import petRoute from './pet.route.js';
 import bookingRoute from './booking.route.js';
 import paymentRoute from './payment.route.js';
+import adoptionRoute from './adoption.route.js';
 import voucherRoute from './voucher.route.js';
 import customerRoute from './customer.route.js';
+import receptionistRoute from './receptionist.route.js';
+import managerRoute from './manager.route.js';
+import adminRoute from './admin.route.js';
+import doctorRoute from './doctor.route.js';
+import careStaffRoute from './care_staff.route.js';
+import supplierRoute from './supplier.route.js';
 import petPhuongRoute from './pet-phuong.route.js';
 import productRoute from './product.route.js';
 import medicalRoute from './medical.route.js';
@@ -34,7 +41,7 @@ import { AppDataSource } from '../../config/data-source.js';
 
 const Router = express.Router();
 
-/** Check APIs v1/status (Chuẩn phong cách TrungQuanDev) */
+/** Check APIs v1/status (Chuẩn phong cách ToanNgoDev) */
 Router.get('/status', (req, res) => {
   res.status(StatusCodes.OK).json({ message: 'APIs V1 are ready to use.' });
 });
@@ -92,6 +99,9 @@ Router.use('/pets', petRoute);
 Router.use('/bookings', bookingRoute);
 Router.use('/payments', paymentRoute);
 
+// [ADP-01] Adoption & Handover Routes: /api/v1/adoptions
+Router.use('/adoptions', adoptionRoute);
+
 // [VCH-01..04] Shop Voucher Routes: /api/v1/vouchers
 Router.use('/vouchers', voucherRoute);
 
@@ -99,7 +109,25 @@ Router.use('/vouchers', voucherRoute);
 Router.use('/manager/customers', customerRoute);
 Router.use('/customers', customerRoute);
 
-// --- Phuong (22 UC, merge 24/11, schema v1.5 56 bang) ---
+// [LT-01..06] Receptionist POS, Check-in, Weight Matrix & Cashier Routes: /api/v1/receptionist
+Router.use('/receptionist', receptionistRoute);
+
+// [MGR-01..05] Manager Staff, Salary, Leave & Emergency, PO 5-Stage & Dashboards: /api/v1/manager
+Router.use('/manager', managerRoute);
+
+// [AD-01..04] Admin User Management (7 Roles), 5-Group Audit Logs & System Settings: /api/v1/admin
+Router.use('/admin', adminRoute);
+
+// [BS-01..05] Doctor Clinical SOAP, Prescriptions, Clinical Supplies, Health Schedules & Proposals: /api/v1/doctor
+Router.use('/doctor', doctorRoute);
+
+// [NVCS-01..04] Care Staff Grooming 4-Stage Workflow, Doctor Notes & Leave Requests: /api/v1/care-staff
+Router.use('/care-staff', careStaffRoute);
+
+// [SUP-01..05] Supplier PO 5-Stage Tracking, Response, Adjustment, Shipping & Catalog: /api/v1/supplier
+Router.use('/supplier', supplierRoute);
+
+// --- Phuong (22 UC, merge 30/11, schema v1.5 56 bang) ---
 // Pet: gan SAU route pet cua nhom — CRUD cua nhom thang, chi them
 // vaccinations/allergies (khong trung duong dan) moi toi duoc route nay.
 Router.use('/pets', petPhuongRoute);

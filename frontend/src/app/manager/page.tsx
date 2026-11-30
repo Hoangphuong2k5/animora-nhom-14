@@ -1,150 +1,93 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import Link from "next/link";
 import {
+  AlertTriangle,
   CalendarCheck,
   ShoppingBag,
+  TrendingUp,
   Users,
-  AlertTriangle,
-  PackagePlus,
-  Plus,
 } from "lucide-react";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { ROUTES } from "@/constants/config.constant";
-import { safeGetStorage } from "@/utils/cartLogic";
-import { Booking } from "@/types";
-import { createSeededServiceBookings } from "@/data/serviceBookingData";
+import { useLiveDashboardSnapshot } from "@/hooks/portal/useLiveDashboardSnapshot";
+import type { DashboardPeriodKey } from "@/utils/dashboardPolicy";
 import {
-  MANAGER_STORAGE_KEYS,
-  SEED_PURCHASE_ORDERS,
-  PurchaseOrder,
-} from "@/data/managerOpsData";
-import {
-  readAllExpertShiftRequests,
-  EXPERT_SYNC_EVENT,
-  ADMIN_BOOKINGS_SYNC_EVENT,
-} from "@/utils/clinicalSync";
-import { ORDERS_SYNC_EVENT, readOrdersFromStorage } from "@/utils/orderSync";
-import { initialProducts } from "@/data/mockData";
-import {
+  ManagerActionCenterSection,
+  ManagerPerformanceSection,
+  ManagerTodayTimelineSection,
   PortalKpiStatCard,
-  PortalLeaderboardsSection,
-  PortalRevenueAnalyticsSection,
+  PortalLiveRevenueCharts,
   PortalWelcomeHero,
   type PortalKpiCardConfig,
 } from "@/components/shared/portal/dashboard";
 
-interface LowStockSummaryItem {
-  id: string;
-  name: string;
-  stock: number;
-  image?: string;
-}
+const PERIOD_TABS: ReadonlyArray<{ id: DashboardPeriodKey; label: string }> = [
+  { id: "7d", label: "7 ngày" },
+  { id: "30d", label: "30 ngày" },
+  { id: "month", label: "Tháng này" },
+];
 
 export default function ManagerDashboardPage() {
-  const [todayBookingsCount, setTodayBookingsCount] = useState<number>(14);
-  const [pendingStaffReqs, setPendingStaffReqs] = useState<number>(0);
-  const [pendingBookingsCount, setPendingBookingsCount] = useState<number>(0);
-  const [totalOrdersCount, setTotalOrdersCount] = useState<number>(0);
-  const [pendingOrdersCount, setPendingOrdersCount] = useState<number>(0);
-  const [activePOsCount, setActivePOsCount] = useState<number>(0);
-  const [lowStockProducts, setLowStockProducts] = useState<LowStockSummaryItem[]>([]);
-  const [isLowStockModalOpen, setIsLowStockModalOpen] = useState<boolean>(false);
+  const [period, setPeriod] = useState<DashboardPeriodKey>("30d");
+  const [isLowStockModalOpen, setIsLowStockModalOpen] = useState(false);
+  const { snapshot } = useLiveDashboardSnapshot(period);
 
-  useEffect(() => {
-    const reload = () => {
-      const saved = safeGetStorage<Booking[]>("animora_bookings_v2", []);
-      const list =
-        Array.isArray(saved) && saved.length > 0 ? saved : createSeededServiceBookings();
-      setTodayBookingsCount(list.length > 0 ? list.length : 14);
-      setPendingBookingsCount(list.filter((b) => b.status === "Mới" || !b.status).length);
-
-      const expertReqs = readAllExpertShiftRequests();
-      setPendingStaffReqs(expertReqs.filter((r) => r.request.status === "pending").length);
-
-      const savedPOs = safeGetStorage<PurchaseOrder[]>(
-        MANAGER_STORAGE_KEYS.purchaseOrders,
-        SEED_PURCHASE_ORDERS
-      );
-      setActivePOsCount(
-        savedPOs.filter(
-          (p) =>
-            p.status !== "received" &&
-            p.status !== "received_partial" &&
-            p.status !== "supplier_rejected"
-        ).length
-      );
-
-      const savedOrders = readOrdersFromStorage();
-      setTotalOrdersCount(savedOrders.length);
-      setPendingOrdersCount(
-        savedOrders.filter((o) => o.status === "pending" || o.status === "packing").length
-      );
-
-      const savedProds = safeGetStorage<
-        Array<{ id: string; name: string; stock?: number; image?: string }>
-      >("animora_shop_products_v2", []);
-      const prodSource =
-        Array.isArray(savedProds) && savedProds.length > 0
-          ? savedProds
-          : initialProducts.map((p, i) => ({
-              id: p.id,
-              name: p.name,
-              stock: p.stock || (i === 1 ? 3 : i === 4 ? 2 : 25),
-              image: p.image,
-            }));
-      setLowStockProducts(
-        prodSource
-          .filter((p) => (p.stock || 0) < 5)
-          .sort((a, b) => (a.stock || 0) - (b.stock || 0))
-          .map((p) => ({
-            id: p.id,
-            name: p.name,
-            stock: p.stock || 0,
-            image: p.image,
-          }))
-      );
-    };
-
-    reload();
-    window.addEventListener(EXPERT_SYNC_EVENT, reload);
-    window.addEventListener(ADMIN_BOOKINGS_SYNC_EVENT, reload);
-    window.addEventListener(ORDERS_SYNC_EVENT, reload);
-    return () => {
-      window.removeEventListener(EXPERT_SYNC_EVENT, reload);
-      window.removeEventListener(ADMIN_BOOKINGS_SYNC_EVENT, reload);
-      window.removeEventListener(ORDERS_SYNC_EVENT, reload);
-    };
-  }, []);
+  const summary = snapshot?.managerSummary;
 
   const kpiCards: PortalKpiCardConfig[] = [
     {
-      href: `${ROUTES.MANAGER_BOOKINGS}?status=pending`,
-      title: "Lịch hẹn dịch vụ",
-      value: todayBookingsCount,
-      unit: "lịch",
-      badgeText: `${pendingBookingsCount} ca chờ duyệt`,
-      Icon: CalendarCheck,
+      href: ROUTES.MANAGER_FINANCE,
+      title: `Thực thu kỳ (${snapshot?.periodLabel ?? "30 ngày"})`,
+      value: `${(summary?.totalRevenueInPeriod ?? 0).toLocaleString("vi-VN")}₫`,
+      badgeText: `Dịch vụ ${snapshot?.financeKpis.serviceSharePct ?? 0}% · Shop ${
+        snapshot?.financeKpis.shopSharePct ?? 0
+      }%`,
+      Icon: TrendingUp,
       accentBar: "from-[#6B1F2E] to-[#FF7F6B]",
-      iconBg: "bg-[#6B1F2E]/10 text-[#6B1F2E] dark:bg-[#6B1F2E]/25 dark:text-[#FF7F6B]",
+      iconBg:
+        "bg-[#6B1F2E]/10 text-[#6B1F2E] dark:bg-[#6B1F2E]/25 dark:text-[#FF7F6B]",
       badgeStyle:
-        "bg-amber-50 text-amber-700 border-amber-200/70 dark:bg-amber-500/10 dark:text-amber-400 dark:border-amber-500/20",
-      dotColor: "bg-amber-500",
+        "bg-[#6B1F2E]/5 text-[#6B1F2E] border-[#6B1F2E]/20 dark:bg-[#FF7F6B]/10 dark:text-[#FF7F6B] dark:border-[#FF7F6B]/25",
+      dotColor: "bg-[#FF7F6B]",
       hoverBorder: "hover:border-[#6B1F2E]/30 dark:hover:border-[#FF7F6B]/30",
     },
     {
-      href: pendingStaffReqs > 0 ? "/manager/staff?tab=requests" : "/manager/staff",
-      title: "Nhân sự & Phép năm",
-      value: pendingStaffReqs,
-      unit: "yêu cầu",
-      badgeText: "Chờ duyệt nghỉ / đổi ca",
+      href:
+        (summary?.emergencyNeedsCoordCount ?? 0) > 0
+          ? `${ROUTES.MANAGER_BOOKINGS}?status=emergency`
+          : ROUTES.MANAGER_BOOKINGS,
+      title: "Lịch hẹn & Điều phối",
+      value: summary?.bookingsInPeriodCount ?? 0,
+      unit: "lịch",
+      badgeText:
+        (summary?.emergencyNeedsCoordCount ?? 0) > 0
+          ? `${summary?.emergencyNeedsCoordCount} cần điều phối · ${summary?.todayBookingsCount ?? 0} hôm nay`
+          : `${summary?.activeBookingsCount ?? 0} đang mở · ${summary?.pendingCounterPaymentCount ?? 0} chờ thu quầy`,
+      Icon: CalendarCheck,
+      accentBar: "from-amber-500 to-orange-400",
+      iconBg: "bg-amber-500/10 text-amber-600 dark:text-amber-400",
+      badgeStyle:
+        (summary?.emergencyNeedsCoordCount ?? 0) > 0
+          ? "bg-rose-50 text-rose-700 border-rose-200/80 dark:bg-rose-500/10 dark:text-rose-400 dark:border-rose-500/25"
+          : "bg-amber-50 text-amber-700 border-amber-200/70 dark:bg-amber-500/10 dark:text-amber-400 dark:border-amber-500/20",
+      dotColor:
+        (summary?.emergencyNeedsCoordCount ?? 0) > 0
+          ? "bg-rose-500"
+          : "bg-amber-500",
+      hoverBorder: "hover:border-amber-300 dark:hover:border-amber-500/30",
+    },
+    {
+      href:
+        (summary?.pendingLeaveRequestsCount ?? 0) > 0
+          ? "/manager/staff?tab=requests"
+          : ROUTES.MANAGER_STAFF,
+      title: "Nhân sự trực & Nghỉ phép",
+      value: snapshot?.isSunday
+        ? "Nghỉ CN"
+        : `${summary?.onDutyStaffTodayCount ?? 0}/${summary?.totalCoreStaffCount ?? 6}`,
+      unit: snapshot?.isSunday ? "" : "trực hôm nay",
+      badgeText: `${summary?.pendingLeaveRequestsCount ?? 0} đơn nghỉ chờ duyệt (BS·NVCS·LT)`,
       Icon: Users,
       accentBar: "from-emerald-500 to-teal-400",
       iconBg: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
@@ -154,36 +97,20 @@ export default function ManagerDashboardPage() {
       hoverBorder: "hover:border-emerald-300 dark:hover:border-emerald-500/30",
     },
     {
-      href: "/manager/shop?tab=orders",
-      title: "Đơn hàng & Kho NCC",
-      value: totalOrdersCount,
-      unit: "đơn",
-      badgeText: `${pendingOrdersCount} chờ xử lý · ${activePOsCount} PO`,
-      Icon: ShoppingBag,
-      accentBar: "from-blue-600 to-sky-400",
-      iconBg: "bg-blue-500/10 text-blue-600 dark:text-blue-400",
-      badgeStyle:
-        "bg-sky-50 text-sky-700 border-sky-200/70 dark:bg-sky-500/10 dark:text-sky-400 dark:border-sky-500/20",
-      dotColor: "bg-sky-500",
-      hoverBorder: "hover:border-blue-300 dark:hover:border-blue-500/30",
-    },
-    {
       onClick: () => setIsLowStockModalOpen(true),
-      title: "Tồn kho cần nhập (< 5)",
-      value: lowStockProducts.length,
-      unit: "sản phẩm",
-      badgeText:
-        lowStockProducts.length > 0
-          ? lowStockProducts
-              .map((p) => `${p.name.split(" ").slice(0, 3).join(" ")} (${p.stock})`)
-              .join(" · ")
-          : "Tồn kho an toàn",
+      title: "Shop & Kho cần nhập (SSOT)",
+      value: summary?.reorderSkuCount ?? 0,
+      unit: "SKU",
+      badgeText: `${summary?.pendingOrdersCount ?? 0} đơn Shop · ${summary?.openPoCount ?? 0} PO đang mở`,
       Icon: AlertTriangle,
       accentBar: "from-rose-600 to-amber-500",
       iconBg: "bg-rose-500/10 text-rose-600 dark:text-rose-400",
       badgeStyle:
-        "bg-rose-50 text-rose-700 border-rose-200/70 dark:bg-rose-500/10 dark:text-rose-400 dark:border-rose-500/20",
-      dotColor: "bg-rose-500",
+        (summary?.reorderSkuCount ?? 0) > 0
+          ? "bg-rose-50 text-rose-700 border-rose-200/70 dark:bg-rose-500/10 dark:text-rose-400 dark:border-rose-500/20"
+          : "bg-sky-50 text-sky-700 border-sky-200/70 dark:bg-sky-500/10 dark:text-sky-400 dark:border-sky-500/20",
+      dotColor:
+        (summary?.reorderSkuCount ?? 0) > 0 ? "bg-rose-500" : "bg-sky-500",
       hoverBorder: "hover:border-rose-300 dark:hover:border-rose-500/30",
     },
   ];
@@ -191,141 +118,150 @@ export default function ManagerDashboardPage() {
   return (
     <div className="space-y-8 animate-fade-in pb-12">
       <PortalWelcomeHero
+        badgeText="Quản Lý · Trung Tâm Điều Hành Vận Hành"
         title="Xin chào, Animora Manager!"
         subtitle={
-          <>
-            Tổng quan hiệu suất hệ sinh thái: hôm nay có{" "}
-            <span className="font-bold text-[#FF7F6B]">{pendingBookingsCount} ca chờ duyệt</span>,{" "}
-            <span className="font-bold text-[#FF7F6B]">{pendingOrdersCount} đơn hàng</span> cần xử
-            lý và{" "}
-            <span className="font-bold text-[#FF7F6B]">{pendingStaffReqs} yêu cầu nhân sự</span> chờ
-            duyệt.
-          </>
+          snapshot ? (
+            <>
+              {snapshot.isSunday ? (
+                <>
+                  Hôm nay là <span className="font-bold text-[#FFD166]">Chủ Nhật (Nghỉ cố định)</span>.{" "}
+                </>
+              ) : (
+                <>
+                  Đang có{" "}
+                  <span className="font-bold text-[#A7F3D0]">
+                    {summary?.onDutyStaffTodayCount}/{summary?.totalCoreStaffCount} nhân sự trực
+                  </span>{" "}
+                  và{" "}
+                  <span className="font-bold text-[#FF7F6B]">
+                    {summary?.todayBookingsCount} ca hẹn hôm nay
+                  </span>
+                  .{" "}
+                </>
+              )}
+              Cần chú ý:{" "}
+              <span className="font-bold text-[#FFD166]">
+                {summary?.emergencyNeedsCoordCount} ca cần điều phối
+              </span>
+              ,{" "}
+              <span className="font-bold text-[#FF7F6B]">
+                {summary?.pendingLeaveRequestsCount} đơn nghỉ phép
+              </span>{" "}
+              và{" "}
+              <span className="font-bold text-[#FF7F6B]">
+                {summary?.pendingOrdersCount} đơn Shop
+              </span>{" "}
+              chờ xử lý.
+            </>
+          ) : (
+            "Đang đồng bộ dữ liệu vận hành thời gian thực từ toàn hệ sinh thái Animora..."
+          )
         }
         actions={
           <>
             <Link
-              href={`${ROUTES.MANAGER_BOOKINGS}?status=pending`}
+              href={ROUTES.MANAGER_BOOKINGS}
               className="px-4 py-2.5 rounded-xl bg-white text-[#6B1F2E] font-bold text-xs hover:bg-[#FFF4E8] transition-all shadow-md flex items-center gap-2 cursor-pointer"
             >
               <CalendarCheck className="w-4 h-4 text-[#FF7F6B]" />
-              <span>Duyệt lịch hẹn</span>
+              <span>Điều phối lịch hẹn</span>
             </Link>
             <Link
-              href="/manager/staff"
+              href={ROUTES.MANAGER_STAFF}
               className="px-4 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white font-bold text-xs transition-all border border-white/20 flex items-center gap-2 cursor-pointer backdrop-blur-sm"
             >
               <Users className="w-4 h-4 text-[#A7F3D0]" />
-              <span>Quản lý nhân sự</span>
+              <span>Nhân sự &amp; Nghỉ phép</span>
             </Link>
             <Link
               href="/manager/shop?tab=orders"
               className="px-4 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white font-bold text-xs transition-all border border-white/20 flex items-center gap-2 cursor-pointer backdrop-blur-sm"
             >
               <ShoppingBag className="w-4 h-4 text-[#FFD166]" />
-              <span>Xử lý đơn hàng</span>
+              <span>Cửa hàng &amp; Kho NCC</span>
             </Link>
           </>
         }
       />
 
+      {/* Bộ lọc kỳ thống nhất 7N / 30N / Tháng này */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-sm font-bold text-zinc-900 dark:text-foreground">
+            Chỉ Số Vận Hành Trọng Tâm
+          </h2>
+          <p className="text-xs text-zinc-500 dark:text-muted-foreground">
+            Đồng bộ realtime qua 7 vai trò · Số liệu thực thu khớp 100% Tài chính
+          </p>
+        </div>
+
+        <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-white dark:bg-card border border-zinc-200/80 dark:border-border shadow-xs">
+          {PERIOD_TABS.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setPeriod(tab.id)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                period === tab.id
+                  ? "bg-[#6B1F2E] text-white dark:bg-primary dark:text-primary-foreground shadow-xs"
+                  : "text-zinc-500 dark:text-muted-foreground hover:text-zinc-900 dark:hover:text-foreground"
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* 4 KPI 1 hàng ngang (lg:grid-cols-4) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {kpiCards.map((kpi) => (
           <PortalKpiStatCard key={kpi.title} {...kpi} />
         ))}
       </div>
 
-      <PortalRevenueAnalyticsSection />
+      {/* Trung tâm Điều phối & Việc cần xử lý ngay */}
+      {snapshot && (
+        <ManagerActionCenterSection
+          alerts={snapshot.managerActionAlerts}
+          reorderItems={snapshot.reorderItems}
+          isLowStockModalOpen={isLowStockModalOpen}
+          onOpenLowStockModal={setIsLowStockModalOpen}
+        />
+      )}
 
-      <PortalLeaderboardsSection staffLinkHref={ROUTES.MANAGER_STAFF} />
+      {/* Biểu đồ Thực thu 3 nguồn + Donut Cơ cấu v1.5 */}
+      {snapshot && (
+        <PortalLiveRevenueCharts
+          periodLabel={snapshot.periodLabel}
+          financeHref={ROUTES.MANAGER_FINANCE}
+          financeKpis={snapshot.financeKpis}
+          chartBuckets={snapshot.chartBuckets}
+          donutBreakdown={snapshot.donutBreakdown}
+        />
+      )}
 
-      <Dialog
-        open={isLowStockModalOpen}
-        onOpenChange={(open) => setIsLowStockModalOpen(open)}
-      >
-        <DialogContent
-          showCloseButton={true}
-          className="flex flex-col sm:max-w-lg max-h-[85vh] overflow-y-auto rounded-2xl bg-popover text-popover-foreground border border-border p-6 shadow-2xl"
-        >
-          <DialogHeader className="pr-8">
-            <DialogTitle className="text-base font-bold flex items-center gap-2 text-rose-500">
-              <AlertTriangle className="w-5 h-5 shrink-0" />
-              <span>Sản Phẩm Tồn Kho Cần Nhập (&lt; 5)</span>
-            </DialogTitle>
-            <DialogDescription className="text-xs text-muted-foreground">
-              Các mặt hàng có số lượng tồn kho dưới 5 đơn vị cần lập đơn PO gửi Nhà cung cấp.
-            </DialogDescription>
-          </DialogHeader>
+      {/* Top Dịch vụ/Shop + Trực ca 6 Nhân sự hôm nay */}
+      {snapshot && (
+        <ManagerPerformanceSection
+          topServices={snapshot.topServices}
+          topProducts={snapshot.topProducts}
+          staffTodayRoster={snapshot.staffTodayRoster}
+          isSunday={snapshot.isSunday}
+          staffHref={ROUTES.MANAGER_STAFF}
+          shopHref={ROUTES.MANAGER_SHOP}
+        />
+      )}
 
-          <div className="space-y-2.5 text-xs pt-2 w-full min-w-0">
-            {lowStockProducts.length === 0 ? (
-              <div className="p-6 rounded-2xl border border-dashed border-border text-center text-muted-foreground">
-                Tất cả sản phẩm trong kho đều đang ở mức tồn kho an toàn (&ge; 5).
-              </div>
-            ) : (
-              lowStockProducts.map((item) => (
-                <div
-                  key={item.id}
-                  className="w-full min-w-0 p-3 rounded-2xl border border-border/70 bg-muted/30 flex items-center justify-between gap-3"
-                >
-                  <div className="flex items-center gap-3 flex-1 min-w-0">
-                    {item.image && (
-                      <img
-                        src={item.image}
-                        alt={item.name}
-                        className="w-10 h-10 rounded-xl object-cover border border-border shrink-0"
-                      />
-                    )}
-                    <div className="flex-1 min-w-0">
-                      <div className="font-bold text-foreground truncate">{item.name}</div>
-                      <div className="text-[11px] text-muted-foreground font-mono truncate">
-                        Mã: {item.id}
-                      </div>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span
-                      className={`px-2.5 py-1 rounded-full text-[11px] font-bold ${
-                        item.stock === 0
-                          ? "bg-rose-500/15 text-rose-500"
-                          : "bg-amber-500/15 text-amber-500"
-                      }`}
-                    >
-                      {item.stock} món
-                    </span>
-                    <Link
-                      href={`/manager/shop?tab=suppliers&createPO=1&productId=${encodeURIComponent(item.id)}`}
-                      onClick={() => setIsLowStockModalOpen(false)}
-                      title={`Tạo đơn PO nhập ${item.name}`}
-                      className="p-1.5 rounded-full bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-500 border border-emerald-500/30 cursor-pointer transition-colors"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                    </Link>
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-
-          <div className="flex items-center justify-end gap-2 pt-3 text-xs">
-            <button
-              type="button"
-              onClick={() => setIsLowStockModalOpen(false)}
-              className="px-4 py-2 rounded-xl text-muted-foreground hover:bg-muted font-semibold cursor-pointer"
-            >
-              Đóng
-            </button>
-            <Link
-              href="/manager/shop?tab=suppliers&createPO=1"
-              onClick={() => setIsLowStockModalOpen(false)}
-              className="px-4 py-2 rounded-xl bg-[#6B1F2E] hover:bg-[#8C2B3E] text-white font-bold inline-flex items-center gap-1.5"
-            >
-              <PackagePlus className="w-4 h-4" />
-              <span>Tạo đơn PO nhập kho</span>
-            </Link>
-          </div>
-        </DialogContent>
-      </Dialog>
+      {/* Bảng Timeline Lịch hẹn Hôm nay (5 dòng/trang, đúng RBAC QL chỉ xem/điều phối) */}
+      {snapshot && (
+        <ManagerTodayTimelineSection
+          todayIso={snapshot.todayIso}
+          isSunday={snapshot.isSunday}
+          rows={snapshot.todayTimelineBookings}
+        />
+      )}
     </div>
   );
 }

@@ -10,6 +10,8 @@ import {
   getEffectiveVoucherStatus,
   getLocalDateIso,
   hasCustomerUsedVoucher,
+  isVoucherAllowedForCustomer,
+  isVoucherScopeCompatible,
   readVouchersFromStorage,
   type ShopVoucher,
 } from '@/utils/voucherSync';
@@ -87,6 +89,8 @@ export interface CouponValidationResult {
 
 export interface CouponValidationOptions {
   currentUser?: UserAccount | null;
+  customerPhone?: string | null;
+  onBehalfOfCustomer?: boolean;
   todayIso?: string;
   vouchers?: ShopVoucher[];
   scope?: 'shop' | 'service';
@@ -111,27 +115,17 @@ export function validateCouponCode(
     };
   }
 
-  if (options?.scope && options.scope !== 'shop') {
-    return {
-      valid: false,
-      normalizedCode,
-      discountAmount: 0,
-      errorMessage:
-        lang === 'vi'
-          ? 'Voucher chỉ áp dụng cho đơn hàng Shop'
-          : 'Vouchers only apply to Shop orders',
-    };
-  }
+  const targetScope: 'shop' | 'service' = options?.scope ?? 'shop';
 
-  if (!canUseVoucherRole(options?.currentUser)) {
+  if (!canUseVoucherRole(options?.currentUser, Boolean(options?.onBehalfOfCustomer))) {
     return {
       valid: false,
       normalizedCode,
       discountAmount: 0,
       errorMessage:
         lang === 'vi'
-          ? 'Chỉ tài khoản Khách hàng mới được phép áp dụng voucher Shop'
-          : 'Only Customer accounts are allowed to apply Shop vouchers',
+          ? 'Chỉ tài khoản Khách hàng mới được phép tự áp dụng voucher khuyến mãi'
+          : 'Only Customer accounts are allowed to apply promotional vouchers',
     };
   }
 
@@ -158,6 +152,41 @@ export function validateCouponCode(
     | undefined;
 
   if (matchedShopVoucher) {
+    // BR-VCH-01 & EC-VCH-02: Kiểm tra phạm vi áp dụng (`shop` | `service` | `all`)
+    if (!isVoucherScopeCompatible(matchedShopVoucher.applicableScope, targetScope)) {
+      return {
+        valid: false,
+        normalizedCode,
+        discountAmount: 0,
+        errorMessage:
+          matchedShopVoucher.applicableScope === 'shop'
+            ? lang === 'vi'
+              ? 'Mã này chỉ áp dụng cho đơn hàng Cửa hàng (Shop)'
+              : 'This voucher only applies to Shop orders'
+            : lang === 'vi'
+            ? 'Mã này chỉ áp dụng cho lịch hẹn Dịch vụ khám & Spa'
+            : 'This voucher only applies to Service appointments',
+      };
+    }
+
+    // BR-VCH-04 & EC-VCH-01: Bảo vệ mã đền bù PA2 khóa đích danh theo SĐT 10 số
+    if (
+      !isVoucherAllowedForCustomer(matchedShopVoucher, {
+        currentUser: options?.currentUser,
+        customerPhone: options?.customerPhone,
+      })
+    ) {
+      return {
+        valid: false,
+        normalizedCode,
+        discountAmount: 0,
+        errorMessage:
+          lang === 'vi'
+            ? 'Mã ưu đãi này được cấp riêng cho khách hàng khác, không thể áp dụng'
+            : 'This voucher is reserved for a specific customer account',
+      };
+    }
+
     const effectiveStatus = getEffectiveVoucherStatus(matchedShopVoucher, todayIso);
     let statusReasonVi: string | undefined;
     let statusReasonEn: string | undefined;
@@ -181,10 +210,10 @@ export function validateCouponCode(
       expired: effectiveStatus !== 'active',
       statusReasonVi,
       statusReasonEn,
-      descriptionVi: matchedShopVoucher.applicableTo || `Ưu đãi ${normalizedCode} từ Animora Shop`,
-      descriptionEn: `Animora Shop voucher ${normalizedCode}`,
+      descriptionVi: matchedShopVoucher.applicableTo || `Ưu đãi ${normalizedCode} từ Animora`,
+      descriptionEn: `Animora voucher ${normalizedCode}`,
     };
-  } else {
+  } else if (targetScope === 'shop') {
     found = COUPON_DEFINITIONS.find((c) => c.code === normalizedCode);
   }
 
@@ -201,15 +230,21 @@ export function validateCouponCode(
     };
   }
 
-  if (hasCustomerUsedVoucher(normalizedCode, options?.currentUser)) {
+  if (
+    hasCustomerUsedVoucher(
+      normalizedCode,
+      options?.currentUser,
+      options?.customerPhone
+    )
+  ) {
     return {
       valid: false,
       normalizedCode,
       discountAmount: 0,
       errorMessage:
         lang === 'vi'
-          ? 'Bạn đã sử dụng mã voucher này cho một đơn hàng trước đó'
-          : 'You have already used this voucher on a previous order',
+          ? 'Khách hàng đã sử dụng mã voucher này cho một đơn/lịch trước đó'
+          : 'This voucher has already been used on a previous order/booking',
     };
   }
 
@@ -260,18 +295,24 @@ export interface CartItemValidation {
 
 export function validateCartItem(
   item: CartItem,
-  catalogProducts: Product[]
+  catalogProducts: Array<Product & { isHidden?: boolean }>
 ): CartItemValidation {
-  const catalogProd =
-    catalogProducts.find((p) => p.id === item.productId) || item.product;
+  const foundInCatalog = catalogProducts.find((p) => p.id === item.productId);
+  const catalogProd = foundInCatalog || item.product;
   const resolved = resolveProductSpecDetails(catalogProd, item.selectedSpec, 'vi');
 
+  // Nếu sản phẩm không tồn tại trong kho, đã ngừng kinh doanh (isHidden), hoặc kho về 0 -> đánh dấu hết hàng & chặn thanh toán
+  const missingFromWarehouse = catalogProducts.length > 0 && !foundInCatalog;
+  const hiddenInWarehouse = Boolean(foundInCatalog?.isHidden);
+  const warehouseStock = foundInCatalog ? (foundInCatalog.stock ?? 0) : 0;
   const isOutOfStock =
+    missingFromWarehouse ||
+    hiddenInWarehouse ||
+    warehouseStock <= 0 ||
     resolved.stock <= 0 ||
-    item.product.stock === 0 ||
-    Boolean(item.product.badges?.includes('out_of_stock'));
+    Boolean(catalogProd.badges?.includes('out_of_stock'));
 
-  const stock = isOutOfStock ? 0 : resolved.stock;
+  const stock = isOutOfStock ? 0 : Math.min(resolved.stock, warehouseStock);
   const isLowStock = stock > 0 && stock <= LOW_STOCK_THRESHOLD;
 
   const oldRecordedPrice = item.unitPriceAtAdd ?? item.product.price;
@@ -585,6 +626,53 @@ export function acceptCartItemPriceChange(
   });
 }
 
+export function buildBuyNowCartItem(
+  product: Product,
+  quantity = 1,
+  selectedSpec?: string
+): CartItem {
+  const resolved = resolveProductSpecDetails(product, selectedSpec, 'vi');
+  const maxStock = resolved.stock > 0 ? resolved.stock : 25;
+  return {
+    productId: product.id,
+    product: {
+      ...product,
+      price: resolved.unitPrice,
+      oldPrice: resolved.oldPrice,
+    },
+    quantity: clampQuantity(quantity, maxStock),
+    selectedSpec: resolved.specLabelVi,
+    unitPriceAtAdd: resolved.unitPrice,
+  };
+}
+
+export function filterSelectedCartItems(
+  cart: CartItem[],
+  selectedKeys: string[]
+): CartItem[] {
+  if (!cart.length || !selectedKeys.length) return [];
+  const keySet = new Set(selectedKeys);
+  return cart.filter((item) =>
+    keySet.has(getCartItemKey(item.productId, item.selectedSpec))
+  );
+}
+
+export function removeCheckedOutCartItems(
+  cart: CartItem[],
+  checkedOutItems: CartItem[]
+): CartItem[] {
+  if (!checkedOutItems.length) return cart;
+  const checkedOutKeys = new Set(
+    checkedOutItems.map((item) =>
+      getCartItemKey(item.productId, item.selectedSpec)
+    )
+  );
+  return cart.filter(
+    (item) =>
+      !checkedOutKeys.has(getCartItemKey(item.productId, item.selectedSpec))
+  );
+}
+
 export function safeGetStorage<T>(key: string, fallback: T): T {
   try {
     if (typeof window === 'undefined' || !window.localStorage) return fallback;
@@ -609,6 +697,35 @@ export function safeRemoveStorage(key: string): void {
   try {
     if (typeof window === 'undefined' || !window.localStorage) return;
     window.localStorage.removeItem(key);
+  } catch {
+    // ignore errors
+  }
+}
+
+export function safeGetSessionStorage<T>(key: string, fallback: T): T {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return fallback;
+    const raw = window.sessionStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+export function safeSetSessionStorage<T>(key: string, value: T): void {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return;
+    window.sessionStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // ignore quota or privacy mode errors
+  }
+}
+
+export function safeRemoveSessionStorage(key: string): void {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return;
+    window.sessionStorage.removeItem(key);
   } catch {
     // ignore errors
   }

@@ -1,193 +1,175 @@
 /**
- * Hằng số vai trò & trạng thái khớp với AnimoraDB_Complete_ver1_5_Clean.sql
- * Kèm bảng quy đổi tương thích ngược với các tên role ngắn ở route/API cũ.
+ * Hằng số vai trò & trạng thái khớp 100% với Animora_v1.5 (1).sql và Animora_Tai_lieu_nghiep_vu_v1.5.md
+ * Bao gồm đầy đủ 7 vai trò chuẩn:
+ *   - KH:   Khách hàng (Customer)
+ *   - BS:   Bác sĩ thú y (Doctor)
+ *   - NVCS: Nhân viên chăm sóc (Care Staff)
+ *   - LT:   Lễ tân (Receptionist)
+ *   - QL:   Quản lý (Manager)
+ *   - AD:   Admin
+ *   - SUP:  Nhà cung cấp (Supplier)
  */
-const DB_ROLES = {
-  CUSTOMER: 'Customer',
-  DOCTOR: 'Doctor',
-  CARE_STAFF: 'CareStaff',
-  MANAGER: 'Manager',
-  ADMIN: 'Admin',
-  SUPPLIER: 'Supplier',
-  RECEPTIONIST: 'Receptionist',
+
+export const ROLES = {
+  // 7 Role chuẩn theo CSDL v1.5 (dbo.roles.role_code)
+  KH: 'KH',
+  BS: 'BS',
+  NVCS: 'NVCS',
+  LT: 'LT',
+  QL: 'QL',
+  AD: 'AD',
+  SUP: 'SUP',
+
+  // Aliases tiếng Anh & tương thích ngược router / FE
+  CUSTOMER: 'KH',
+  customer: 'KH',
+
+  DOCTOR: 'BS',
+  doctor: 'BS',
+  vet: 'BS',
+  expert: 'BS',
+
+  CARE_STAFF: 'NVCS',
+  care_staff: 'NVCS',
+  carestaff: 'NVCS',
+  nurse: 'NVCS',
+  groomer: 'NVCS',
+  trainer: 'NVCS',
+  staff: 'NVCS',
+
+  RECEPTIONIST: 'LT',
+  receptionist: 'LT',
+  reception: 'LT',
+  letan: 'LT',
+  frontdesk: 'LT',
+
+  MANAGER: 'QL',
+  manager: 'QL',
+
+  ADMIN: 'AD',
+  admin: 'AD',
+
+  SUPPLIER: 'SUP',
+  supplier: 'SUP',
 };
 
-// Chuẩn danh mục 7 Role theo Animora v1.4 (KH, BS, NVCS, LT, QL, AD, SUP)
-const ROLES = {
-  // Chuẩn DB (dbo.Roles)
-  CUSTOMER: 'Customer',
-  DOCTOR: 'Doctor',
-  CARE_STAFF: 'CareStaff',
-  MANAGER: 'Manager',
-  ADMIN: 'Admin',
-  SUPPLIER: 'Supplier',
-  RECEPTIONIST: 'Receptionist',
+export const DB_ROLES = {
+  KH: 'KH',
+  BS: 'BS',
+  NVCS: 'NVCS',
+  LT: 'LT',
+  QL: 'QL',
+  AD: 'AD',
+  SUP: 'SUP',
 
-  // Aliases tương thích ngược cho backend & unit tests
-  STAFF: 'CareStaff',
-  EXPERT: 'Doctor',
-  WAREHOUSE: 'CareStaff',
-  SUPPORT: 'CareStaff',
-
-  // Lowercase aliases
-  customer: 'Customer',
-  doctor: 'Doctor',
-  carestaff: 'CareStaff',
-  manager: 'Manager',
-  admin: 'Admin',
-  supplier: 'Supplier',
-  receptionist: 'Receptionist',
-  lt: 'Receptionist',
-  staff: 'CareStaff',
-  expert: 'Doctor',
+  // Legacy aliases for code still using the old role names.
+  MANAGER: 'QL',
+  CUSTOMER: 'KH',
 };
 
-// Ánh xạ RoleID tương ứng trong dbo.Roles
-const ROLE_IDS = {
-  Customer: 1,
-  Doctor: 2,
-  CareStaff: 3,
-  Manager: 4,
-  Admin: 5,
-  Supplier: 6,
-  Receptionist: 7,
+export const ROLE_IDS = {
+  KH: 1,
+  BS: 2,
+  NVCS: 3,
+  LT: 4,
+  QL: 5,
+  AD: 6,
+  SUP: 7,
 
   // Aliases
   customer: 1,
   doctor: 2,
   carestaff: 3,
-  manager: 4,
-  admin: 5,
-  supplier: 6,
-  receptionist: 7,
-  lt: 7,
-  expert: 2,
-  staff: 3,
+  receptionist: 4,
+  manager: 5,
+  admin: 6,
+  supplier: 7,
 };
 
-const ROLE_NAMES = {
-  1: 'Customer',
-  2: 'Doctor',
-  3: 'CareStaff',
-  4: 'Manager',
-  5: 'Admin',
-  6: 'Supplier',
-  7: 'Receptionist',
+export const ROLE_NAMES = {
+  1: 'KH',
+  2: 'BS',
+  3: 'NVCS',
+  4: 'LT',
+  5: 'QL',
+  6: 'AD',
+  7: 'SUP',
 };
 
-const ROLE_TO_DB_MAP = {
-  customer: DB_ROLES.CUSTOMER,
-  doctor: DB_ROLES.DOCTOR,
-  vet: DB_ROLES.DOCTOR,
-  expert: DB_ROLES.DOCTOR,
-  care_staff: DB_ROLES.CARE_STAFF,
-  carestaff: DB_ROLES.CARE_STAFF,
-  groomer: DB_ROLES.CARE_STAFF,
-  trainer: DB_ROLES.CARE_STAFF,
-  staff: DB_ROLES.MANAGER,
-  manager: DB_ROLES.MANAGER,
-  warehouse: DB_ROLES.MANAGER,
-  support: DB_ROLES.MANAGER,
-  admin: DB_ROLES.ADMIN,
-  supplier: DB_ROLES.SUPPLIER,
-  receptionist: DB_ROLES.RECEPTIONIST,
-  lt: DB_ROLES.RECEPTIONIST,
+export const ROLE_TITLES = {
+  KH: 'Khách hàng',
+  BS: 'Bác sĩ thú y',
+  NVCS: 'Nhân viên chăm sóc',
+  LT: 'Lễ tân',
+  QL: 'Quản lý',
+  AD: 'Admin',
+  SUP: 'Nhà cung cấp',
 };
 
-const DB_ROLE_TO_APP_MAP = {
-  [DB_ROLES.CUSTOMER]: 'customer',
-  [DB_ROLES.DOCTOR]: 'expert',
-  [DB_ROLES.CARE_STAFF]: 'expert',
-  [DB_ROLES.MANAGER]: 'manager',
-  [DB_ROLES.ADMIN]: 'admin',
-  [DB_ROLES.SUPPLIER]: 'supplier',
-  [DB_ROLES.RECEPTIONIST]: 'receptionist',
+export const DEFAULT_REDIRECTS = {
+  KH: '/customer',
+  BS: '/doctor',
+  NVCS: '/care',
+  LT: '/counter',
+  QL: '/manager',
+  AD: '/admin',
+  SUP: '/supplier',
 };
 
-// Giá trị hợp lệ theo CK_Users_AccountStatus
-const DB_USER_STATUS = {
-  ACTIVE: 'Active',
-  INACTIVE: 'Inactive',
-  LOCKED: 'Locked',
-  PENDING: 'Pending',
+export const USER_STATUS = {
+  ACTIVE: 'ACTIVE',
+  LOCKED: 'LOCKED',
+  INACTIVE: 'INACTIVE',
+  PENDING_OTP: 'PENDING_OTP',
+  WALK_IN: 'WALK_IN',
+
+  // Lowercase aliases
+  active: 'ACTIVE',
+  locked: 'LOCKED',
+  inactive: 'INACTIVE',
+  pending_otp: 'PENDING_OTP',
+  walk_in: 'WALK_IN',
+  banned: 'LOCKED',
+  deleted: 'INACTIVE',
 };
 
-const USER_STATUS = {
-  ACTIVE: 'active',
-  INACTIVE: 'inactive',
-  BANNED: 'banned',
-  LOCKED: 'locked',
-  DELETED: 'deleted',
-  PENDING: 'pending',
+// Alias for validators still importing the old name; the DB stores these same codes.
+export const DB_USER_STATUS = USER_STATUS;
 
-  // Aliases PascalCase
-  Active: 'Active',
-  Inactive: 'Inactive',
-  Locked: 'Locked',
-  Pending: 'Pending',
+export const toDbRoleCode = (role) => {
+  if (!role) return 'KH';
+  const clean = String(role).trim();
+  const upper = clean.toUpperCase();
+  if (['KH', 'BS', 'NVCS', 'LT', 'QL', 'AD', 'SUP'].includes(upper)) {
+    return upper;
+  }
+  const lower = clean.toLowerCase();
+  return ROLES[lower] || 'KH';
 };
 
-const STATUS_TO_DB_MAP = {
-  active: DB_USER_STATUS.ACTIVE,
-  inactive: DB_USER_STATUS.INACTIVE,
-  deleted: DB_USER_STATUS.INACTIVE,
-  locked: DB_USER_STATUS.LOCKED,
-  banned: DB_USER_STATUS.LOCKED,
-  pending: DB_USER_STATUS.PENDING,
-  Active: DB_USER_STATUS.ACTIVE,
-  Inactive: DB_USER_STATUS.INACTIVE,
-  Locked: DB_USER_STATUS.LOCKED,
-  Pending: DB_USER_STATUS.PENDING,
+export const toDbRoleName = toDbRoleCode;
+export const toAppRoleName = (code) => toDbRoleCode(code);
+export const toDbAccountStatus = (status) => {
+  if (!status) return 'ACTIVE';
+  const upper = String(status).trim().toUpperCase();
+  if (['ACTIVE', 'LOCKED', 'INACTIVE', 'PENDING_OTP', 'WALK_IN'].includes(upper)) {
+    return upper;
+  }
+  if (upper === 'BANNED') return 'LOCKED';
+  if (upper === 'DELETED') return 'INACTIVE';
+  return 'ACTIVE';
 };
+export const toAppAccountStatus = toDbAccountStatus;
 
-const DB_STATUS_TO_APP_MAP = {
-  [DB_USER_STATUS.ACTIVE]: 'active',
-  [DB_USER_STATUS.INACTIVE]: 'inactive',
-  [DB_USER_STATUS.LOCKED]: 'locked',
-  [DB_USER_STATUS.PENDING]: 'pending',
-};
-
-const toDbRoleName = (role) => {
-  if (!role) return DB_ROLES.CUSTOMER;
-  const key = String(role).trim().toLowerCase();
-  return ROLE_TO_DB_MAP[key] || role;
-};
-
-const toAppRoleName = (dbRoleName) => {
-  if (!dbRoleName) return 'customer';
-  return DB_ROLE_TO_APP_MAP[dbRoleName] || String(dbRoleName).toLowerCase();
-};
-
-const toDbAccountStatus = (status) => {
-  if (!status) return DB_USER_STATUS.ACTIVE;
-  const key = String(status).trim().toLowerCase();
-  return STATUS_TO_DB_MAP[key] || DB_USER_STATUS.ACTIVE;
-};
-
-const toAppAccountStatus = (dbStatus) => {
-  if (!dbStatus) return 'active';
-  return DB_STATUS_TO_APP_MAP[dbStatus] || String(dbStatus).toLowerCase();
-};
-
-export {
-  DB_ROLES,
-  ROLES,
-  ROLE_IDS,
-  ROLE_NAMES,
-  DB_USER_STATUS,
-  USER_STATUS,
-  toDbRoleName,
-  toAppRoleName,
-  toDbAccountStatus,
-  toAppAccountStatus,
-};
 export default {
-  DB_ROLES,
   ROLES,
+  DB_ROLES,
   ROLE_IDS,
   ROLE_NAMES,
-  DB_USER_STATUS,
+  ROLE_TITLES,
+  DEFAULT_REDIRECTS,
   USER_STATUS,
+  toDbRoleCode,
   toDbRoleName,
   toAppRoleName,
   toDbAccountStatus,

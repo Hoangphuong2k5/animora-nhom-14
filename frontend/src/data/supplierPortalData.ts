@@ -3,10 +3,19 @@
 import { useCallback, useEffect, useState } from "react";
 import { safeGetStorage, safeSetStorage } from "@/utils/cartLogic";
 import { initialProducts } from "@/data/mockData";
+import { stripUnsupportedCatalogProducts } from "@/data/shopData";
 import { ExtendedProduct } from "@/components/manager/shop/shopTypesAndData";
 
 export const SUPPLIER_PROFILES_STORAGE_KEY = "animora_supplier_profiles_v1";
 export const SUPPLIER_CATALOG_META_STORAGE_KEY = "animora_supplier_catalog_meta_v1";
+const SUPPLIER_CATALOG_META_REBALANCE_KEY = "animora_supplier_catalog_meta_rebalance_v1";
+const PETCARE_KEPT_PRODUCT_IDS = new Set([
+  "prod-10",
+  "prod-11",
+  "prod-12",
+  "prod-14",
+  "prod-15",
+]);
 export const SUPPLIER_OFFERINGS_STORAGE_KEY = "animora_supplier_offerings_v1";
 export const SUPPLIER_ACTIVE_ID_STORAGE_KEY = "animora_supplier_active_id_v1";
 export const SUPPLIER_SYNC_EVENT = "animora_supplier_sync";
@@ -72,7 +81,7 @@ export const SEED_SUPPLIER_PROFILES: SupplierProfile[] = [
     address: "Tòa nhà Mê Linh Point, Quận 1, TP.HCM",
     leadTimeDays: 2,
     bankAccount: "BIDV CN Sài Gòn - 3101000293847",
-    specialty: "Thuốc kê đơn Rx, Vaccine & Chăm sóc y tế",
+    specialty: "Thuốc kê đơn, Vắc-xin & Chăm sóc y tế",
     importSlipsCount: 9,
     totalImportValue: 98000000,
   },
@@ -103,7 +112,11 @@ export function defaultSupplierForCategory(category?: string): string {
 export function loadShopProductsForSupplier(): ExtendedProduct[] {
   const saved = safeGetStorage<ExtendedProduct[]>(SHOP_PRODUCTS_STORAGE_KEY, []);
   if (Array.isArray(saved) && saved.length > 0) {
-    return saved.map((p) => ({
+    const cleaned = stripUnsupportedCatalogProducts(saved);
+    if (cleaned.length !== saved.length) {
+      safeSetStorage(SHOP_PRODUCTS_STORAGE_KEY, cleaned);
+    }
+    return cleaned.map((p) => ({
       ...p,
       costPrice: p.costPrice ?? Math.round((p.price || 200000) * 0.65),
     }));
@@ -151,15 +164,58 @@ export function loadSupplierCatalogMeta(
   const base: Record<string, SupplierCatalogMeta> = saved ? { ...saved } : {};
   let changed = !saved;
 
+  const royalCaninName = SEED_SUPPLIER_PROFILES[0].name;
+  const petcareName = SEED_SUPPLIER_PROFILES[2].name;
+
   for (const p of products) {
     if (!base[p.id]) {
+      const defSupplier = defaultSupplierForCategory(p.category);
+      const assignedSupplier =
+        defSupplier === petcareName && !PETCARE_KEPT_PRODUCT_IDS.has(p.id)
+          ? royalCaninName
+          : defSupplier;
       base[p.id] = {
-        supplierName: defaultSupplierForCategory(p.category),
+        supplierName: assignedSupplier,
         supplierStock: 250,
         supplyStatus: "available",
       };
       changed = true;
     }
+  }
+
+  // One-time migration: chuyển các sản phẩm dư của Petcare sang Royal Canin, chỉ giữ lại đúng 5 SP ở Petcare
+  const alreadyRebalanced = safeGetStorage<boolean>(
+    SUPPLIER_CATALOG_META_REBALANCE_KEY,
+    false
+  );
+  if (!alreadyRebalanced) {
+    const petcareIds = products
+      .map((p) => p.id)
+      .filter((id) => base[id]?.supplierName === petcareName);
+
+    if (petcareIds.length > 5) {
+      const kept = new Set<string>();
+      for (const id of petcareIds) {
+        if (PETCARE_KEPT_PRODUCT_IDS.has(id) && kept.size < 5) {
+          kept.add(id);
+        }
+      }
+      for (const id of petcareIds) {
+        if (kept.size >= 5) break;
+        kept.add(id);
+      }
+
+      for (const id of petcareIds) {
+        if (!kept.has(id)) {
+          base[id] = {
+            ...base[id],
+            supplierName: royalCaninName,
+          };
+          changed = true;
+        }
+      }
+    }
+    safeSetStorage(SUPPLIER_CATALOG_META_REBALANCE_KEY, true);
   }
 
   if (changed) {
@@ -176,26 +232,36 @@ export function saveSupplierCatalogMeta(
 }
 
 /**
- * Hook quản lý đối tác NCC đang được chọn trong Cổng Nhà Cung Cấp ("all" hoặc tên NCC).
+ * Hook quản lý đối tác NCC đang đăng nhập trong Cổng Nhà Cung Cấp (cô lập 1 NCC theo chuẩn v1.5 — SUP chỉ thấy đơn của mình).
  */
 export function useActiveSupplierFilter(): [string, (next: string) => void] {
-  const [activeSupplier, setActiveSupplier] = useState<string>("all");
+  const defaultSupplierName = SEED_SUPPLIER_PROFILES[0].name;
+  const [activeSupplier, setActiveSupplier] = useState<string>(defaultSupplierName);
 
   useEffect(() => {
     const load = () => {
-      const saved = safeGetStorage<string>(SUPPLIER_ACTIVE_ID_STORAGE_KEY, "all");
-      setActiveSupplier(saved || "all");
+      const saved = safeGetStorage<string>(
+        SUPPLIER_ACTIVE_ID_STORAGE_KEY,
+        defaultSupplierName
+      );
+      const resolved =
+        !saved || saved === "all" ? defaultSupplierName : saved;
+      setActiveSupplier(resolved);
     };
     load();
     window.addEventListener(SUPPLIER_SYNC_EVENT, load);
     return () => window.removeEventListener(SUPPLIER_SYNC_EVENT, load);
-  }, []);
+  }, [defaultSupplierName]);
 
-  const update = useCallback((next: string) => {
-    safeSetStorage(SUPPLIER_ACTIVE_ID_STORAGE_KEY, next);
-    setActiveSupplier(next);
-    window.dispatchEvent(new Event(SUPPLIER_SYNC_EVENT));
-  }, []);
+  const update = useCallback(
+    (next: string) => {
+      const resolved = !next || next === "all" ? defaultSupplierName : next;
+      safeSetStorage(SUPPLIER_ACTIVE_ID_STORAGE_KEY, resolved);
+      setActiveSupplier(resolved);
+      window.dispatchEvent(new Event(SUPPLIER_SYNC_EVENT));
+    },
+    [defaultSupplierName]
+  );
 
   return [activeSupplier, update];
 }

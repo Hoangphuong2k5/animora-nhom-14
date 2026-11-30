@@ -24,11 +24,14 @@ import {
   lookupSingleBooking,
   checkLookupRateLimit,
   buildRebookUrl,
+  splitBookingsForReviews,
 } from '@/utils/bookingHistoryUtils';
-import { syncCustomerReviewToExpertStore } from '@/utils/clinicalSync';
 import { triggerTextDownload } from '@/utils/downloadFile';
 import { cancelBookingApi, rescheduleBookingApi } from '@/services/animora/bookingApi';
+import { revertVoucherUsageInStorage } from '@/utils/voucherSync';
 import { ApiClientError, isBusinessConflictOrValidationError } from '@/services/animora/apiClient';
+import { useBookingLifecycleSync } from './useBookingLifecycleSync';
+import { useBookingReviewDialog } from './useBookingReviewDialog';
 
 const LOOKUP_RATE_LIMIT_KEY = 'animora_booking_lookup_attempts_v1';
 
@@ -40,6 +43,7 @@ interface UseMyBookingsStateParams {
   detailCode: string | null;
   queryCode: string | null;
   action?: MyBookingsAction;
+  initialTab?: BookingTabCategory;
   onUpdateBooking: (updated: Booking) => void;
   onNavigateUrl: (path: string) => void;
   onShowToast: (text: string) => void;
@@ -58,11 +62,13 @@ export function useMyBookingsState({
   detailCode,
   queryCode,
   action = 'list',
+  initialTab,
   onUpdateBooking,
   onNavigateUrl,
   onShowToast,
 }: UseMyBookingsStateParams) {
   const isVi = lang === 'vi';
+  useBookingLifecycleSync(bookings, onUpdateBooking);
   const [referenceNow, setReferenceNow] = useState<Date>(() => getSafeNow());
   const todayIso = useMemo(() => getTodayLocalIso(referenceNow), [referenceNow]);
   const maxDateIso = useMemo(
@@ -75,7 +81,10 @@ export function useMyBookingsState({
   const [liveAnnouncement, setLiveAnnouncement] = useState('');
 
   // Tabs & Filters
-  const [activeTab, setActiveTab] = useState<BookingTabCategory>('upcoming');
+  const [activeTab, setActiveTab] = useState<BookingTabCategory>(
+    initialTab || 'upcoming'
+  );
+  const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedPetFilter, setSelectedPetFilter] = useState<string>('all');
   const [sortOrder, setSortOrder] = useState<BookingSortOrder>('nearest');
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
@@ -108,9 +117,17 @@ export function useMyBookingsState({
   const [rescheduleSlot, setRescheduleSlot] = useState<string>('');
   const [rescheduleError, setRescheduleError] = useState<string | null>(null);
 
-  // Review Dialog
-  const [reviewingBooking, setReviewingBooking] = useState<Booking | null>(null);
-  const reviewTriggerRef = useRef<HTMLElement | null>(null);
+  // Review Dialog (reuses single shared controller hook)
+  const {
+    reviewingBooking,
+    openReviewDialog,
+    closeReviewDialog,
+    handleSubmitReview,
+  } = useBookingReviewDialog({
+    lang,
+    onUpdateBooking,
+    onShowToast,
+  });
 
   useEffect(() => {
     let cancelled = false;
@@ -140,14 +157,23 @@ export function useMyBookingsState({
   // Sync prop changes without calling setState synchronously in an effect
   const [prevQueryCode, setPrevQueryCode] = useState(queryCode);
   const [prevDetailCode, setPrevDetailCode] = useState(detailCode);
-  if (prevQueryCode !== queryCode || prevDetailCode !== detailCode) {
+  const [prevInitialTab, setPrevInitialTab] = useState(initialTab);
+  if (
+    prevQueryCode !== queryCode ||
+    prevDetailCode !== detailCode ||
+    prevInitialTab !== initialTab
+  ) {
     setPrevQueryCode(queryCode);
     setPrevDetailCode(detailCode);
+    setPrevInitialTab(initialTab);
     if (queryCode || detailCode) {
       setLookupCode(queryCode || detailCode || '');
     }
     if (prevDetailCode !== detailCode) {
       setOpenDetailCode(detailCode);
+    }
+    if (prevInitialTab !== initialTab && initialTab) {
+      setActiveTab(initialTab);
     }
   }
 
@@ -264,14 +290,69 @@ export function useMyBookingsState({
     ).length;
   }, [userBookings, referenceNow]);
 
+  const pastCount = useMemo(() => {
+    return userBookings.filter(
+      (b) => getBookingTabCategory(b, referenceNow) === 'past'
+    ).length;
+  }, [userBookings, referenceNow]);
+
+  const completedCount = useMemo(() => {
+    return userBookings.filter((b) => b.status === 'Hoàn thành').length;
+  }, [userBookings]);
+
+  const cancelledCount = useMemo(() => {
+    return userBookings.filter(
+      (b) => getBookingTabCategory(b, referenceNow) === 'cancelled'
+    ).length;
+  }, [userBookings, referenceNow]);
+
+  const searchFilteredUserBookings = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return userBookings;
+    return userBookings.filter((b) => {
+      const hay = [b.code, b.service, b.petName, b.doctorName]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      return hay.includes(q);
+    });
+  }, [userBookings, searchQuery]);
+
+  const { pending: pendingReviewBookings, reviewed: reviewedBookings } =
+    useMemo(() => {
+      const petFiltered =
+        selectedPetFilter === 'all' || !selectedPetFilter
+          ? searchFilteredUserBookings
+          : searchFilteredUserBookings.filter(
+              (b) =>
+                (b.petName || '').trim().toLowerCase() ===
+                selectedPetFilter.toLowerCase()
+            );
+      return splitBookingsForReviews(petFiltered);
+    }, [searchFilteredUserBookings, selectedPetFilter]);
+
+  const totalPendingReviewBookings = useMemo(
+    () => splitBookingsForReviews(userBookings).pending,
+    [userBookings]
+  );
+
+  const totalPendingReviewCount = totalPendingReviewBookings.length;
+
   const displayedBookings = useMemo(() => {
-    return filterAndSortBookings(userBookings, {
+    if (activeTab === 'reviews') return [];
+    return filterAndSortBookings(searchFilteredUserBookings, {
       tab: activeTab,
       petFilter: selectedPetFilter,
       sortOrder,
       now: referenceNow,
     });
-  }, [userBookings, activeTab, selectedPetFilter, sortOrder, referenceNow]);
+  }, [
+    searchFilteredUserBookings,
+    activeTab,
+    selectedPetFilter,
+    sortOrder,
+    referenceNow,
+  ]);
 
   const handleOpenDetail = (bk: Booking, triggerEl?: HTMLElement | null) => {
     if (triggerEl) detailTriggerRef.current = triggerEl;
@@ -377,7 +458,9 @@ export function useMyBookingsState({
       cancelledAt: new Date().toISOString(),
       cancelReason:
         fee > 0
-          ? `${baseReason} (Hủy < 3h — phí 50%: ${fee.toLocaleString('vi-VN')}đ)`
+          ? `${baseReason} (Hủy < 3h — giữ ${outcome.feePercent}%: ${fee.toLocaleString('vi-VN')}đ, hoàn ${outcome.refundAmount.toLocaleString('vi-VN')}đ)`
+          : outcome.addsViolation
+          ? `${baseReason} (Hủy trả sau < 3h — 0đ, +1 vi phạm)`
           : baseReason,
       cancellationFee: fee,
       refundAmount: outcome.refundAmount,
@@ -390,21 +473,30 @@ export function useMyBookingsState({
     };
     onUpdateBooking(updated);
 
+    // BR-VCH-07 / EC-VCH-04: Chỉ hoàn lượt voucher khi hủy miễn phí ≥ 3h (không hoàn nếu hủy phạt < 3h)
+    if (cancellingBooking.voucherCode && fee === 0 && !outcome.addsViolation) {
+      revertVoucherUsageInStorage(
+        cancellingBooking.code || cancellingBooking.id,
+        'Khách hủy lịch miễn phí trước ≥ 3 giờ',
+        'Hệ thống tự động'
+      );
+    }
+
     let msg: string;
     if (outcome.kind === 'refund_full') {
       msg = isVi
-        ? `Đã hủy lịch hẹn. Hoàn lại toàn bộ ${outcome.refundAmount.toLocaleString('vi-VN')}đ.`
-        : `Appointment cancelled. Full refund of ${outcome.refundAmount.toLocaleString('vi-VN')}đ.`;
+        ? `Đã hủy lịch hẹn. Hoàn lại toàn bộ 100% (${outcome.refundAmount.toLocaleString('vi-VN')}đ).`
+        : `Appointment cancelled. Full 100% refund of ${outcome.refundAmount.toLocaleString('vi-VN')}đ.`;
     } else if (outcome.kind === 'refund_partial') {
       msg = isVi
-        ? `Đã hủy lịch hẹn. Phí 50%: ${fee.toLocaleString('vi-VN')}đ, hoàn lại ${outcome.refundAmount.toLocaleString('vi-VN')}đ.`
-        : `Appointment cancelled. 50% fee ${fee.toLocaleString('vi-VN')}đ, refund ${outcome.refundAmount.toLocaleString('vi-VN')}đ.`;
-    } else if (outcome.kind === 'fee_due') {
+        ? `Đã hủy lịch hẹn (< 3h). Giữ ${outcome.feePercent}% (${fee.toLocaleString('vi-VN')}đ), hoàn lại ${outcome.refundAmount.toLocaleString('vi-VN')}đ.`
+        : `Appointment cancelled (< 3h). ${outcome.feePercent}% fee (${fee.toLocaleString('vi-VN')}đ), refund ${outcome.refundAmount.toLocaleString('vi-VN')}đ.`;
+    } else if (outcome.kind === 'postpaid_violation') {
       msg = isVi
-        ? `Đã hủy lịch hẹn (áp dụng phí 50%: ${fee.toLocaleString('vi-VN')}đ)`
-        : `Appointment cancelled (50% fee applied: ${fee.toLocaleString('vi-VN')}đ)`;
+        ? 'Đã hủy lịch hẹn trả sau (< 3h): Phí 0đ · Đã ghi nhận +1 vi phạm vào bộ đếm 90 ngày.'
+        : 'Postpaid appointment cancelled (< 3h): 0đ fee · +1 violation recorded.';
     } else {
-      msg = isVi ? 'Đã hủy lịch hẹn' : 'Appointment cancelled';
+      msg = isVi ? 'Đã hủy lịch hẹn miễn phí (0đ).' : 'Appointment cancelled (free).';
     }
     onShowToast(msg);
     setLiveAnnouncement(
@@ -575,48 +667,6 @@ export function useMyBookingsState({
     onNavigateUrl(bookingPath(updated));
   };
 
-  const openReviewDialog = (bk: Booking, triggerEl?: HTMLElement | null) => {
-    if (bk.status !== 'Hoàn thành') return;
-    if (triggerEl) reviewTriggerRef.current = triggerEl;
-    setReviewingBooking(bk);
-  };
-
-  const closeReviewDialog = () => {
-    setReviewingBooking(null);
-    requestAnimationFrame(() => {
-      reviewTriggerRef.current?.focus();
-    });
-  };
-
-  const handleSubmitReview = (payload: {
-    rating: 1 | 2 | 3 | 4 | 5;
-    serviceRating: 1 | 2 | 3 | 4 | 5;
-    comment: string;
-  }) => {
-    if (!reviewingBooking) return;
-    const reviewObj = {
-      rating: payload.rating,
-      serviceRating: payload.serviceRating,
-      comment: payload.comment,
-      createdAt: new Date().toISOString(),
-    };
-    const updated: Booking = {
-      ...reviewingBooking,
-      review: reviewObj,
-    };
-    onUpdateBooking(updated);
-    syncCustomerReviewToExpertStore(updated, reviewObj);
-    setReviewingBooking(null);
-    onShowToast(
-      isVi
-        ? 'Cảm ơn bạn đã gửi đánh giá bác sĩ và dịch vụ!'
-        : 'Thank you for rating our doctor and service!'
-    );
-    requestAnimationFrame(() => {
-      reviewTriggerRef.current?.focus();
-    });
-  };
-
   const handleLookupSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setLookupCodeTouched(true);
@@ -672,6 +722,23 @@ export function useMyBookingsState({
     setLookupError(null);
   };
 
+  const handlePayHoldBooking = (bk: Booking) => {
+    if (bk.status !== 'Giữ chỗ') return;
+    const updated: Booking = {
+      ...bk,
+      status: 'Đã xác nhận',
+      paymentState: 'paid',
+      confirmedAt: new Date().toISOString(),
+      holdExpiresAt: undefined,
+    };
+    onUpdateBooking(updated);
+    onShowToast(
+      isVi
+        ? `Thanh toán thành công! Lịch hẹn ${bk.code || bk.id} đã được xác nhận.`
+        : `Payment completed! Appointment ${bk.code || bk.id} is confirmed.`
+    );
+  };
+
   return {
     referenceNow,
     todayIso,
@@ -682,6 +749,8 @@ export function useMyBookingsState({
     liveAnnouncement,
     activeTab,
     setActiveTab,
+    searchQuery,
+    setSearchQuery,
     selectedPetFilter,
     setSelectedPetFilter,
     sortOrder,
@@ -707,6 +776,13 @@ export function useMyBookingsState({
     petFilterItems,
     sortOrderItems,
     upcomingCount,
+    pastCount,
+    completedCount,
+    cancelledCount,
+    totalPendingReviewBookings,
+    totalPendingReviewCount,
+    pendingReviewBookings,
+    reviewedBookings,
     displayedBookings,
     cancellingBooking,
     selectedCancelReason,
@@ -740,6 +816,7 @@ export function useMyBookingsState({
     closeReviewDialog,
     handleSubmitReview,
     handleLookupSubmit,
+    handlePayHoldBooking,
   };
 }
 

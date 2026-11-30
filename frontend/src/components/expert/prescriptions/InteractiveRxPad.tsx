@@ -18,6 +18,7 @@ import {
   PrescriptionLine,
 } from "@/types/expert.type";
 import { useLivePrescriptionCatalog } from "@/hooks/expert/useLivePrescriptionCatalog";
+import { computePrescriptionLineUnits } from "@/utils/clinicalSync";
 import { formatExpertDisplayName } from "@/data/expertPortalData";
 import { PET_SPECIES_LABELS } from "@/constants/expert.constant";
 import { RxMedicationLinesTable } from "./RxMedicationLinesTable";
@@ -75,7 +76,7 @@ export function InteractiveRxPad({
 
   const estimatedTotal = lines.reduce((sum, l) => {
     const med = catalog.find((m) => m.id === l.medicineId);
-    const units = Math.max(1, Math.ceil((l.days || 1) / 7));
+    const units = computePrescriptionLineUnits(l.days);
     return sum + (med ? med.price * units : 0);
   }, 0);
 
@@ -286,7 +287,7 @@ export function InteractiveRxPad({
                 <span>Xác thực chữ ký số Bác sĩ thú y ({licenseNumber})</span>
               </div>
               <p className="text-[11px] text-[#7A4A55] dark:text-[#E5BFC4]/80">
-                Đơn thuốc sau khi ký số sẽ mở khóa quyền mua dược phẩm Rx cho
+                Đơn thuốc sau khi ký số sẽ mở khóa quyền mua thuốc kê đơn cho
                 tài khoản của chủ nuôi.
               </p>
             </div>

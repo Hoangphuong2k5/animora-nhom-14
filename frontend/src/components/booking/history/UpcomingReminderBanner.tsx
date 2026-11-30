@@ -38,7 +38,7 @@ export const UpcomingReminderBanner = ({
   return (
     <div
       data-testid="upcoming-reminder-banner"
-      className="max-w-[860px] mx-auto rounded-2xl border p-4 space-y-2.5"
+      className="rounded-2xl border p-4 space-y-3"
       style={{
         backgroundColor: 'var(--surface)',
         borderColor: 'var(--primary)',
@@ -51,7 +51,7 @@ export const UpcomingReminderBanner = ({
         </span>
       </div>
 
-      <div className="space-y-2">
+      <div className="space-y-2.5">
         {reminders.map(({ booking: bk, hours }) => {
           const is2hWindow = hours <= 2;
           const isDental = bk.serviceSlug === 'nha-khoa-thu-nho';
@@ -67,48 +67,50 @@ export const UpcomingReminderBanner = ({
           return (
             <div
               key={bk.id}
-              className="rounded-xl border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2"
+              className="rounded-xl border p-3 space-y-2"
               style={{
                 backgroundColor: 'var(--bg)',
                 borderColor: 'var(--border)',
               }}
             >
-              <div className="min-w-0 space-y-0.5">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span
-                    className="text-[11px] font-extrabold px-2 py-0.5 rounded-full"
-                    style={{
-                      backgroundColor: is2hWindow ? 'var(--primary)' : 'var(--surface-2)',
-                      color: is2hWindow ? 'var(--on-primary)' : 'var(--primary)',
-                    }}
-                  >
-                    {badgeText}
-                  </span>
-                  <span className="text-sm font-bold" style={{ color: 'var(--text)' }}>
-                    {bk.service} · {bk.petName}
-                  </span>
-                  <span className="text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
-                    {formatIsoDateForDisplay(bk.date, lang)} · {bk.timeSlot}
-                  </span>
-                </div>
-                {isDental && (
-                  <p className="text-xs font-semibold" style={{ color: 'var(--primary)' }}>
-                    {isVi
-                      ? 'Lưu ý chuẩn bị: Cho bé nhịn ăn/uống theo hướng dẫn trước giờ hẹn.'
-                      : 'Prep reminder: Fast your pet per clinic instructions before the visit.'}
-                  </p>
-                )}
+              <div className="flex items-center justify-between gap-2">
+                <span
+                  className="text-[11px] font-extrabold px-2 py-0.5 rounded-full"
+                  style={{
+                    backgroundColor: is2hWindow ? 'var(--primary)' : 'var(--surface-2)',
+                    color: is2hWindow ? 'var(--on-primary)' : 'var(--primary)',
+                  }}
+                >
+                  {badgeText}
+                </span>
+                <button
+                  type="button"
+                  onClick={(e) => onOpenDetail(bk, e.currentTarget)}
+                  className="text-xs font-bold inline-flex items-center gap-0.5 cursor-pointer hover:underline shrink-0"
+                  style={{ color: 'var(--primary)' }}
+                >
+                  <span>{isVi ? 'Chi tiết' : 'View'}</span>
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
               </div>
 
-              <button
-                type="button"
-                onClick={(e) => onOpenDetail(bk, e.currentTarget)}
-                className="text-xs font-bold inline-flex items-center gap-1 cursor-pointer hover:opacity-80 shrink-0"
-                style={{ color: 'var(--primary)' }}
-              >
-                <span>{isVi ? 'Xem chi tiết' : 'View'}</span>
-                <ChevronRight className="w-3.5 h-3.5" />
-              </button>
+              <div className="space-y-0.5">
+                <p className="text-sm font-extrabold leading-snug" style={{ color: 'var(--text)' }}>
+                  {bk.service}
+                  {bk.petName ? ` · ${bk.petName}` : ''}
+                </p>
+                <p className="text-xs font-semibold tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                  {formatIsoDateForDisplay(bk.date, lang)} · {bk.timeSlot}
+                </p>
+              </div>
+
+              {isDental && (
+                <p className="text-xs font-semibold" style={{ color: 'var(--primary)' }}>
+                  {isVi
+                    ? 'Lưu ý chuẩn bị: Cho bé nhịn ăn/uống theo hướng dẫn trước giờ hẹn.'
+                    : 'Prep reminder: Fast your pet per clinic instructions before the visit.'}
+                </p>
+              )}
             </div>
           );
         })}

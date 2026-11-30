@@ -1,11 +1,11 @@
 'use client';
 
 import React from 'react';
-import { Zap, User, Phone, Mail, Copy, Check } from 'lucide-react';
+import { Zap, User, Phone, Mail, Copy, Check, MapPin, Clock } from 'lucide-react';
 import { Switch } from '@/components/ui/switch';
 import { Language, PageId } from '@/types';
 import { translations } from '@/data/translations';
-import { CONTACT_INFO } from '@/constants/contact.constant';
+import { useLiveClinicSettings } from '@/hooks/portal/useLiveClinicSettings';
 
 export interface FooterLinksAndContactSectionProps {
   lang: Language;
@@ -36,6 +36,8 @@ export const FooterLinksAndContactSection = ({
   onToggleEffects,
   children,
 }: FooterLinksAndContactSectionProps) => {
+  const { clinic, phoneHref, mailtoHref, openingHoursShortVi, openingHoursShortEn } =
+    useLiveClinicSettings();
   return (
     <>
       <div className="relative z-10 max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 space-y-12">
@@ -130,7 +132,7 @@ export const FooterLinksAndContactSection = ({
                     {footerT.contactPersonLabel}:
                   </span>
                   <span className="text-[18px] font-semibold leading-[1.6] text-[#FFF4E8]">
-                    {CONTACT_INFO.personName}
+                    {clinic.contactPersonName}
                   </span>
                 </div>
               </div>
@@ -138,15 +140,15 @@ export const FooterLinksAndContactSection = ({
               {/* 2. Phone Row */}
               <div className="group w-full min-h-[44px] flex items-center justify-between gap-2 py-1 text-[#FFF4E8] text-[18px] font-semibold leading-[1.6]">
                 <a
-                  href={CONTACT_INFO.phoneHref}
+                  href={phoneHref}
                   className="flex-1 min-h-[44px] inline-flex items-center gap-3 text-[#FFF4E8] text-[18px] font-semibold leading-[1.6] hover:underline decoration-[#FF7F6B] underline-offset-4 focus:outline-none focus:underline"
                 >
                   <Phone className="w-5 h-5 shrink-0 text-[#FFF4E8] transition-colors group-hover:text-[#FF7F6B]" />
-                  <span>{CONTACT_INFO.phoneDisplay}</span>
+                  <span>{clinic.hotline}</span>
                 </a>
                 <button
                   type="button"
-                  onClick={() => onCopy(CONTACT_INFO.phoneDisplay, 'phone')}
+                  onClick={() => onCopy(clinic.hotline, 'phone')}
                   aria-label="Sao chép số điện thoại"
                   title={footerT.copyPhoneAria}
                   className="w-9 h-9 min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] rounded-lg inline-flex items-center justify-center text-[#FFF4E8]/85 hover:text-[#FF7F6B] hover:bg-white/10 transition-colors focus:outline-none focus:ring-2 focus:ring-[#FF7F6B] shrink-0 cursor-pointer"
@@ -162,15 +164,15 @@ export const FooterLinksAndContactSection = ({
               {/* 3. Email Row */}
               <div className="group w-full min-h-[44px] flex items-center justify-between gap-2 py-1 text-[#FFF4E8] text-[18px] font-semibold leading-[1.6]">
                 <a
-                  href={CONTACT_INFO.mailtoHref}
+                  href={mailtoHref}
                   className="flex-1 min-w-0 min-h-[44px] inline-flex items-center gap-3 text-[#FFF4E8] text-[18px] font-semibold leading-[1.6] hover:underline decoration-[#FF7F6B] underline-offset-4 [overflow-wrap:anywhere] focus:outline-none focus:underline"
                 >
                   <Mail className="w-5 h-5 shrink-0 text-[#FFF4E8] transition-colors group-hover:text-[#FF7F6B]" />
-                  <span className="[overflow-wrap:anywhere]">{CONTACT_INFO.email}</span>
+                  <span className="[overflow-wrap:anywhere]">{clinic.supportEmail}</span>
                 </a>
                 <button
                   type="button"
-                  onClick={() => onCopy(CONTACT_INFO.email, 'email')}
+                  onClick={() => onCopy(clinic.supportEmail, 'email')}
                   aria-label="Sao chép email"
                   title={footerT.copyEmailAria}
                   className="w-9 h-9 min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] rounded-lg inline-flex items-center justify-center text-[#FFF4E8]/85 hover:text-[#FF7F6B] hover:bg-white/10 transition-colors focus:outline-none focus:ring-2 focus:ring-[#FF7F6B] shrink-0 cursor-pointer"
@@ -181,6 +183,18 @@ export const FooterLinksAndContactSection = ({
                     <Copy className="w-4 h-4" />
                   )}
                 </button>
+              </div>
+
+              {/* 4. Clinic Address & Opening Hours (Synced live from /admin/settings) */}
+              <div className="pt-1 space-y-1.5 text-sm text-[#FFF4E8]/85 font-medium">
+                <div className="flex items-start gap-2.5">
+                  <MapPin className="w-4 h-4 shrink-0 mt-0.5 text-[#FF7F6B]" />
+                  <span>{clinic.clinicAddress}</span>
+                </div>
+                <div className="flex items-center gap-2.5">
+                  <Clock className="w-4 h-4 shrink-0 text-[#FF7F6B]" />
+                  <span>{lang === 'vi' ? openingHoursShortVi : openingHoursShortEn}</span>
+                </div>
               </div>
             </div>
           </div>

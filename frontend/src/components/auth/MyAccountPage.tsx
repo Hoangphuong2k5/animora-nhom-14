@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   CalendarCheck,
   CheckCircle2,
+  ChevronRight,
   KeyRound,
   Mail,
   MapPin,
@@ -13,6 +14,7 @@ import {
   Plus,
   ShieldCheck,
   Sparkles,
+  Star,
   Trash2,
   User,
 } from 'lucide-react';
@@ -34,6 +36,9 @@ import type { CustomerOrder } from '@/types/order.type';
 import { useAccountManagement } from './shared/useAccountManagement';
 import { AuthFeedbackBanners } from './shared/AuthFeedbackBanners';
 import { PasswordStrengthMeter } from './shared/PasswordStrengthMeter';
+import { evaluateCustomerViolationStatus } from '@/data/receptionist/violationOps';
+import { CustomerViolationStatusCard } from '@/components/booking/shared/CustomerViolationStatusCard';
+import { splitBookingsForReviews } from '@/utils/bookingHistoryUtils';
 
 interface MyAccountPageProps {
   lang: Language;
@@ -43,6 +48,7 @@ interface MyAccountPageProps {
   onUpdateUser: (updatedUser: UserAccount) => void;
   onLogout?: () => void;
   onNavigate: (page: PageId) => void;
+  onNavigateUrl?: (path: string) => void;
   onShowToast?: (text: string) => void;
 }
 
@@ -55,6 +61,7 @@ export const MyAccountPage = ({
   bookings,
   onUpdateUser,
   onNavigate,
+  onNavigateUrl,
   onShowToast,
 }: MyAccountPageProps) => {
   const isVi = lang === 'vi';
@@ -111,6 +118,11 @@ export const MyAccountPage = ({
     });
     return matched;
   }, [bookings, currentUser]);
+
+  const pendingServiceReviewsCount = useMemo(
+    () => splitBookingsForReviews(userBookings).pending.length,
+    [userBookings]
+  );
 
   const clearFeedback = () => {
     setErrorMsg('');
@@ -183,6 +195,10 @@ export const MyAccountPage = ({
   }
 
   const isOAuthAccount = currentUser.passwordHash === 'gmail-oauth-verified';
+  const violationAssessment = evaluateCustomerViolationStatus(
+    currentUser.phone || '',
+    bookings
+  );
   const userInitial = currentUser.fullName
     ? currentUser.fullName.charAt(0).toUpperCase()
     : 'U';
@@ -279,6 +295,8 @@ export const MyAccountPage = ({
           </p>
         </div>
       </header>
+
+      <CustomerViolationStatusCard lang={lang} assessment={violationAssessment} />
 
       {/* 2. Clean 2-Column Workspace */}
       <div
@@ -382,6 +400,41 @@ export const MyAccountPage = ({
                 );
               })}
             </div>
+
+            {pendingServiceReviewsCount > 0 && (
+              <button
+                type="button"
+                data-testid="account-pending-reviews-shortcut"
+                onClick={() => {
+                  if (onNavigateUrl) {
+                    onNavigateUrl('/lich-hen?tab=reviews');
+                  } else {
+                    onNavigate('my-bookings');
+                  }
+                }}
+                className="w-full rounded-2xl px-3.5 py-2.5 border flex items-center justify-between gap-2 text-left transition-colors hover:border-[var(--primary)] cursor-pointer"
+                style={{
+                  backgroundColor: 'rgba(232, 163, 61, 0.10)',
+                  borderColor: 'rgba(232, 163, 61, 0.45)',
+                }}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <Star className="w-4 h-4 fill-amber-400 text-amber-500 shrink-0" />
+                  <span
+                    className="text-xs font-extrabold truncate"
+                    style={{ color: 'var(--primary)' }}
+                  >
+                    {isVi
+                      ? `${pendingServiceReviewsCount} buổi chờ đánh giá BS/NVCS & Dịch vụ`
+                      : `${pendingServiceReviewsCount} visits awaiting rating`}
+                  </span>
+                </div>
+                <ChevronRight
+                  className="w-4 h-4 shrink-0"
+                  style={{ color: 'var(--primary)' }}
+                />
+              </button>
+            )}
 
             {/* Vertical Section Menu */}
             <div

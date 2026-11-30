@@ -1,7 +1,14 @@
 "use client";
 
 import React from "react";
-import { AlertTriangle, CalendarOff, CheckCircle2 } from "lucide-react";
+import {
+  AlertTriangle,
+  CalendarOff,
+  CalendarPlus,
+  CheckCircle2,
+  Lock,
+  Sparkles,
+} from "lucide-react";
 import {
   ExpertAppointment,
   ExpertPet,
@@ -9,6 +16,7 @@ import {
   ExpertShift,
   ShiftRequest,
 } from "@/types/expert.type";
+import type { ManagerCustomShift } from "@/components/admin/schedule/scheduleData";
 
 interface ScheduleWeekViewProps {
   weekDays: Array<{
@@ -21,6 +29,7 @@ interface ScheduleWeekViewProps {
   appointments: ExpertAppointment[];
   shifts: ExpertShift[];
   shiftRequests: ShiftRequest[];
+  managerCustomShifts?: ManagerCustomShift[];
   pets: ExpertPet[];
   services: ExpertServiceDef[];
   conflictsByDate: Record<string, boolean>;
@@ -38,6 +47,7 @@ export function ScheduleWeekView({
   appointments,
   shifts,
   shiftRequests,
+  managerCustomShifts = [],
   pets,
   services,
   conflictsByDate,
@@ -54,6 +64,9 @@ export function ScheduleWeekView({
           );
           const assignedShifts = shifts.filter((s) => s.date === day.iso);
           const dayRequests = shiftRequests.filter((r) => r.date === day.iso);
+          const dayManagerShifts = managerCustomShifts.filter(
+            (cs) => cs.date === day.iso
+          );
 
           return (
             <div
@@ -198,6 +211,43 @@ export function ScheduleWeekView({
                     </div>
                   );
                 })}
+
+                {/* Manager Supplemental Shifts & Blocked Slots synced from /manager/schedule (v1.5 BR-SCH-08) */}
+                {dayManagerShifts.map((cs) => {
+                  const isBlocked = cs.kind === "blocked";
+                  return (
+                    <div
+                      key={cs.id}
+                      title={`${isBlocked ? "Khóa slot tạm" : "Ca bổ sung cao điểm"} • Tạo bởi: ${cs.createdBy || "Quản lý"} • Cập nhật: ${(cs.updatedAt || "").slice(0, 16).replace("T", " ")}`}
+                      className={`px-2 py-1.5 rounded-lg text-[10px] border space-y-0.5 ${
+                        isBlocked
+                          ? "border-rose-300/70 bg-rose-50/90 dark:bg-rose-950/35 text-rose-800 dark:text-rose-200"
+                          : "border-sky-300/70 bg-sky-50/90 dark:bg-sky-950/35 text-sky-800 dark:text-sky-200"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1 font-extrabold">
+                        <span className="inline-flex items-center gap-1 truncate">
+                          {isBlocked ? (
+                            <Lock className="w-2.5 h-2.5 shrink-0" />
+                          ) : (
+                            <CalendarPlus className="w-2.5 h-2.5 shrink-0" />
+                          )}
+                          <span className="truncate">
+                            {isBlocked ? "Khóa slot tạm" : "Ca bổ sung"}
+                          </span>
+                        </span>
+                        <span className="text-[9px] font-mono shrink-0">
+                          {cs.startTime}–{cs.endTime}
+                        </span>
+                      </div>
+                      {cs.reason && (
+                        <div className="text-[9px] opacity-85 line-clamp-2 leading-tight">
+                          {cs.reason}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
 
               {/* Booked Appointments on this day */}
@@ -220,7 +270,7 @@ export function ScheduleWeekView({
                           : "border-[#6B1F2E]/20 bg-white dark:bg-card hover:border-[#6B1F2E]/50"
                       }`}
                     >
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-1">
                         <span className="font-extrabold text-[#6B1F2E] dark:text-[#FF7F6B] text-[11px]">
                           {appt.startAt.split("T")[1]?.slice(0, 5)}
                         </span>
@@ -228,6 +278,12 @@ export function ScheduleWeekView({
                           {appt.code}
                         </span>
                       </div>
+                      {appt.isPreferredStaff && (
+                        <div className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-extrabold bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-300/60 dark:border-amber-800">
+                          <Sparkles className="w-2.5 h-2.5 shrink-0" />
+                          <span>+10% Đích danh</span>
+                        </div>
+                      )}
                       <div className="font-bold text-zinc-900 dark:text-foreground truncate text-[11px]">
                         {pet?.name} ({pet?.breed})
                       </div>

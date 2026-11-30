@@ -1,6 +1,6 @@
 "use client";
 
-import React, { Suspense } from "react";
+import React, { Suspense, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, Pill, ShieldCheck } from "lucide-react";
@@ -20,7 +20,8 @@ function NewPrescriptionWorkstationContent() {
   const queryPetId = searchParams.get("petId");
   const fromExam = searchParams.get("fromExam") === "1";
 
-  const { profile, allPets, allOwners, store } = useExpert();
+  const { profile, scopedPets, allPets, allOwners, store } = useExpert();
+  const [showAllClinicPets, setShowAllClinicPets] = useState(false);
 
   const {
     selectedPetId,
@@ -59,6 +60,16 @@ function NewPrescriptionWorkstationContent() {
       router.push(ROUTES.EXPERT_PRESCRIPTIONS);
     }
   );
+
+  const availablePets = useMemo(() => {
+    if (showAllClinicPets) return allPets;
+    const scopedIds = new Set(scopedPets.map((p) => p.id));
+    if (selectedPetId && !scopedIds.has(selectedPetId)) {
+      const deepLinked = allPets.find((p) => p.id === selectedPetId);
+      if (deepLinked) return [deepLinked, ...scopedPets];
+    }
+    return scopedPets;
+  }, [showAllClinicPets, allPets, scopedPets, selectedPetId]);
 
   return (
     <div className="space-y-5 pb-8">
@@ -101,13 +112,17 @@ function NewPrescriptionWorkstationContent() {
       {/* Shared 2-Stage Stepper + Compact 1-Row Patient Strip */}
       <ClinicalWorkflowHeader
         activeStage="prescription"
-        pets={allPets}
+        pets={availablePets}
         owners={allOwners}
         appointments={store.appointments}
         selectedPetId={selectedPetId}
         onSelectPet={setSelectedPetId}
         selectedApptId={selectedApptId}
         onSelectAppt={setSelectedApptId}
+        showAllClinicPets={showAllClinicPets}
+        onToggleShowAllClinicPets={setShowAllClinicPets}
+        scopedPetsCount={scopedPets.length}
+        allClinicPetsCount={allPets.length}
       />
 
       {/* 5/7 Pharmacy Split Layout: Left = Medicine Catalog Shelf | Right = Official ℞ Prescription Sheet */}

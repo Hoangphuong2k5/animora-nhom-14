@@ -36,9 +36,26 @@ export interface PetProfileEntity extends Pet {
   coatColorEn: string;
   allergies: string; // empty string or 'Không có' if none
   allergiesEn: string;
-  microchip: string;
+  specialBehavior?: string;
   neutered: boolean;
   vaccinated?: boolean;
+  ownerPhone?: string;
+  weightLocked?: boolean;
+  medicalLocked?: boolean;
+  isHidden?: boolean;
+  hiddenAt?: string;
+  hiddenReason?: string;
+  restoredAt?: string;
+  restoredBy?: string;
+  restoredReason?: string;
+}
+
+/**
+ * Helper dùng chung (SSOT): chỉ lấy các thú cưng đang hoạt động (`!isHidden`)
+ * dùng cho danh sách đặt lịch và chọn thú cưng.
+ */
+export function getActivePets<T extends { isHidden?: boolean }>(pets: T[]): T[] {
+  return pets.filter((p) => !p.isHidden);
 }
 
 /**
@@ -498,11 +515,8 @@ export function translateSpecies(species: PetSpecies, lang: Language): string {
   const map: Record<PetSpecies, string> = {
     Chó: 'Dog',
     Mèo: 'Cat',
+    Chuột: 'Rodent',
     Thỏ: 'Rabbit',
-    Hamster: 'Hamster',
-    Chim: 'Bird',
-    'Bò sát': 'Reptile',
-    Khác: 'Other',
   };
   return map[species] || species;
 }
@@ -535,7 +549,8 @@ export function createInitialPetProfiles(
       coatColorEn: 'Cream white & silver',
       allergies: 'Dị ứng hải sản có vỏ (tôm, cua)',
       allergiesEn: 'Shellfish allergy (shrimp, crab)',
-      microchip: 'VN-900182736451',
+      specialBehavior: 'Hiền lành, hơi sợ tiếng máy sấy lớn',
+      medicalLocked: true,
       photo: '/assets/images/about_fluffy_cat_1793177483392.jpg',
       neutered: true,
       vaccinated: true,
@@ -557,7 +572,8 @@ export function createInitialPetProfiles(
       coatColorEn: 'Golden honey',
       allergies: 'Không có',
       allergiesEn: 'None',
-      microchip: 'VN-900294817263',
+      specialBehavior: 'Thân thiện, dễ hợp tác khi khám',
+      medicalLocked: true,
       photo: '/assets/images/hero_golden_retriever_1793177482877.jpg',
       neutered: true,
       vaccinated: true,
@@ -579,7 +595,7 @@ export function createInitialPetProfiles(
       coatColorEn: 'Snow white & cream',
       allergies: 'Nhạy cảm với cỏ linh lăng khô nhiều bụi',
       allergiesEn: 'Sensitive to dusty alfalfa hay',
-      microchip: 'VN-900371829405',
+      specialBehavior: 'Dễ giật mình khi bế đột ngột',
       photo: '/assets/adoption/tuyet-nhung-1.jpg',
       neutered: true,
       vaccinated: true,
@@ -589,9 +605,9 @@ export function createInitialPetProfiles(
     {
       id: 'pet-4',
       name: 'Hạt Dẻ',
-      species: 'Hamster',
-      breed: 'Hamster Syrian Lông Vàng',
-      breedEn: 'Golden Syrian Hamster',
+      species: 'Chuột',
+      breed: 'Chuột Syrian Lông Vàng',
+      breedEn: 'Golden Syrian Rodent',
       gender: 'Đực',
       birthDate: '2025-09-05',
       age: '6 tháng',
@@ -601,7 +617,7 @@ export function createInitialPetProfiles(
       coatColorEn: 'Chestnut brown & white',
       allergies: 'Không có',
       allergiesEn: 'None',
-      microchip: 'Chưa gắn vi mạch',
+      specialBehavior: 'Hoạt động mạnh vào buổi tối',
       photo: '/assets/adoption/banh-quy-1.jpg',
       neutered: false,
       vaccinated: false,
@@ -610,20 +626,20 @@ export function createInitialPetProfiles(
     },
     {
       id: 'pet-5',
-      name: 'Rio',
-      species: 'Chim',
-      breed: 'Vẹt Cockatiel Má Hồng',
-      breedEn: 'Lutino Cockatiel',
+      name: 'Mây Trắng',
+      species: 'Thỏ',
+      breed: 'Thỏ Mini Lop Tai Cụp',
+      breedEn: 'Mini Lop Rabbit',
       gender: 'Đực',
       birthDate: '2025-02-18',
       age: '1 tuổi',
       ageEn: '1 year old',
-      weight: '0,11 kg',
-      coatColor: 'Vàng chanh má cam đỏ',
-      coatColorEn: 'Lutino yellow & orange cheek',
+      weight: '1,4 kg',
+      coatColor: 'Trắng sữa viền tai xám',
+      coatColorEn: 'Cream white & grey ear tips',
       allergies: 'Không có',
       allergiesEn: 'None',
-      microchip: 'VN-900519283746',
+      specialBehavior: 'Nhút nhát với người lạ',
       photo: '/assets/adoption/kiwi-1.jpg',
       neutered: false,
       vaccinated: true,
@@ -645,7 +661,7 @@ export function createInitialPetProfiles(
       coatColorEn: 'Warm Apricot',
       allergies: 'Dị ứng đạm thịt bò',
       allergiesEn: 'Beef protein allergy',
-      microchip: 'VN-900684729103',
+      specialBehavior: 'Nhạy cảm khi cắt móng',
       photo: '/assets/images/pet_spa_grooming_1793177484004.jpg',
       neutered: true,
       vaccinated: true,
@@ -693,13 +709,13 @@ export function createInitialWeightLogs(
     { id: 'w-405', pet: 'pet-4', date: offsetDaysIso(-20, baseDate), kg: 0.13 },
     { id: 'w-406', pet: 'pet-4', date: offsetDaysIso(-2, baseDate), kg: 0.14 },
 
-    // Rio (pet-5)
-    { id: 'w-501', pet: 'pet-5', date: offsetDaysIso(-140, baseDate), kg: 0.09 },
-    { id: 'w-502', pet: 'pet-5', date: offsetDaysIso(-110, baseDate), kg: 0.09 },
-    { id: 'w-503', pet: 'pet-5', date: offsetDaysIso(-80, baseDate), kg: 0.10 },
-    { id: 'w-504', pet: 'pet-5', date: offsetDaysIso(-50, baseDate), kg: 0.10 },
-    { id: 'w-505', pet: 'pet-5', date: offsetDaysIso(-25, baseDate), kg: 0.10 },
-    { id: 'w-506', pet: 'pet-5', date: offsetDaysIso(-6, baseDate), kg: 0.11 },
+    // Mây Trắng (pet-5)
+    { id: 'w-501', pet: 'pet-5', date: offsetDaysIso(-140, baseDate), kg: 1.1 },
+    { id: 'w-502', pet: 'pet-5', date: offsetDaysIso(-110, baseDate), kg: 1.2 },
+    { id: 'w-503', pet: 'pet-5', date: offsetDaysIso(-80, baseDate), kg: 1.2 },
+    { id: 'w-504', pet: 'pet-5', date: offsetDaysIso(-50, baseDate), kg: 1.3 },
+    { id: 'w-505', pet: 'pet-5', date: offsetDaysIso(-25, baseDate), kg: 1.3 },
+    { id: 'w-506', pet: 'pet-5', date: offsetDaysIso(-6, baseDate), kg: 1.4 },
 
     // Mochi (pet-6)
     { id: 'w-601', pet: 'pet-6', date: offsetDaysIso(-150, baseDate), kg: 2.9 },
@@ -872,29 +888,29 @@ export function createInitialCareRecords(
 
     // 4. Hạt Dẻ (pet-4) — NO records at all (0 records) to test the empty state!
 
-    // 5. Rio (pet-5) — 2 completed records, nothing due soon -> "Mọi thứ đang đúng lịch 🎉"
+    // 5. Mây Trắng (pet-5) — 2 completed records, nothing due soon -> "Mọi thứ đang đúng lịch 🎉"
     {
       id: 'care-501',
       pet: 'pet-5',
       type: 'vaccine',
-      name: 'Vắc-xin Polyomavirus cho vẹt cảnh',
-      nameEn: 'Avian Polyomavirus Vaccination',
+      name: 'Vắc-xin phòng Xuất huyết Thỏ (RHDV2)',
+      nameEn: 'Rabbit Hemorrhagic Disease RHDV2 Vaccine',
       date: offsetDaysIso(-80, baseDate),
       nextDueDate: offsetDaysIso(285, baseDate),
-      notes: 'Lông cánh bóng khỏe, nhịp thở ổn định.',
-      notesEn: 'Healthy plumage and clear respiration.',
+      notes: 'Bộ lông mềm mượt, nhịp thở và tiêu hóa ổn định.',
+      notesEn: 'Soft coat, clear respiration and healthy digestion.',
       status: 'done',
     },
     {
       id: 'care-502',
       pet: 'pet-5',
       type: 'spa',
-      name: 'Tỉa móng & dưỡng mỏ khoáng chất tự nhiên',
-      nameEn: 'Avian Nail Trim & Beak Conditioning',
+      name: 'Kiểm tra răng cửa & cắt móng định kỳ cho thỏ',
+      nameEn: 'Rabbit Incisor Check & Nail Trim',
       date: offsetDaysIso(-30, baseDate),
       nextDueDate: offsetDaysIso(90, baseDate),
-      notes: 'Mỏ đều đẹp, bé rất hợp tác với bác sĩ.',
-      notesEn: 'Well-shaped beak, very calm during grooming.',
+      notes: 'Răng mọc đều đẹp, bé rất hợp tác với bác sĩ.',
+      notesEn: 'Even incisor wear, very calm during grooming.',
       status: 'done',
     },
 

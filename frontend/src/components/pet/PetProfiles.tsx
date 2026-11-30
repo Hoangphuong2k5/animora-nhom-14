@@ -1,9 +1,8 @@
 'use client';
 
-import { Lock, PawPrint, Plus, Trash2, X, Sparkles } from 'lucide-react';
+import { EyeOff, Lock, PawPrint, Plus, Sparkles } from 'lucide-react';
 import { Pet, Vaccination, Language, Booking, UserAccount } from '@/types';
 import type { Prescription } from '@/types/expert.type';
-import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { usePetProfilesState } from '@/hooks/pet/usePetProfilesState';
 import { PetSelectorStrip } from './profiles/PetSelectorStrip';
 import { PetReminderBanner } from './profiles/PetReminderBanner';
@@ -11,6 +10,7 @@ import { PetOverviewColumn } from './profiles/PetOverviewColumn';
 import { PetCareHistoryColumn } from './profiles/PetCareHistoryColumn';
 import { AddPetModal } from './profiles/modals/AddPetModal';
 import { EditPetModal } from './profiles/modals/EditPetModal';
+import { HidePetConfirmModal } from './profiles/modals/HidePetConfirmModal';
 import { WeightHistoryModal } from './profiles/modals/WeightHistoryModal';
 import {
   DeleteCareRecordDialog,
@@ -25,6 +25,8 @@ interface PetProfilesProps {
   onExitDemoMode?: () => void;
   onLogin?: () => void;
   pets?: Pet[];
+  bookings?: Booking[];
+  onUpdateBooking?: (updatedBooking: Booking) => void;
   vaccinations?: Vaccination[];
   onUpdatePet?: (updatedPet: Pet, updatedVaccinations: Vaccination[]) => void;
   onAddPet?: (newPet: Pet, newVaccinations: Vaccination[]) => void;
@@ -38,9 +40,12 @@ interface PetProfilesProps {
 
 export const PetProfiles = ({
   lang,
+  currentUser = null,
   isDemoMode,
   onExitDemoMode,
   onLogin,
+  bookings = [],
+  onUpdateBooking,
   onUpdatePet,
   onAddPet,
   onDeletePet,
@@ -52,6 +57,10 @@ export const PetProfiles = ({
 }: PetProfilesProps) => {
   const state = usePetProfilesState({
     lang,
+    currentUser,
+    isDemoMode,
+    bookings,
+    onUpdateBooking,
     onUpdatePet,
     onAddPet,
     onDeletePet,
@@ -148,6 +157,28 @@ export const PetProfiles = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-3 self-start md:self-auto shrink-0">
+            {state.hiddenProfilesCount > 0 && (
+              <button
+                type="button"
+                onClick={() => state.setShowHiddenPets((v) => !v)}
+                className="px-3.5 py-2 rounded-full border text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer hover:bg-[var(--surface-2)]"
+                style={{
+                  borderColor: 'var(--border)',
+                  color: state.showHiddenPets ? 'var(--primary)' : 'var(--text-muted)',
+                }}
+              >
+                <EyeOff className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  {state.showHiddenPets
+                    ? lang === 'vi'
+                      ? `Đang hiện ${state.hiddenProfilesCount} bé đã ẩn`
+                      : `Showing ${state.hiddenProfilesCount} hidden`
+                    : lang === 'vi'
+                    ? `Xem bé đã ẩn (${state.hiddenProfilesCount})`
+                    : `Hidden pets (${state.hiddenProfilesCount})`}
+                </span>
+              </button>
+            )}
             <div
               data-testid="pet-profiles-readonly-badge"
               className="px-4 py-2.5 rounded-full border text-xs font-bold inline-flex items-center gap-2"
@@ -259,6 +290,7 @@ export const PetProfiles = ({
                   onOpenWeightModal={() => state.setIsWeightModalOpen(true)}
                   onEditPet={() => state.setIsEditPetModalOpen(true)}
                   onDeletePet={() => state.setIsDeletePetModalOpen(true)}
+                  onAppendCustomerNote={state.appendCustomerNote}
                 />
 
                 <PetCareHistoryColumn
@@ -326,69 +358,23 @@ export const PetProfiles = ({
             onSaveEditPet={state.saveEditPet}
           />
 
-          <Dialog
-            open={state.isDeletePetModalOpen}
-            onOpenChange={state.setIsDeletePetModalOpen}
-          >
-            <DialogContent
-              showCloseButton={false}
-              aria-label={lang === 'vi' ? 'Xác nhận xóa hồ sơ' : 'Confirm delete profile'}
-              className="animora-card sm:max-w-md p-6 gap-4"
-            >
-              <button
-                type="button"
-                onClick={() => state.setIsDeletePetModalOpen(false)}
-                aria-label={lang === 'vi' ? 'Đóng' : 'Close'}
-                className="absolute top-5 right-5 p-2 rounded-full hover:bg-[var(--surface-2)] cursor-pointer"
-                style={{ color: 'var(--text-muted)' }}
-              >
-                <X className="w-5 h-5" />
-              </button>
-
-              <DialogTitle
-                className="font-heading text-xl font-bold flex items-center gap-2 pr-8"
-                style={{ color: 'var(--text)' }}
-              >
-                <Trash2 className="w-5 h-5 text-rose-500 shrink-0" />
-                <span>
-                  {lang === 'vi'
-                    ? `Xóa hồ sơ bé ${state.activePet.name}?`
-                    : `Delete' ${state.activePet.name}'s profile?`}
-                </span>
-              </DialogTitle>
-
-              <p className="text-sm leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-                {lang === 'vi'
-                  ? `Hồ sơ và lịch sử cân nặng, nhắc lịch của bé ${state.activePet.name} sẽ bị xóa khỏi danh sách thú cưng của bạn.`
-                  : `${state.activePet.name}'s profile, weight logs, and reminders will be removed from your pet list.`}
-              </p>
-
-              <div className="pt-2 flex items-center justify-end gap-3">
-                <button
-                  type="button"
-                  onClick={() => state.setIsDeletePetModalOpen(false)}
-                  className="btn-secondary px-5 py-2.5 text-sm font-bold cursor-pointer"
-                >
-                  {lang === 'vi' ? 'Hủy' : 'Cancel'}
-                </button>
-                <button
-                  type="button"
-                  data-testid="confirm-delete-pet-btn"
-                  onClick={() => state.deletePet(state.activePet.id)}
-                  className="px-5 py-2.5 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-sm font-bold shadow-md cursor-pointer transition-colors"
-                >
-                  {lang === 'vi' ? 'Xóa hồ sơ' : 'Delete profile'}
-                </button>
-              </div>
-            </DialogContent>
-          </Dialog>
+          {state.hidePetGuard && (
+            <HidePetConfirmModal
+              open={state.isDeletePetModalOpen}
+              lang={lang}
+              activePet={state.activePet}
+              guard={state.hidePetGuard}
+              onOpenChange={state.setIsDeletePetModalOpen}
+              onConfirmHide={state.hidePet}
+            />
+          )}
 
           <WeightHistoryModal
             open={state.isWeightModalOpen}
             lang={lang}
             activePet={state.activePet}
             weightTrend={state.weightTrend}
-            readOnly={false}
+            readOnly={Boolean(state.activePet.medicalLocked)}
             onOpenChange={state.setIsWeightModalOpen}
             onAddWeightLog={state.addWeightLog}
           />

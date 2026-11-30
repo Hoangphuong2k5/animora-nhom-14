@@ -24,6 +24,8 @@ interface PetProfilesPageProps {
   lang: Language;
   currentUser?: UserAccount | null;
   pets: Pet[];
+  bookings?: Booking[];
+  onUpdateBooking?: (updatedBooking: Booking) => void;
   vaccinations: Vaccination[];
   onUpdatePet: (updatedPet: Pet, updatedVaccinations: Vaccination[]) => void;
   onAddPet: (newPet: Pet, newVaccinations: Vaccination[]) => void;
@@ -40,6 +42,8 @@ export const PetProfilesPage = ({
   lang,
   currentUser = null,
   pets,
+  bookings = [],
+  onUpdateBooking,
   vaccinations,
   onUpdatePet,
   onAddPet,
@@ -278,6 +282,8 @@ export const PetProfilesPage = ({
         onExitDemoMode={() => setIsDemoMode(false)}
         onLogin={handleLoginClick}
         pets={pets}
+        bookings={bookings}
+        onUpdateBooking={onUpdateBooking}
         vaccinations={vaccinations}
         onUpdatePet={onUpdatePet}
         onAddPet={onAddPet}

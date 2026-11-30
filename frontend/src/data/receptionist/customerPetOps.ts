@@ -11,6 +11,7 @@ import {
   type WalkInCustomerRecord,
   type WalkInPetRecord,
 } from "./types";
+import { validatePetWeightForSpecies } from "./petWeightConstraints";
 
 // ============================================================================
 // 1. CHUẨN HÓA SĐT & QUẢN LÝ KHÁCH VÃNG LAI / TÀI KHOẢN WEB (MỤC 6.1 & 6.5)
@@ -240,7 +241,7 @@ export function getActivePetsForBooking<
 
 /** Helper dùng chung chuyển WalkInPetRecord sang kiểu Pet của UI Đặt lịch KH */
 export function mapWalkInPetToUiPet(pet: WalkInPetRecord): Pet {
-  const speciesForUi = pet.species === "Chuột" ? "Hamster" : pet.species;
+  const speciesForUi = pet.species;
   return {
     id: pet.id,
     name: pet.name,
@@ -300,10 +301,16 @@ export function createWalkInPetProfile(params: {
     );
   }
 
-  const safeWeight =
-    typeof params.weightKg === "number" && params.weightKg > 0
-      ? Number(params.weightKg.toFixed(2))
-      : 3.5;
+  const weightCheck = validatePetWeightForSpecies(
+    trimmedSpecies,
+    params.weightKg
+  );
+  if (!weightCheck.valid || typeof weightCheck.weightKg !== "number") {
+    throw new Error(
+      weightCheck.error || "Cân nặng thú cưng không hợp lệ so với loài đã chọn."
+    );
+  }
+  const safeWeight = weightCheck.weightKg;
 
   const pet: WalkInPetRecord = {
     id: `walkin-pet-${now.getTime()}`,

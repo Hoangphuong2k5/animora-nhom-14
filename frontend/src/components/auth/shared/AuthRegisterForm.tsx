@@ -58,24 +58,49 @@ export const AuthRegisterForm = ({
   setAgreeTerms,
   isSubmittingRegister,
   onSubmit,
-  onSwitchMode,
   onOpenTermsModal,
   googleSection,
 }: AuthRegisterFormProps) => {
   const t = translations[lang].loginModal;
 
   return (
-    <form onSubmit={onSubmit} className="space-y-3" noValidate>
+    <form onSubmit={onSubmit} className="space-y-2" noValidate>
+      {/* Compact Walk-in Counter Phone Auto-Sync Tip */}
+      <div
+        data-testid="register-walkin-sync-tip"
+        className="flex items-center gap-2 rounded-lg px-3 py-1.5 border text-[11px] leading-snug"
+        style={{
+          backgroundColor:
+            'color-mix(in srgb, var(--primary) 6%, var(--surface))',
+          borderColor:
+            'color-mix(in srgb, var(--primary) 22%, var(--border))',
+          color: 'var(--text-muted)',
+        }}
+      >
+        <PhoneIcon
+          className="w-3.5 h-3.5 shrink-0"
+          style={{ color: 'var(--primary)' }}
+        />
+        <p className="truncate sm:whitespace-normal">
+          <span className="font-bold" style={{ color: 'var(--text)' }}>
+            {lang === 'vi' ? 'Đã khám tại quầy?' : 'Visited our clinic?'}
+          </span>{' '}
+          {lang === 'vi'
+            ? 'Nhập đúng SĐT 10 số để tự đồng bộ hồ sơ thú cưng.'
+            : 'Use the same 10-digit phone to auto-sync pet records.'}
+        </p>
+      </div>
+
       {/* Full Name */}
-      <div className="w-full rounded-xl px-4 py-2 border border-[var(--border)] bg-[var(--bg)] hover:border-[var(--primary)]/50 focus-within:border-[var(--primary)] focus-within:ring-2 focus-within:ring-[var(--primary)]/15 transition-all">
+      <div className="w-full rounded-xl px-3 py-1.5 border border-[var(--border)] bg-[var(--bg)] hover:border-[var(--primary)]/50 focus-within:border-[var(--primary)] focus-within:ring-2 focus-within:ring-[var(--primary)]/15 transition-all">
         <label
           htmlFor="auth-reg-name"
-          className="block text-[11px] font-semibold text-[var(--text-muted)] mb-0.5"
+          className="block text-[10.5px] leading-tight font-semibold text-[var(--text-muted)]"
         >
           {t.fullNameLabel}
         </label>
-        <div className="flex items-center gap-2">
-          <UserIcon className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+        <div className="flex items-center gap-1.5 mt-0.5">
+          <UserIcon className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
           <input
             id="auth-reg-name"
             type="text"
@@ -83,21 +108,21 @@ export const AuthRegisterForm = ({
             value={regName}
             onChange={(e) => setRegName(e.target.value)}
             placeholder={lang === 'vi' ? 'Phan Thị Đình Thùy' : 'Alex Nguyen'}
-            className="w-full bg-transparent text-[14px] font-semibold text-[var(--text)] outline-none"
+            className="w-full bg-transparent text-[13px] leading-snug font-semibold text-[var(--text)] outline-none"
           />
         </div>
       </div>
 
       {/* Email & Phone */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <div className="w-full rounded-xl px-3.5 py-2 border border-[var(--border)] bg-[var(--bg)] hover:border-[var(--primary)]/50 focus-within:border-[var(--primary)] focus-within:ring-2 focus-within:ring-[var(--primary)]/15 transition-all">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <div className="w-full rounded-xl px-3 py-1.5 border border-[var(--border)] bg-[var(--bg)] hover:border-[var(--primary)]/50 focus-within:border-[var(--primary)] focus-within:ring-2 focus-within:ring-[var(--primary)]/15 transition-all">
           <label
             htmlFor="auth-reg-email"
-            className="block text-[11px] font-semibold text-[var(--text-muted)] mb-0.5"
+            className="block text-[10.5px] leading-tight font-semibold text-[var(--text-muted)]"
           >
             {t.emailOnlyLabel}
           </label>
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 mt-0.5">
             <Mail className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
             <input
               id="auth-reg-email"
@@ -106,19 +131,19 @@ export const AuthRegisterForm = ({
               value={regEmail}
               onChange={(e) => setRegEmail(e.target.value)}
               placeholder="tenban@gmail.com"
-              className="w-full bg-transparent text-[13.5px] font-semibold text-[var(--text)] outline-none"
+              className="w-full bg-transparent text-[13px] leading-snug font-semibold text-[var(--text)] outline-none"
             />
           </div>
         </div>
 
-        <div className="w-full rounded-xl px-3.5 py-2 border border-[var(--border)] bg-[var(--bg)] hover:border-[var(--primary)]/50 focus-within:border-[var(--primary)] focus-within:ring-2 focus-within:ring-[var(--primary)]/15 transition-all">
+        <div className="w-full rounded-xl px-3 py-1.5 border border-[var(--border)] bg-[var(--bg)] hover:border-[var(--primary)]/50 focus-within:border-[var(--primary)] focus-within:ring-2 focus-within:ring-[var(--primary)]/15 transition-all">
           <label
             htmlFor="auth-reg-phone"
-            className="block text-[11px] font-semibold text-[var(--text-muted)] mb-0.5"
+            className="block text-[10.5px] leading-tight font-semibold text-[var(--text-muted)]"
           >
             {t.phoneLabel}
           </label>
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 mt-0.5">
             <PhoneIcon className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
             <input
               id="auth-reg-phone"
@@ -127,19 +152,19 @@ export const AuthRegisterForm = ({
               value={regPhone}
               onChange={(e) => setRegPhone(e.target.value)}
               placeholder="0337 203 332"
-              className="w-full bg-transparent text-[13.5px] font-semibold text-[var(--text)] outline-none"
+              className="w-full bg-transparent text-[13px] leading-snug font-semibold text-[var(--text)] outline-none"
             />
           </div>
         </div>
       </div>
 
       {/* Password & Confirm Password */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <div className="w-full rounded-xl px-3.5 py-2 border border-[var(--border)] bg-[var(--bg)] hover:border-[var(--primary)]/50 focus-within:border-[var(--primary)] focus-within:ring-2 focus-within:ring-[var(--primary)]/15 transition-all flex items-center justify-between gap-1">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <div className="w-full rounded-xl px-3 py-1.5 border border-[var(--border)] bg-[var(--bg)] hover:border-[var(--primary)]/50 focus-within:border-[var(--primary)] focus-within:ring-2 focus-within:ring-[var(--primary)]/15 transition-all flex items-center justify-between gap-1">
           <div className="flex-1 min-w-0">
             <label
               htmlFor="auth-reg-pass"
-              className="block text-[11px] font-semibold text-[var(--text-muted)] mb-0.5"
+              className="block text-[10.5px] leading-tight font-semibold text-[var(--text-muted)]"
             >
               {t.passLabel}
             </label>
@@ -150,24 +175,24 @@ export const AuthRegisterForm = ({
               value={regPassword}
               onChange={(e) => setRegPassword(e.target.value)}
               placeholder="••••••••"
-              className="w-full bg-transparent text-[13.5px] font-semibold text-[var(--text)] outline-none"
+              className="w-full bg-transparent text-[13px] leading-snug font-semibold text-[var(--text)] outline-none mt-0.5"
             />
           </div>
           <button
             type="button"
             onClick={() => setShowRegPass((prev) => !prev)}
-            className="p-1 text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
+            className="p-0.5 text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
             aria-label="Toggle password visibility"
           >
-            {showRegPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+            {showRegPass ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
           </button>
         </div>
 
-        <div className="w-full rounded-xl px-3.5 py-2 border border-[var(--border)] bg-[var(--bg)] hover:border-[var(--primary)]/50 focus-within:border-[var(--primary)] focus-within:ring-2 focus-within:ring-[var(--primary)]/15 transition-all flex items-center justify-between gap-1">
+        <div className="w-full rounded-xl px-3 py-1.5 border border-[var(--border)] bg-[var(--bg)] hover:border-[var(--primary)]/50 focus-within:border-[var(--primary)] focus-within:ring-2 focus-within:ring-[var(--primary)]/15 transition-all flex items-center justify-between gap-1">
           <div className="flex-1 min-w-0">
             <label
               htmlFor="auth-reg-confirm"
-              className="block text-[11px] font-semibold text-[var(--text-muted)] mb-0.5"
+              className="block text-[10.5px] leading-tight font-semibold text-[var(--text-muted)]"
             >
               {t.confirmPassLabel}
             </label>
@@ -178,19 +203,19 @@ export const AuthRegisterForm = ({
               value={regConfirmPassword}
               onChange={(e) => setRegConfirmPassword(e.target.value)}
               placeholder="••••••••"
-              className="w-full bg-transparent text-[13.5px] font-semibold text-[var(--text)] outline-none"
+              className="w-full bg-transparent text-[13px] leading-snug font-semibold text-[var(--text)] outline-none mt-0.5"
             />
           </div>
           <button
             type="button"
             onClick={() => setShowRegConfirmPass((prev) => !prev)}
-            className="p-1 text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
+            className="p-0.5 text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
             aria-label="Toggle confirm password visibility"
           >
             {showRegConfirmPass ? (
-              <EyeOff className="w-4 h-4" />
+              <EyeOff className="w-3.5 h-3.5" />
             ) : (
-              <Eye className="w-4 h-4" />
+              <Eye className="w-3.5 h-3.5" />
             )}
           </button>
         </div>
@@ -203,8 +228,8 @@ export const AuthRegisterForm = ({
       />
 
       {/* Terms & Policy */}
-      <div className="pt-0.5">
-        <label className="flex items-start gap-2.5 text-[12.5px] font-medium text-[var(--text-muted)] cursor-pointer select-none p-1.5 -ml-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/5 transition-colors">
+      <div>
+        <label className="flex items-start gap-2 text-[11.5px] font-medium text-[var(--text-muted)] cursor-pointer select-none py-0.5 px-1 -ml-1 rounded-lg hover:bg-black/5 dark:hover:bg-white/5 transition-colors">
           <Checkbox
             data-testid="register-terms-checkbox"
             checked={agreeTerms}
@@ -281,7 +306,7 @@ export const AuthRegisterForm = ({
         type="submit"
         disabled={isSubmittingRegister}
         data-testid="register-submit-btn"
-        className="btn-primary w-full h-[48px] !rounded-xl font-heading text-[15px] font-bold shadow-md hover:shadow-lg active:scale-[0.99] transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-70"
+        className="btn-primary w-full h-[42px] !rounded-xl font-heading text-[14px] font-bold shadow-md hover:shadow-lg active:scale-[0.99] transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-70"
       >
         {isSubmittingRegister ? (
           <>

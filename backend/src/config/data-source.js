@@ -3,10 +3,14 @@ import { env } from './environment.js';
 import {
   RoleEntity,
   UserEntity,
+  CustomerEntity,
   CustomerProfileEntity,
+  StaffProfileEntity,
   AddressEntity,
   PasswordResetTokenEntity,
   UserSessionEntity,
+  OtpVerificationEntity,
+  RescueStationProfileEntity,
 } from '../entities/user.entity.js';
 import {
   ServiceCategoryEntity,
@@ -61,6 +65,10 @@ import {
   PetSpeciesEntity,
   PetBreedEntity,
   PetEntity,
+  PetCustomerNoteEntity,
+  PetWeightLogEntity,
+  PetHealthScheduleEntity,
+  PetMedicalUpdateProposalEntity,
   PetImageEntity,
   MedicalRecordEntity,
   VaccinationRecordEntity,
@@ -68,15 +76,23 @@ import {
   PetReminderEntity,
 } from '../entities/pet.entity.js';
 import {
+  AdoptionListingEntity,
+  AdoptionApplicationEntity,
+  AdoptionApplicationHistoryEntity,
+  AdoptionHandoverAppointmentEntity,
+  PetOwnershipHistoryEntity,
+} from '../entities/adoption.entity.js';
+import {
   VoucherEntity,
   VoucherUsageHistoryEntity,
 } from '../entities/voucher.entity.js';
-// --- Phuong (22 UC, merge 24/11, schema v1.5 56 bang): chi dang ky entity KHONG trung ten voi nhom ---
-// KHONG dang ky: Pet, MedicalRecord, Product, ProductCategory (nhom da co entity cung ten — dang ky se lam sap backend).
-import { PetHealthScheduleEntity, PetWeightLogEntity, SystemAuditLogEntity } from '../entities/pet-phuong.entity.js';
+// --- Phuong (22 UC, merge 30/11, schema v1.5 56 bang): chi dang ky entity KHONG trung ten voi nhom ---
+// KHONG dang ky: Pet, PetHealthSchedule, PetWeightLog, MedicalRecord, Product, ProductCategory,
+// AppointmentPayment (nhom da co entity cung ten — dang ky se lam sap backend).
+import { SystemAuditLogEntity } from '../entities/pet-phuong.entity.js';
 import { PrescriptionEntity, PrescriptionItemEntity } from '../entities/prescription.entity.js';
 import { ReviewEntity } from '../entities/review.entity.js';
-import { AppointmentPaymentEntity, InvoiceEntity } from '../entities/payment.entity.js';
+import { InvoiceEntity } from '../entities/payment.entity.js';
 import { WarehouseProposalEntity } from '../entities/medicine-suggestion.entity.js';
 
 const AppDataSource = new DataSource({
@@ -98,9 +114,12 @@ const AppDataSource = new DataSource({
     RoleEntity,
     UserEntity,
     CustomerProfileEntity,
+    StaffProfileEntity,
     AddressEntity,
     PasswordResetTokenEntity,
     UserSessionEntity,
+    OtpVerificationEntity,
+    RescueStationProfileEntity,
     ServiceCategoryEntity,
     ServiceEntity,
     ServicePaymentMethodEntity,
@@ -141,21 +160,27 @@ const AppDataSource = new DataSource({
     PetSpeciesEntity,
     PetBreedEntity,
     PetEntity,
+    PetCustomerNoteEntity,
+    PetWeightLogEntity,
+    PetHealthScheduleEntity,
+    PetMedicalUpdateProposalEntity,
     PetImageEntity,
     MedicalRecordEntity,
     VaccinationRecordEntity,
     DewormingRecordEntity,
     PetReminderEntity,
+    AdoptionListingEntity,
+    AdoptionApplicationEntity,
+    AdoptionApplicationHistoryEntity,
+    AdoptionHandoverAppointmentEntity,
+    PetOwnershipHistoryEntity,
     VoucherEntity,
     VoucherUsageHistoryEntity,
-    // --- Phuong (22 UC, merge 24/11) ---
-    PetHealthScheduleEntity,
-    PetWeightLogEntity,
+    // --- Phuong (22 UC, merge 30/11) ---
     SystemAuditLogEntity,
     PrescriptionEntity,
     PrescriptionItemEntity,
     ReviewEntity,
-    AppointmentPaymentEntity,
     InvoiceEntity,
     WarehouseProposalEntity,
   ],

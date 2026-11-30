@@ -14,9 +14,10 @@ import {
   ShiftRequestKind,
 } from "@/types/expert.type";
 import {
+  MIN_REGULAR_LEAVE_ADVANCE_DAYS,
   canRequestRegularLeaveOnDate,
   evaluateMonthlyLeaveQuota,
-  getCurrentWeekMondayIso,
+  getMinRegularLeaveDateIso,
   isDateInPastWeek,
   isSundayDateIso,
 } from "@/utils/expertPolicy";
@@ -80,14 +81,17 @@ export function ShiftRequestModal({
   const [todayIso] = useState<string>(() => getTodayLocalIso());
 
   const currentTodayIso = todayIso || "";
-  const minAllowedDate = currentTodayIso ? getCurrentWeekMondayIso(currentTodayIso) : "";
+  const minAllowedDate = currentTodayIso
+    ? getMinRegularLeaveDateIso(currentTodayIso)
+    : "";
 
   const effectiveInitialDate =
-    currentTodayIso && initialDate && !isDateInPastWeek(initialDate, currentTodayIso)
+    currentTodayIso &&
+    initialDate &&
+    initialDate >= minAllowedDate &&
+    !isSundayDateIso(initialDate)
       ? initialDate
-      : currentTodayIso && minAllowedDate > currentTodayIso
-      ? minAllowedDate
-      : currentTodayIso;
+      : minAllowedDate || currentTodayIso;
 
   const [leaveType, setLeaveType] = useState<LeaveReasonType>("sick");
   const [customReqDate, setCustomReqDate] = useState<string | null>(null);
@@ -113,7 +117,9 @@ export function ShiftRequestModal({
     [reqDate, appointments, expertId, currentTodayIso]
   );
 
+  const isUnderAdvanceNotice = Boolean(bookingCheck.isUnderAdvanceNotice);
   const hasCustomerBookingOnDate = bookingCheck.conflictingAppointments.length > 0;
+  const reassignableCount = bookingCheck.reassignableAppointments.length;
 
   const leaveQuota = useMemo(
     () => evaluateMonthlyLeaveQuota(shiftRequests, shifts, expertId, reqDate),
@@ -123,7 +129,15 @@ export function ShiftRequestModal({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!reqReason.trim()) return;
-    if (isPastWeek || isSunday || hasDuplicateLeaveOnDate || hasCustomerBookingOnDate) return;
+    if (
+      isPastWeek ||
+      isSunday ||
+      isUnderAdvanceNotice ||
+      hasDuplicateLeaveOnDate ||
+      hasCustomerBookingOnDate
+    ) {
+      return;
+    }
 
     const warnings: string[] = [];
     let exceedsMonthlyLeaveLimit = false;
@@ -169,8 +183,8 @@ export function ShiftRequestModal({
           </DialogTitle>
           <DialogDescription className="text-xs text-zinc-500">
             {effectiveIsVet
-              ? "Bác sĩ thú y (Full-time): gửi đơn xin nghỉ phép cả ngày (chỉ áp dụng khi ngày đó chưa có khách đặt lịch)."
-              : "Nhân viên chăm sóc (Full-time): gửi đơn xin nghỉ phép cả ngày (chỉ áp dụng khi ngày đó chưa có khách đặt lịch)."}
+              ? `Bác sĩ thú y (Full-time): gửi đơn nghỉ nguyên ngày trước tối thiểu ${MIN_REGULAR_LEAVE_ADVANCE_DAYS} ngày. Chỉ chặn khi có lịch chọn đích danh (+10%); lịch tự gán sẽ tự chuyển khi Quản lý duyệt.`
+              : `Nhân viên chăm sóc (Full-time): gửi đơn nghỉ nguyên ngày trước tối thiểu ${MIN_REGULAR_LEAVE_ADVANCE_DAYS} ngày. Chỉ chặn khi có lịch chọn đích danh (+10%); lịch tự gán sẽ tự chuyển khi Quản lý duyệt.`}
           </DialogDescription>
         </DialogHeader>
 
@@ -232,17 +246,42 @@ export function ShiftRequestModal({
             </div>
           )}
 
+          {/* Under 2-day advance notice alert (BR-STF-01 / EC-STF-01) */}
+          {isUnderAdvanceNotice && !isPastWeek && !isSunday && (
+            <div className="p-3 rounded-xl border border-rose-300 bg-rose-50 dark:border-rose-900/50 dark:bg-rose-950/30 text-rose-800 dark:text-rose-200 text-[11px] flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              <div>
+                <div className="font-bold">
+                  Chưa đủ mốc gửi trước tối thiểu {MIN_REGULAR_LEAVE_ADVANCE_DAYS} ngày
+                </div>
+                <p className="mt-0.5">
+                  Đơn nghỉ phép thường chỉ nhận từ ngày{" "}
+                  <strong>{formatDateDdMmYyyy(minAllowedDate)}</strong> trở đi. Nếu có việc đột xuất trong ngày, vui lòng gọi video call cho Quản lý tạo <strong>Nghỉ đột xuất</strong>.
+                </p>
+              </div>
+            </div>
+          )}
+
           {hasCustomerBookingOnDate && (
             <div className="p-3 rounded-xl border border-rose-300 bg-rose-50 dark:border-rose-900/50 dark:bg-rose-950/30 text-rose-800 dark:text-rose-200 text-[11px] flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
               <div className="space-y-1">
                 <div className="font-bold">
-                  Ngày {formatDateDdMmYyyy(reqDate)} đã có {bookingCheck.conflictingAppointments.length} lịch hẹn của khách!
+                  Ngày {formatDateDdMmYyyy(reqDate)} có {bookingCheck.conflictingAppointments.length} lịch hẹn khách chọn đích danh bạn (+10%)!
                 </div>
                 <p>
-                  Quy định nghỉ phép: Chỉ được xin nghỉ phép thường khi ngày đó chưa có khách đặt lịch cho nhân sự đó. Nếu bạn có việc đột xuất, vui lòng liên hệ trực tiếp Quản lý để điều phối theo quy trình <strong>Nghỉ đột xuất</strong>.
+                  Theo quy định phòng khám, không thể xin nghỉ phép thường khi đã có lịch chọn đích danh. Nếu bận đột xuất, vui lòng liên hệ Quản lý xử lý theo quy trình <strong>Nghỉ đột xuất</strong>.
                 </p>
               </div>
+            </div>
+          )}
+
+          {!hasCustomerBookingOnDate && !isUnderAdvanceNotice && !isSunday && !isPastWeek && reassignableCount > 0 && (
+            <div className="p-3 rounded-xl border border-sky-200 bg-sky-50/80 dark:border-sky-900/50 dark:bg-sky-950/30 text-sky-900 dark:text-sky-200 text-[11px] flex items-start gap-2">
+              <Calendar className="w-4 h-4 text-sky-600 shrink-0 mt-0.5" />
+              <span>
+                Ngày này có <strong>{reassignableCount} lịch tự gán</strong> (không chọn đích danh). Bạn vẫn được gửi đơn — trong lúc chờ duyệt hệ thống sẽ tạm giữ (hold) không gán thêm ca mới, và khi Quản lý duyệt sẽ tự chuyển sang đồng nghiệp ít ca nhất.
+              </span>
             </div>
           )}
 
@@ -337,6 +376,7 @@ export function ShiftRequestModal({
                 !reqReason.trim() ||
                 isPastWeek ||
                 isSunday ||
+                isUnderAdvanceNotice ||
                 hasDuplicateLeaveOnDate ||
                 hasCustomerBookingOnDate
               }
@@ -344,6 +384,7 @@ export function ShiftRequestModal({
                 !reqReason.trim() ||
                 isPastWeek ||
                 isSunday ||
+                isUnderAdvanceNotice ||
                 hasDuplicateLeaveOnDate ||
                 hasCustomerBookingOnDate
                   ? "bg-zinc-400 dark:bg-zinc-700 cursor-not-allowed opacity-60"
@@ -354,8 +395,10 @@ export function ShiftRequestModal({
                 ? "Không thể gửi (Tuần đã qua)"
                 : isSunday
                 ? "Chủ Nhật nghỉ cố định"
+                : isUnderAdvanceNotice
+                ? `Cần gửi trước ≥ ${MIN_REGULAR_LEAVE_ADVANCE_DAYS} ngày`
                 : hasCustomerBookingOnDate
-                ? "Ngày đã có khách đặt lịch"
+                ? "Có lịch chọn đích danh (+10%)"
                 : hasDuplicateLeaveOnDate
                 ? "Trùng ngày đã xin nghỉ"
                 : "Gửi Quản lý duyệt"}

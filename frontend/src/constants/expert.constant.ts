@@ -7,7 +7,7 @@ export const PET_SPECIES_LABELS: Record<PetSpeciesCode, string> = {
   dog: "Chó",
   cat: "Mèo",
   rabbit: "Thỏ",
-  hamster: "Chuột cảnh",
+  hamster: "Chuột",
 };
 
 export function getPetSpeciesLabel(species?: PetSpeciesCode | string): string {

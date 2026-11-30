@@ -5,8 +5,9 @@ import { fileURLToPath } from 'url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-dotenv.config({ path: path.resolve(__dirname, '../../.env') });
+// Load .env from cwd and from backend/.env
 dotenv.config();
+dotenv.config({ path: path.resolve(__dirname, '../../.env') });
 
 export const env = {
   NODE_ENV: process.env.NODE_ENV || 'development',
@@ -35,19 +36,10 @@ export const env = {
   JWT_REFRESH_EXPIRES_IN: process.env.JWT_REFRESH_EXPIRES_IN || '7d',
 
   // Storage / Uploads
-  STORAGE_BASE_URL: process.env.STORAGE_BASE_URL || 'http://localhost:5000/uploads',
+  STORAGE_BASE_URL: process.env.STORAGE_BASE_URL || 'http://localhost:5000/storage',
   STORAGE_PRESIGN_SECRET:
     process.env.STORAGE_PRESIGN_SECRET || 'animora_storage_presign_secret_group14',
   STORAGE_PRESIGN_EXPIRES_SEC: Number(process.env.STORAGE_PRESIGN_EXPIRES_SEC) || 300,
-
-  // Background Jobs
-  JOBS_ENABLED: process.env.JOBS_ENABLED !== 'false',
-
-  // VNPAY (Toàn phụ trách)
-  VNP_TMN_CODE: process.env.VNP_TMN_CODE || '',
-  VNP_HASH_SECRET: process.env.VNP_HASH_SECRET || '',
-  VNP_URL: process.env.VNP_URL || 'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html',
-  VNP_RETURN_URL: process.env.VNP_RETURN_URL || 'http://localhost:5173/payment-result',
 
   // Google Gemini AI (Hoàng phụ trách)
   GEMINI_API_KEY: process.env.GEMINI_API_KEY || '',
@@ -64,6 +56,11 @@ export const env = {
   // Google OAuth 2.0 (Login with Google - Toàn phụ trách)
   GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID || '',
   GOOGLE_CLIENT_SECRET: process.env.GOOGLE_CLIENT_SECRET || '',
+
+  // PayOS VietQR Payment Gateway (Toàn phụ trách)
+  PAYOS_CLIENT_ID: process.env.PAYOS_CLIENT_ID || '',
+  PAYOS_API_KEY: process.env.PAYOS_API_KEY || '',
+  PAYOS_CHECKSUM_KEY: process.env.PAYOS_CHECKSUM_KEY || '',
 };
 
 export default env;

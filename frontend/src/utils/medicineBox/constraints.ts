@@ -92,7 +92,7 @@ export function checkProductDeletionConstraints(
           activePurchaseOrdersCount = pos.filter(
             (po) =>
               po.status !== "received" &&
-              po.status !== "received_partial" &&
+              po.status !== "closed_short" &&
               po.status !== "supplier_rejected" &&
               po.lines.some((l) => l.productId === productId)
           ).length;
@@ -121,7 +121,7 @@ export function checkProductDeletionConstraints(
     reasons.push(`Có ${activeOrdersCount} đơn hàng khách đang xử lý/giao`);
   }
   if (activePurchaseOrdersCount > 0) {
-    reasons.push(`Có ${activePurchaseOrdersCount} đơn nhập hàng PO đang mở`);
+    reasons.push(`Có ${activePurchaseOrdersCount} đơn nhập hàng đang mở`);
   }
 
   const hasReferences = reasons.length > 0;

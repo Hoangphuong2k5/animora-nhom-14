@@ -1,12 +1,22 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { Language, Product, ProductCategory, PageId, Pet, ShopPetGroup } from '@/types';
+import {
+  Language,
+  Product,
+  ProductCategory,
+  PageId,
+  Pet,
+  ShopPetGroup,
+  UserAccount,
+} from '@/types';
 import {
   SHOP_PRODUCTS,
+  isPublicShopProduct,
   normalizeViText,
   mapSpeciesToShopPetGroup,
   parsePetAgeStage,
 } from '@/data/shopData';
 import { safeGetStorage, safeSetStorage } from '@/utils/cartLogic';
+import { getScopedWishlistKey } from '@/utils/userCartScope';
 import { ProductCard, PawPlaceholderSVG } from './views/ProductCard';
 import { ProductDetailView } from './views/ProductDetailView';
 import { ShopHeroAndToolbar, SortOption } from './views/ShopHeroAndToolbar';
@@ -16,9 +26,10 @@ export type { ProductCardProps } from './views/ProductCard';
 
 interface ShopPageProps {
   lang: Language;
+  currentUser?: UserAccount | null;
   products: Product[];
   pets?: Pet[];
-  onAddToCart: (product: Product, quantity?: number, selectedSpec?: string) => void;
+  onAddToCart: (product: Product, quantity?: number, selectedSpec?: string) => boolean | void;
   onBuyNow?: (product: Product, quantity?: number, selectedSpec?: string) => void;
   onOpenCart: () => void;
   cartCount: number;
@@ -32,6 +43,7 @@ function getShopSlugFromPath(pathname: string): string | null {
 
 export const ShopPage = ({
   lang,
+  currentUser = null,
   products: propProducts,
   pets = [],
   onAddToCart,
@@ -40,7 +52,8 @@ export const ShopPage = ({
   onNavigate,
 }: ShopPageProps) => {
   const catalogProducts = useMemo(() => {
-    return propProducts.length >= SHOP_PRODUCTS.length ? propProducts : SHOP_PRODUCTS;
+    const source = propProducts.length > 0 ? propProducts : SHOP_PRODUCTS;
+    return source.filter(isPublicShopProduct);
   }, [propProducts]);
 
   // URL slug state for /cua-hang/{slug}
@@ -88,22 +101,31 @@ export const ShopPage = ({
   const [visibleCount, setVisibleCount] = useState(12);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
 
-  // Wishlist & Add-to-cart feedback states
+  // Wishlist & Add-to-cart feedback states (tách biệt theo từng tài khoản)
+  const wishlistKey = getScopedWishlistKey(currentUser);
+  const loadedWishlistKeyRef = useRef<string>(wishlistKey);
   const [addedIds, setAddedIds] = useState<Record<string, boolean>>({});
   const [wishlistedIds, setWishlistedIds] = useState<Record<string, boolean>>(() =>
-    safeGetStorage<Record<string, boolean>>('animora_wishlist', {})
-  );
-
-  // Pet profile recommendation state
-  const [selectedPetId, setSelectedPetId] = useState<string>(() =>
-    pets.length > 0 ? pets[0].id : ''
+    safeGetStorage<Record<string, boolean>>(wishlistKey, {})
   );
 
   useEffect(() => {
-    if (pets.length > 0 && !pets.some((p) => p.id === selectedPetId)) {
-      setSelectedPetId(pets[0].id);
-    }
-  }, [pets, selectedPetId]);
+    loadedWishlistKeyRef.current = wishlistKey;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) {
+        setWishlistedIds(safeGetStorage<Record<string, boolean>>(wishlistKey, {}));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [wishlistKey]);
+
+  // Pet profile recommendation state (activePetProfile falls back to pets[0] automatically)
+  const [selectedPetId, setSelectedPetId] = useState<string>(() =>
+    pets.length > 0 ? pets[0].id : ''
+  );
 
   // Debounce search input by 300ms
   useEffect(() => {
@@ -113,10 +135,11 @@ export const ShopPage = ({
     return () => window.clearTimeout(timer);
   }, [searchInput]);
 
-  // Sync wishlist to localStorage
+  // Sync wishlist to localStorage theo đúng tài khoản
   useEffect(() => {
-    safeSetStorage('animora_wishlist', wishlistedIds);
-  }, [wishlistedIds]);
+    if (loadedWishlistKeyRef.current !== wishlistKey) return;
+    safeSetStorage(wishlistKey, wishlistedIds);
+  }, [wishlistedIds, wishlistKey]);
 
   const gridSectionRef = useRef<HTMLDivElement>(null);
 
@@ -125,7 +148,8 @@ export const ShopPage = ({
   };
 
   const handleAddProduct = (product: Product, quantity = 1, customSpec?: string) => {
-    onAddToCart(product, quantity, customSpec);
+    const added = onAddToCart(product, quantity, customSpec);
+    if (added === false) return;
     setAddedIds((prev) => ({ ...prev, [product.id]: true }));
     window.setTimeout(() => {
       setAddedIds((prev) => ({ ...prev, [product.id]: false }));

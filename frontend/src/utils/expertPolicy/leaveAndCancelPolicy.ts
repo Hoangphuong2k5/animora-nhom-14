@@ -1,4 +1,5 @@
 import { getTodayLocalIso } from "@/utils/dateFormat";
+import { readLiveSystemSettings } from "@/utils/systemSettingsPolicy";
 import type {
   EmploymentType,
   ExpertAppointment,
@@ -46,16 +47,19 @@ export function computeCancellationFee(
   isUnder3Hours: boolean;
   hoursBefore: number;
 } {
+  const livePolicies = readLiveSystemSettings().policies;
   const startMs = new Date(appt.startAt).getTime();
   const cancelMs = cancelledAtIso
     ? new Date(cancelledAtIso).getTime()
     : Date.now();
   const diffHours = (startMs - cancelMs) / (1000 * 60 * 60);
-  const isUnder3Hours = diffHours < 3;
+  const isUnder3Hours = diffHours < livePolicies.lateCancelThresholdHours;
 
   const isPrepaidPenalty = appt.paymentTiming === "prepaid" && isUnder3Hours;
-  const feePercentage = isPrepaidPenalty ? 30 : 0;
-  const feeVnd = isPrepaidPenalty ? Math.round((servicePrice * 30) / 100) : 0;
+  const feePercentage = isPrepaidPenalty ? livePolicies.lateCancelFeePct : 0;
+  const feeVnd = isPrepaidPenalty
+    ? Math.round((servicePrice * livePolicies.lateCancelFeePct) / 100)
+    : 0;
 
   return {
     feePercentage,
@@ -132,10 +136,50 @@ export function isDateInPastWeek(
   return dateIso < currentWeekMonday;
 }
 
+export const MIN_REGULAR_LEAVE_ADVANCE_DAYS = 2;
+
 /**
- * Quy tắc Nghỉ phép thường (Animora ver1.4.1 - Mục 7):
+ * Tính số ngày lịch chênh lệch giữa targetDateIso và referenceDate theo ngày địa phương (UTC+7).
+ */
+export function getCalendarDaysDiffIso(
+  targetDateIso: string,
+  referenceDate?: Date | string
+): number {
+  if (!targetDateIso || !/^\d{4}-\d{2}-\d{2}/.test(targetDateIso)) return -999;
+  const refIso = referenceDate
+    ? typeof referenceDate === "string"
+      ? referenceDate.slice(0, 10)
+      : getTodayLocalIso(referenceDate)
+    : getTodayLocalIso();
+  const [ty, tm, td] = targetDateIso.slice(0, 10).split("-").map(Number);
+  const [ry, rm, rd] = refIso.split("-").map(Number);
+  const tUtc = Date.UTC(ty, tm - 1, td);
+  const rUtc = Date.UTC(ry, rm - 1, rd);
+  return Math.round((tUtc - rUtc) / (1000 * 60 * 60 * 24));
+}
+
+/**
+ * Trả về ngày sớm nhất hợp lệ để BS/NVCS gửi đơn nghỉ phép thường (hôm nay + 2 ngày, giờ địa phương).
+ */
+export function getMinRegularLeaveDateIso(
+  referenceDate?: Date | string
+): string {
+  const leadDays = readLiveSystemSettings().policies.leavePlannedMinLeadDays;
+  const refIso = referenceDate
+    ? typeof referenceDate === "string"
+      ? referenceDate.slice(0, 10)
+      : getTodayLocalIso(referenceDate)
+    : getTodayLocalIso();
+  const [y, m, d] = refIso.split("-").map(Number);
+  const minDate = new Date(y, m - 1, d + leadDays);
+  return getTodayLocalIso(minDate);
+}
+
+/**
+ * Quy tắc Nghỉ phép thường (Animora v1.5 - Mục 5.1, BR-STF-01):
  * - Lịch làm việc Thứ 2 – Thứ 7 (Chủ Nhật nghỉ cố định, không cần xin nghỉ phép).
  * - Không thể tạo đơn nghỉ phép cho các tuần đã qua.
+ * - BS & NVCS bắt buộc gửi đơn trước tối thiểu 2 ngày (>= 2 ngày lịch theo giờ địa phương).
  * - Nếu ngày đó có lịch KHÁCH CHỌN ĐÍCH DANH (`isPreferredStaff === true`) -> chặn nghỉ phép thường (chỉ xử lý qua Nghỉ đột xuất).
  * - Nếu ngày đó chỉ có lịch HỆ THỐNG TỰ GÁN (`!isPreferredStaff`) -> vẫn cho phép gửi đơn nghỉ phép thường và trả về `reassignableAppointments` để Quản lý duyệt tự chuyển ca sang đồng nghiệp rảnh ít ca nhất.
  */
@@ -143,10 +187,12 @@ export function canRequestRegularLeaveOnDate(
   dateIso: string,
   appointments: ExpertAppointment[],
   expertId: string,
-  referenceDate?: Date | string
+  referenceDate?: Date | string,
+  options?: { skipAdvanceNoticeCheck?: boolean }
 ): {
   allowed: boolean;
   reason?: string;
+  isUnderAdvanceNotice?: boolean;
   conflictingAppointments: ExpertAppointment[];
   reassignableAppointments: ExpertAppointment[];
 } {
@@ -169,10 +215,27 @@ export function canRequestRegularLeaveOnDate(
     };
   }
 
+  const liveLeadDays = readLiveSystemSettings().policies.leavePlannedMinLeadDays;
+  if (!options?.skipAdvanceNoticeCheck) {
+    const diffDays = getCalendarDaysDiffIso(dateIso, referenceDate);
+    if (diffDays < liveLeadDays) {
+      const minIso = getMinRegularLeaveDateIso(referenceDate);
+      const [y, m, d] = minIso.split("-");
+      return {
+        allowed: false,
+        isUnderAdvanceNotice: true,
+        reason: `Đơn nghỉ phép thường của BS & NVCS bắt buộc gửi trước tối thiểu ${liveLeadDays} ngày (từ ${d}-${m}-${y} trở đi). Nếu có việc đột xuất, vui lòng gọi Quản lý xử lý theo quy trình Nghỉ đột xuất.`,
+        conflictingAppointments: [],
+        reassignableAppointments: [],
+      };
+    }
+  }
+
   const sameDayActive = appointments.filter(
     (a) =>
       a.expertId === expertId &&
       a.status !== "cancelled" &&
+      a.status !== "completed" &&
       a.startAt.startsWith(dateIso)
   );
 
@@ -182,7 +245,7 @@ export function canRequestRegularLeaveOnDate(
   if (preferredConflicts.length > 0) {
     return {
       allowed: false,
-      reason: `Ngày này đã có ${preferredConflicts.length} lịch hẹn khách chọn đích danh bạn. Theo nghiệp vụ ver1.4.1, không thể xin nghỉ phép thường — vui lòng liên hệ Quản lý theo quy trình Nghỉ đột xuất.`,
+      reason: `Ngày này đã có ${preferredConflicts.length} lịch hẹn khách chọn đích danh bạn (+10%). Theo quy định phòng khám, không thể xin nghỉ phép thường — vui lòng liên hệ Quản lý theo quy trình Nghỉ đột xuất.`,
       conflictingAppointments: preferredConflicts,
       reassignableAppointments: autoAssigned,
     };
@@ -215,6 +278,8 @@ export interface MonthlyLeaveQuotaSummary {
   month: string;
   maxDays: number;
   usedDays: number;
+  approvedDays: number;
+  pendingDays: number;
   remainingDays: number;
   absenceCount: number;
   rotationalDays: number;
@@ -226,9 +291,79 @@ export interface MonthlyLeaveQuotaSummary {
   warningMessage: string | null;
 }
 
+export interface StaffMonthlyAbsenceDetail {
+  id: string;
+  date: string;
+  leaveType: LeaveReasonType;
+  status: "approved" | "pending";
+  reason: string;
+  exceedsMonthlyLeaveLimit?: boolean;
+  adminNote?: string;
+}
+
+/**
+ * Lấy chi tiết từng ngày nghỉ (đã duyệt & đang chờ duyệt) trong tháng YYYY-MM
+ * khớp 100% với tổng `usedDays` của `evaluateMonthlyLeaveQuota`.
+ */
+export function getExpertMonthlyAbsenceDetails(
+  requests: ShiftRequest[],
+  shifts: ExpertShift[],
+  expertId: string,
+  targetMonthIso: string
+): StaffMonthlyAbsenceDetail[] {
+  const month = targetMonthIso.slice(0, 7);
+  const items: StaffMonthlyAbsenceDetail[] = [];
+  const seenReqDates = new Set<string>();
+
+  const activeReqs = requests
+    .filter(
+      (r) =>
+        r.expertId === expertId &&
+        r.kind === "leave" &&
+        r.status !== "rejected" &&
+        r.date.startsWith(month)
+    )
+    .sort((a, b) => a.date.localeCompare(b.date));
+
+  for (const r of activeReqs) {
+    seenReqDates.add(r.date);
+    items.push({
+      id: r.id,
+      date: r.date,
+      leaveType: r.leaveType ?? "unpaid",
+      status: r.status === "approved" ? "approved" : "pending",
+      reason: r.reason,
+      exceedsMonthlyLeaveLimit: r.exceedsMonthlyLeaveLimit,
+      adminNote: r.adminNote,
+    });
+  }
+
+  const rotShifts = shifts.filter(
+    (s) =>
+      s.expertId === expertId &&
+      s.shiftType === "rotational_off" &&
+      s.date.startsWith(month)
+  );
+  const addedRotDates = new Set<string>();
+  for (const s of rotShifts) {
+    if (seenReqDates.has(s.date) || addedRotDates.has(s.date)) continue;
+    addedRotDates.add(s.date);
+    items.push({
+      id: s.id,
+      date: s.date,
+      leaveType: "rotational",
+      status: "approved",
+      reason: "Nghỉ luân phiên định kỳ theo lịch",
+    });
+  }
+
+  return items.sort((a, b) => a.date.localeCompare(b.date));
+}
+
 /**
  * Tính quỹ ngày nghỉ trong tháng (tối đa 4 ngày/tháng, reset đầu tháng, không cộng dồn).
- * Tính tất cả: nghỉ luân phiên (rotational_off), nghỉ ốm, nghỉ không lương và nghỉ đột xuất.
+ * Khớp 100% công thức 4 nhóm v1.5:
+ * `rotationalDays + (sickDays + unpaidDays) + emergencyDays === usedDays === approvedDays + pendingDays`.
  */
 export function evaluateMonthlyLeaveQuota(
   requests: ShiftRequest[],
@@ -237,61 +372,47 @@ export function evaluateMonthlyLeaveQuota(
   targetDateIso: string
 ): MonthlyLeaveQuotaSummary {
   const month = targetDateIso.slice(0, 7);
-
-  const rotationalShifts = shifts.filter(
-    (s) =>
-      s.expertId === expertId &&
-      s.shiftType === "rotational_off" &&
-      s.date.startsWith(month)
+  const details = getExpertMonthlyAbsenceDetails(
+    requests,
+    shifts,
+    expertId,
+    month
   );
 
-  const activeLeaveReqs = requests.filter(
-    (r) =>
-      r.expertId === expertId &&
-      r.kind === "leave" &&
-      r.status !== "rejected" &&
-      r.date.startsWith(month)
-  );
-
-  const rotationalDates = new Set(rotationalShifts.map((s) => s.date));
-
-  let rotationalDays = rotationalDates.size;
+  let rotationalDays = 0;
   let sickDays = 0;
   let unpaidDays = 0;
   let emergencyDays = 0;
-  let extraLeaveCount = 0;
+  let approvedDays = 0;
+  let pendingDays = 0;
 
-  for (const req of activeLeaveReqs) {
-    if (req.leaveType === "sick") {
-      sickDays += 1;
-    } else if (req.leaveType === "unpaid") {
-      unpaidDays += 1;
-    } else if (req.leaveType === "emergency") {
-      emergencyDays += 1;
-    } else if (req.leaveType === "rotational") {
-      if (!rotationalDates.has(req.date)) {
-        rotationalDays += 1;
-        rotationalDates.add(req.date);
-      }
-      continue;
-    }
-    extraLeaveCount += 1;
+  for (const item of details) {
+    if (item.leaveType === "rotational") rotationalDays += 1;
+    else if (item.leaveType === "sick") sickDays += 1;
+    else if (item.leaveType === "emergency") emergencyDays += 1;
+    else unpaidDays += 1;
+
+    if (item.status === "approved") approvedDays += 1;
+    else pendingDays += 1;
   }
 
-  const usedDays = rotationalDays + extraLeaveCount;
-  const remainingDays = Math.max(0, MAX_MONTHLY_LEAVE_DAYS - usedDays);
-  const absenceCount = activeLeaveReqs.length + rotationalShifts.length;
-  const isAtOrOverLimit = usedDays >= MAX_MONTHLY_LEAVE_DAYS;
-  const exceedsOnNewRequest = usedDays + 1 > MAX_MONTHLY_LEAVE_DAYS;
+  const maxDays = readLiveSystemSettings().policies.leaveMonthlyQuotaDays;
+  const usedDays = details.length;
+  const remainingDays = Math.max(0, maxDays - usedDays);
+  const absenceCount = usedDays;
+  const isAtOrOverLimit = usedDays >= maxDays;
+  const exceedsOnNewRequest = usedDays + 1 > maxDays;
 
   const warningMessage = exceedsOnNewRequest
-    ? `Vượt hạn mức ${MAX_MONTHLY_LEAVE_DAYS} ngày nghỉ/tháng (${usedDays}/${MAX_MONTHLY_LEAVE_DAYS} ngày đã dùng) — đơn sẽ được gắn cờ "vượt hạn mức / nghỉ không lương" gửi Manager duyệt.`
+    ? `Vượt hạn mức ${maxDays} ngày nghỉ/tháng (${usedDays}/${maxDays} ngày đã dùng) — đơn sẽ được gắn cờ "Vượt hạn mức (Nghỉ không lương)" gửi Quản lý duyệt.`
     : null;
 
   return {
     month,
-    maxDays: MAX_MONTHLY_LEAVE_DAYS,
+    maxDays,
     usedDays,
+    approvedDays,
+    pendingDays,
     remainingDays,
     absenceCount,
     rotationalDays,

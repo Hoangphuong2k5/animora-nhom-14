@@ -13,6 +13,7 @@ import { useAnimoraPreferences } from '@/hooks/animora/useAnimoraPreferences';
 import { useAnimoraCart } from '@/hooks/animora/useAnimoraCart';
 import { useAnimoraAuth } from '@/hooks/animora/useAnimoraAuth';
 import { useAnimoraDomainData } from '@/hooks/animora/useAnimoraDomainData';
+import { usePendingAuthResume } from '@/hooks/animora/usePendingAuthResume';
 import { AuthMode, PageId } from '@/types/animora.type';
 
 export interface AppProps {
@@ -22,6 +23,7 @@ export interface AppProps {
 export default function App({ initialPage = 'home' }: AppProps) {
   const {
     activePage,
+    checkoutMode,
     returnPageAfterAuth,
     setReturnPageAfterAuth,
     bookingUrlState,
@@ -45,14 +47,15 @@ export default function App({ initialPage = 'home' }: AppProps) {
   const [preFilledService, setPreFilledService] = useState('');
   const [bookingTrigger] = useState(0);
 
-  const domain = useAnimoraDomainData({
+  const auth = useAnimoraAuth({
     lang,
     isStorageHydrated,
     addToast,
   });
 
-  const auth = useAnimoraAuth({
+  const domain = useAnimoraDomainData({
     lang,
+    currentUser: auth.currentUser,
     isStorageHydrated,
     addToast,
   });
@@ -69,17 +72,43 @@ export default function App({ initialPage = 'home' }: AppProps) {
     addToast,
   });
 
+  const {
+    handleGuardedNavigate,
+    handleGuardedOpenBookingPage,
+    handleGuardedOpenCart,
+    handleOpenAuthForProtectedPage,
+    handleOpenAuthFromNavbar,
+    resumeAfterOwnerAuth,
+  } = usePendingAuthResume({
+    lang,
+    activePage,
+    currentUser: auth.currentUser,
+    isStorageHydrated,
+    isAuthResolved: auth.isAuthResolved,
+    returnPageAfterAuth,
+    setReturnPageAfterAuth,
+    setPreFilledService,
+    setIsCartOpen,
+    handleNavigate,
+    handleNavigateCustomUrl,
+    handleOpenBookingPage,
+    handleMergeCartOnUserLogin: cartState.handleMergeCartOnUserLogin,
+    resumePendingAddToCart: cartState.resumePendingAddToCart,
+    resumePendingBuyNow: cartState.resumePendingBuyNow,
+    addToast,
+  });
+
   const handleLoginWithCartMerge = (user: NonNullable<typeof auth.currentUser>) => {
-    cartState.handleMergeCartOnUserLogin(user);
-    auth.handleLoginSuccess(user);
+    auth.handleLoginSuccess(user, { skipOwnerRedirect: true });
+    resumeAfterOwnerAuth(user);
   };
 
   const handleRegisterWithCartMerge = (
     newUser: NonNullable<typeof auth.currentUser>,
     deduplicate: boolean
   ) => {
-    cartState.handleMergeCartOnUserLogin(newUser);
-    auth.handleRegisterSuccess(newUser, deduplicate);
+    auth.handleRegisterSuccess(newUser, deduplicate, { skipOwnerRedirect: true });
+    resumeAfterOwnerAuth(newUser);
   };
 
   // Hydrate all persisted client data after mount (SSR-safe)
@@ -103,8 +132,11 @@ export default function App({ initialPage = 'home' }: AppProps) {
 
   const handleSelectService = (serviceName: string) => {
     setPreFilledService(serviceName);
-    handleOpenBookingPage(serviceName);
+    handleGuardedOpenBookingPage(serviceName);
   };
+
+  const effectiveCartOpen =
+    Boolean(auth.currentUser) && activePage !== 'checkout' && isCartOpen;
 
   const isAuthFullPage =
     activePage === 'login' ||
@@ -125,38 +157,44 @@ export default function App({ initialPage = 'home' }: AppProps) {
           darkMode={darkMode}
           onToggleDarkMode={toggleDarkMode}
           cartCount={cartState.totalCartCount}
-          onOpenCart={() => setIsCartOpen(true)}
+          onOpenCart={handleGuardedOpenCart}
           onOpenSearch={() => setIsSearchOpen(true)}
-          onOpenLogin={() => handleNavigate('login')}
-          onOpenRegister={() => handleNavigate('register')}
+          onOpenLogin={() => handleOpenAuthFromNavbar('login')}
+          onOpenRegister={() => handleOpenAuthFromNavbar('register')}
           onOpenAccount={() => handleNavigate('account')}
           onLogout={auth.handleUniversalLogout}
           currentUser={auth.currentUser}
           activePage={activePage}
           scrollSpyPage={scrollSpyPage}
-          onNavigate={handleNavigate}
+          onNavigate={handleGuardedNavigate}
+          onOpenBookingCode={(code) =>
+            handleNavigateCustomUrl(`/lich-hen/${encodeURIComponent(code)}`)
+          }
         />
       )}
 
       <main className="relative z-1">
         <AnimoraPageRenderer
           activePage={activePage}
+          checkoutMode={checkoutMode}
           lang={lang}
           darkMode={darkMode}
           onToggleDarkMode={toggleDarkMode}
           onToggleLang={toggleLanguage}
           addToast={addToast}
           isStorageHydrated={isStorageHydrated}
+          isAuthResolved={auth.isAuthResolved}
           bookingUrlState={bookingUrlState}
           myBookingsUrlState={myBookingsUrlState}
           preFilledService={preFilledService}
           setPreFilledService={setPreFilledService}
           bookingTrigger={bookingTrigger}
-          onNavigate={handleNavigate}
+          onNavigate={handleGuardedNavigate}
           onNavigateCustomUrl={handleNavigateCustomUrl}
-          onOpenBookingPage={handleOpenBookingPage}
+          onOpenBookingPage={handleGuardedOpenBookingPage}
+          onOpenAuthForProtectedPage={handleOpenAuthForProtectedPage}
           onSelectService={handleSelectService}
-          onOpenCartDrawer={() => setIsCartOpen(true)}
+          onOpenCartDrawer={handleGuardedOpenCart}
           pets={domain.pets}
           vaccinations={domain.vaccinations}
           products={domain.products}
@@ -167,6 +205,12 @@ export default function App({ initialPage = 'home' }: AppProps) {
           onAddPet={domain.handleAddPet}
           onDeletePet={domain.handleDeletePet}
           cart={cartState.cart}
+          selectedCartKeys={cartState.selectedCartKeys}
+          selectedCartItems={cartState.selectedCartItems}
+          buyNowItem={cartState.buyNowItem}
+          checkoutIntent={cartState.checkoutIntent}
+          buyNowCoupon={cartState.buyNowCoupon}
+          buyNowNote={cartState.buyNowNote}
           savedForLater={cartState.savedForLater}
           appliedCoupon={cartState.appliedCoupon}
           orderNote={cartState.orderNote}
@@ -174,9 +218,16 @@ export default function App({ initialPage = 'home' }: AppProps) {
           totalCartCount={cartState.totalCartCount}
           setAppliedCoupon={cartState.setAppliedCoupon}
           setOrderNote={cartState.setOrderNote}
+          setBuyNowCoupon={cartState.setBuyNowCoupon}
+          setBuyNowNote={cartState.setBuyNowNote}
           setCartRedirectNotice={cartState.setCartRedirectNotice}
           onAddToCart={cartState.handleAddToCart}
           onBuyNow={cartState.handleBuyNow}
+          onStartCartCheckout={cartState.handleStartCartCheckout}
+          onToggleCartItemSelection={cartState.handleToggleCartItemSelection}
+          onToggleSelectAllCart={cartState.handleToggleSelectAllCart}
+          onRemoveSelectedCartItems={cartState.handleRemoveSelectedCartItems}
+          onUpdateBuyNowQuantity={cartState.handleUpdateBuyNowQuantity}
           onUpdateCartQuantity={cartState.handleUpdateCartQuantity}
           onSetCartQuantity={cartState.handleSetCartQuantity}
           onChangeCartItemSpec={cartState.handleChangeCartItemSpec}
@@ -189,7 +240,6 @@ export default function App({ initialPage = 'home' }: AppProps) {
           onCompleteOrder={cartState.handleCompleteOrder}
           currentUser={auth.currentUser}
           registeredUsers={auth.registeredUsers}
-          returnPageAfterAuth={returnPageAfterAuth}
           setReturnPageAfterAuth={setReturnPageAfterAuth}
           onAuthLoginSuccess={handleLoginWithCartMerge}
           onAuthRegisterSuccess={(newUser) =>
@@ -207,30 +257,36 @@ export default function App({ initialPage = 'home' }: AppProps) {
         <Footer
           lang={lang}
           darkMode={darkMode}
-          onNavigate={handleNavigate}
+          onNavigate={handleGuardedNavigate}
           onShowToast={addToast}
         />
       )}
 
-      <CartDrawer
-        lang={lang}
-        isOpen={isCartOpen}
-        onClose={() => setIsCartOpen(false)}
-        cart={cartState.cart}
-        products={domain.products}
-        onUpdateQuantity={cartState.handleUpdateCartQuantity}
-        onRemoveItemWithUndo={cartState.handleRemoveItemWithUndo}
-        onAddToCart={cartState.handleAddToCart}
-        onNavigateUrl={handleNavigateCustomUrl}
-        onContinueShopping={() => handleNavigate('shop')}
-      />
+      {auth.currentUser && activePage !== 'checkout' && (
+        <CartDrawer
+          lang={lang}
+          isOpen={effectiveCartOpen}
+          onClose={() => setIsCartOpen(false)}
+          cart={cartState.cart}
+          selectedCartKeys={cartState.selectedCartKeys}
+          products={domain.products}
+          onToggleSelectItem={cartState.handleToggleCartItemSelection}
+          onToggleSelectAll={cartState.handleToggleSelectAllCart}
+          onUpdateQuantity={cartState.handleUpdateCartQuantity}
+          onRemoveItemWithUndo={cartState.handleRemoveItemWithUndo}
+          onAddToCart={cartState.handleAddToCart}
+          onProceedToCheckout={cartState.handleStartCartCheckout}
+          onNavigateUrl={handleNavigateCustomUrl}
+          onContinueShopping={() => handleGuardedNavigate('shop')}
+        />
+      )}
 
       <SearchModal
         lang={lang}
         isOpen={isSearchOpen}
         onClose={() => setIsSearchOpen(false)}
         products={domain.products}
-        onNavigate={handleNavigate}
+        onNavigate={handleGuardedNavigate}
       />
 
       <LoginModal
@@ -251,7 +307,7 @@ export default function App({ initialPage = 'home' }: AppProps) {
         }
       />
 
-      {!isAuthFullPage && (
+      {!isAuthFullPage && auth.currentUser?.role === 'owner' && (
         <AiPetCareChatWidget
           lang={lang}
           onNavigateUrl={handleNavigateCustomUrl}

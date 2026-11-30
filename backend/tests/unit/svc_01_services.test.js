@@ -1,6 +1,8 @@
 import { jest, describe, test, expect, beforeEach } from '@jest/globals';
 import serviceRepository from '../../src/repositories/service.repository.js';
 import * as serviceService from '../../src/services/service.service.js';
+import { authorizeRoles } from '../../src/middlewares/role.middleware.js';
+import { ROLES } from '../../src/utils/constants.js';
 import ApiError from '../../src/utils/ApiError.js';
 
 describe('[SVC-01] Unit Tests - Quản lý danh mục dịch vụ (Service Management)', () => {
@@ -250,6 +252,32 @@ describe('[SVC-01] Unit Tests - Quản lý danh mục dịch vụ (Service Manag
 
       expect(spyDelete).toHaveBeenCalledWith(3);
       expect(result).toEqual({ deleted: true, serviceId: 3 });
+    });
+  });
+
+  describe('RBAC v1.5 — authorizeRoles(ROLES.ADMIN) cho thao tác ghi dịch vụ', () => {
+    const adminOnlyMiddleware = authorizeRoles(ROLES.ADMIN);
+
+    test('TC-15: Chặn Quản lý (QL / manager) tạo/sửa/bật-tắt/xóa dịch vụ với 403 FORBIDDEN', () => {
+      const next = jest.fn();
+      for (const managerRole of ['QL', 'manager']) {
+        const req = { user: { id: 5, role: managerRole, role_code: 'QL' } };
+        expect(() => adminOnlyMiddleware(req, {}, next)).toThrow(ApiError);
+        try {
+          adminOnlyMiddleware(req, {}, next);
+        } catch (err) {
+          expect(err.statusCode).toBe(403);
+          expect(err.errorCode).toBe('FORBIDDEN');
+        }
+      }
+      expect(next).not.toHaveBeenCalled();
+    });
+
+    test('TC-16: Cho phép Admin (AD / admin) thực hiện thao tác cấu hình danh mục & bảng giá dịch vụ', () => {
+      const next = jest.fn();
+      const req = { user: { id: 1, role: 'admin', role_code: 'AD' } };
+      adminOnlyMiddleware(req, {}, next);
+      expect(next).toHaveBeenCalledTimes(1);
     });
   });
 });

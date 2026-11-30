@@ -1,16 +1,19 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowRightLeft,
+  Calendar,
   FileSpreadsheet,
   FileText,
   History,
-  Printer,
+  RefreshCw,
+  Search,
+  Wallet,
+  X,
 } from "lucide-react";
-import { toast } from "sonner";
 import { safeGetStorage } from "@/utils/cartLogic";
-import { formatDateTimeDdMmYyyy } from "@/utils/dateFormat";
+import { formatDateDdMmYyyy, getTodayLocalIso } from "@/utils/dateFormat";
 import {
   INITIAL_RECEPTIONIST_AUDIT_LOGS,
   type ManualRefundCompensationEntry,
@@ -19,237 +22,417 @@ import {
   type ReceptionistAuditLogEntry,
   type ServiceInvoiceRecord,
 } from "@/data/receptionistOpsData";
+import {
+  isIsoOnLocalDate,
+  isPrescriptionInvoice,
+} from "@/components/receptionist/audit/auditHelpers";
+import { InvoiceListPanel } from "@/components/receptionist/audit/InvoiceListPanel";
+import { ManualLedgerPanel } from "@/components/receptionist/audit/ManualLedgerPanel";
+import { AuditLogPanel } from "@/components/receptionist/audit/AuditLogPanel";
+
+type ActiveTab = "invoices" | "ledgers" | "audit";
+type DateScope = "all" | "today";
 
 export default function ReceptionistAuditAndInvoicesPage() {
-  const [tab, setTab] = useState<"audit" | "invoices" | "ledgers">("audit");
+  const todayIso = useMemo(() => getTodayLocalIso(), []);
+  const [tab, setTab] = useState<ActiveTab>("invoices");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [dateScope, setDateScope] = useState<DateScope>("all");
+
   const [auditLogs, setAuditLogs] = useState<ReceptionistAuditLogEntry[]>(
     INITIAL_RECEPTIONIST_AUDIT_LOGS
   );
   const [invoices, setInvoices] = useState<ServiceInvoiceRecord[]>([]);
   const [ledgers, setLedgers] = useState<ManualRefundCompensationEntry[]>([]);
 
-  useEffect(() => {
-    const load = () => {
-      setAuditLogs(
-        safeGetStorage<ReceptionistAuditLogEntry[]>(
-          RECEPTIONIST_STORAGE_KEYS.auditLogs,
-          INITIAL_RECEPTIONIST_AUDIT_LOGS
-        )
-      );
-      setInvoices(
-        safeGetStorage<ServiceInvoiceRecord[]>(
-          RECEPTIONIST_STORAGE_KEYS.invoices,
-          []
-        )
-      );
-      setLedgers(
-        safeGetStorage<ManualRefundCompensationEntry[]>(
-          RECEPTIONIST_STORAGE_KEYS.manualLedgers,
-          []
-        )
-      );
-    };
-
-    load();
-    window.addEventListener(RECEPTIONIST_SYNC_EVENT, load);
-    return () => window.removeEventListener(RECEPTIONIST_SYNC_EVENT, load);
+  const loadData = useCallback(() => {
+    setAuditLogs(
+      safeGetStorage<ReceptionistAuditLogEntry[]>(
+        RECEPTIONIST_STORAGE_KEYS.auditLogs,
+        INITIAL_RECEPTIONIST_AUDIT_LOGS
+      )
+    );
+    setInvoices(
+      safeGetStorage<ServiceInvoiceRecord[]>(
+        RECEPTIONIST_STORAGE_KEYS.invoices,
+        []
+      )
+    );
+    setLedgers(
+      safeGetStorage<ManualRefundCompensationEntry[]>(
+        RECEPTIONIST_STORAGE_KEYS.manualLedgers,
+        []
+      )
+    );
   }, []);
 
+  useEffect(() => {
+    loadData();
+    window.addEventListener(RECEPTIONIST_SYNC_EVENT, loadData);
+    window.addEventListener("storage", loadData);
+    return () => {
+      window.removeEventListener(RECEPTIONIST_SYNC_EVENT, loadData);
+      window.removeEventListener("storage", loadData);
+    };
+  }, [loadData]);
+
+  // KPI metrics
+  const kpi = useMemo(() => {
+    let totalInvoiceRevenue = 0;
+    let serviceInvoiceCount = 0;
+    let rxInvoiceCount = 0;
+    let invoicesToday = 0;
+    for (const inv of invoices) {
+      totalInvoiceRevenue += inv.finalAmount || 0;
+      if (isPrescriptionInvoice(inv)) rxInvoiceCount += 1;
+      else serviceInvoiceCount += 1;
+      if (isIsoOnLocalDate(inv.issuedAt, todayIso)) invoicesToday += 1;
+    }
+
+    let totalSurcharge = 0;
+    let totalRefund = 0;
+    for (const l of ledgers) {
+      if (l.kind === "surcharge") totalSurcharge += l.amount || 0;
+      else totalRefund += l.amount || 0;
+    }
+
+    const auditsToday = auditLogs.filter((log) =>
+      isIsoOnLocalDate(log.createdAt, todayIso)
+    ).length;
+
+    return {
+      totalInvoiceRevenue,
+      serviceInvoiceCount,
+      rxInvoiceCount,
+      invoicesToday,
+      totalSurcharge,
+      totalRefund,
+      auditsToday,
+    };
+  }, [invoices, ledgers, auditLogs, todayIso]);
+
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const hasGlobalFilter = Boolean(normalizedQuery || dateScope === "today");
+
+  const filteredInvoices = useMemo(() => {
+    return invoices.filter((inv) => {
+      if (dateScope === "today" && !isIsoOnLocalDate(inv.issuedAt, todayIso)) {
+        return false;
+      }
+      if (!normalizedQuery) return true;
+      const haystack = [
+        inv.invoiceCode,
+        inv.bookingCode,
+        inv.customerName,
+        inv.customerPhone,
+        inv.petName,
+        inv.serviceName,
+        inv.issuedBy,
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(normalizedQuery);
+    });
+  }, [invoices, dateScope, todayIso, normalizedQuery]);
+
+  const filteredLedgers = useMemo(() => {
+    return ledgers.filter((l) => {
+      if (dateScope === "today" && !isIsoOnLocalDate(l.createdAt, todayIso)) {
+        return false;
+      }
+      if (!normalizedQuery) return true;
+      const haystack = [
+        l.code,
+        l.bookingCode,
+        l.customerName,
+        l.customerPhone,
+        l.reason,
+        l.processedBy,
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(normalizedQuery);
+    });
+  }, [ledgers, dateScope, todayIso, normalizedQuery]);
+
+  const filteredAuditLogs = useMemo(() => {
+    return auditLogs.filter((log) => {
+      if (dateScope === "today" && !isIsoOnLocalDate(log.createdAt, todayIso)) {
+        return false;
+      }
+      if (!normalizedQuery) return true;
+      const haystack = [
+        log.actionLabel,
+        log.targetCode,
+        log.actorName,
+        log.customerName,
+        log.customerPhone,
+        log.beforeState,
+        log.afterState,
+        log.reason,
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(normalizedQuery);
+    });
+  }, [auditLogs, dateScope, todayIso, normalizedQuery]);
+
   return (
-    <div className="space-y-6 animate-fade-in pb-12">
-      <div>
-        <h1 className="text-2xl font-heading font-extrabold text-zinc-900 dark:text-foreground flex items-center gap-2.5">
-          <FileSpreadsheet className="w-6 h-6 text-[#6B1F2E] dark:text-[#FF7F6B]" />
-          <span>Hóa Đơn Dịch Vụ, Hoàn/Bù Tiền &amp; Nhật Ký Audit Lễ Tân</span>
-        </h1>
-        <p className="text-xs text-zinc-500 mt-1">
-          Mọi thao tác của Lễ tân (đặt giúp, check-in, dời 30p, hoàn tác không đến, điều chỉnh giá
-          theo cân nặng, thu và hoàn/bù tiền) đều ghi rõ Ai làm, Lúc nào, Trước và Sau thay đổi.
-        </p>
+    <div className="space-y-5 animate-fade-in pb-12">
+      {/* Compact Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl sm:text-2xl font-heading font-extrabold text-zinc-900 dark:text-foreground flex items-center gap-2.5">
+            <FileSpreadsheet className="w-6 h-6 text-[#6B1F2E] dark:text-[#FF7F6B]" />
+            <span>Hóa Đơn, Thu Chi Quầy &amp; Nhật Ký</span>
+          </h1>
+          <p className="text-xs sm:text-sm text-zinc-500 dark:text-muted-foreground mt-0.5">
+            Tra cứu &amp; in lại hóa đơn, đối chiếu hoàn/thu bù tiền mặt và theo
+            dõi nhật ký thao tác tại quầy.
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2 self-start sm:self-auto">
+          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white dark:bg-card border border-zinc-200/80 dark:border-border text-xs font-semibold text-zinc-600 dark:text-zinc-300">
+            <Calendar className="w-3.5 h-3.5 text-[#6B1F2E] dark:text-[#FF7F6B]" />
+            Hôm nay: {formatDateDdMmYyyy(todayIso)}
+          </span>
+          <button
+            type="button"
+            onClick={loadData}
+            title="Làm mới dữ liệu"
+            className="p-2 rounded-xl bg-white dark:bg-card border border-zinc-200/80 dark:border-border hover:bg-zinc-100 dark:hover:bg-muted text-zinc-600 dark:text-zinc-300 cursor-pointer transition-colors"
+          >
+            <RefreshCw className="w-4 h-4" />
+          </button>
+        </div>
       </div>
 
-      <div className="inline-flex flex-wrap items-center gap-1.5 bg-white dark:bg-card border border-zinc-200/80 dark:border-border p-1.5 rounded-2xl shadow-sm">
-        {[
-          {
-            id: "audit" as const,
-            label: `Audit Log Lễ tân (${auditLogs.length})`,
-            icon: History,
-          },
-          {
-            id: "invoices" as const,
-            label: `Hóa đơn đã xuất (${invoices.length})`,
-            icon: FileText,
-          },
-          {
-            id: "ledgers" as const,
-            label: `Phiếu Hoàn / Bù tiền thủ công (${ledgers.length})`,
-            icon: ArrowRightLeft,
-          },
-        ].map((item) => {
-          const Icon = item.icon;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setTab(item.id)}
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-all cursor-pointer ${
-                tab === item.id
-                  ? "bg-[#6B1F2E] text-white dark:bg-[#FF7F6B] dark:text-zinc-950 shadow-sm"
-                  : "text-zinc-600 dark:text-muted-foreground hover:bg-zinc-100 dark:hover:bg-muted"
-              }`}
-            >
-              <Icon className="w-3.5 h-3.5" />
-              <span>{item.label}</span>
-            </button>
-          );
-        })}
+      {/* 4 Interactive KPI Summary Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <button
+          type="button"
+          onClick={() => setTab("invoices")}
+          className={`text-left p-4 rounded-2xl bg-white dark:bg-card border transition-all cursor-pointer shadow-xs ${
+            tab === "invoices"
+              ? "border-[#6B1F2E] dark:border-[#FF7F6B] ring-2 ring-[#6B1F2E]/10 dark:ring-[#FF7F6B]/15"
+              : "border-zinc-200/80 dark:border-border hover:border-zinc-300"
+          }`}
+        >
+          <div className="flex items-center justify-between text-xs text-zinc-500">
+            <span className="font-semibold">Doanh thu đã xuất HĐ</span>
+            <Wallet className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+          </div>
+          <div className="text-xl font-extrabold text-emerald-600 dark:text-emerald-400 font-mono mt-1.5">
+            {kpi.totalInvoiceRevenue.toLocaleString("vi-VN")}đ
+          </div>
+          <p className="text-[11px] text-zinc-400 mt-1">
+            {kpi.serviceInvoiceCount} HĐ dịch vụ • {kpi.rxInvoiceCount} đơn
+            thuốc BS
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setTab("invoices")}
+          className={`text-left p-4 rounded-2xl bg-white dark:bg-card border transition-all cursor-pointer shadow-xs ${
+            tab === "invoices"
+              ? "border-zinc-300 dark:border-border"
+              : "border-zinc-200/80 dark:border-border hover:border-zinc-300"
+          }`}
+        >
+          <div className="flex items-center justify-between text-xs text-zinc-500">
+            <span className="font-semibold">Hóa đơn đã xuất</span>
+            <FileText className="w-4 h-4 text-[#6B1F2E] dark:text-[#FF7F6B]" />
+          </div>
+          <div className="text-xl font-extrabold text-zinc-900 dark:text-foreground mt-1.5">
+            {invoices.length}{" "}
+            <span className="text-xs font-semibold text-zinc-500">phiếu</span>
+          </div>
+          <p className="text-[11px] text-zinc-400 mt-1">
+            Phát sinh hôm nay: <strong>{kpi.invoicesToday}</strong> hóa đơn
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setTab("ledgers")}
+          className={`text-left p-4 rounded-2xl bg-white dark:bg-card border transition-all cursor-pointer shadow-xs ${
+            tab === "ledgers"
+              ? "border-[#6B1F2E] dark:border-[#FF7F6B] ring-2 ring-[#6B1F2E]/10 dark:ring-[#FF7F6B]/15"
+              : "border-zinc-200/80 dark:border-border hover:border-zinc-300"
+          }`}
+        >
+          <div className="flex items-center justify-between text-xs text-zinc-500">
+            <span className="font-semibold">Phiếu Hoàn / Thu bù</span>
+            <ArrowRightLeft className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+          </div>
+          <div className="text-xl font-extrabold text-zinc-900 dark:text-foreground mt-1.5">
+            {ledgers.length}{" "}
+            <span className="text-xs font-semibold text-zinc-500">phiếu</span>
+          </div>
+          <p className="text-[11px] text-zinc-400 mt-1 truncate">
+            <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
+              +{kpi.totalSurcharge.toLocaleString("vi-VN")}đ
+            </span>{" "}
+            •{" "}
+            <span className="text-rose-600 dark:text-rose-400 font-semibold">
+              -{kpi.totalRefund.toLocaleString("vi-VN")}đ
+            </span>
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setTab("audit")}
+          className={`text-left p-4 rounded-2xl bg-white dark:bg-card border transition-all cursor-pointer shadow-xs ${
+            tab === "audit"
+              ? "border-[#6B1F2E] dark:border-[#FF7F6B] ring-2 ring-[#6B1F2E]/10 dark:ring-[#FF7F6B]/15"
+              : "border-zinc-200/80 dark:border-border hover:border-zinc-300"
+          }`}
+        >
+          <div className="flex items-center justify-between text-xs text-zinc-500">
+            <span className="font-semibold">Nhật ký thao tác</span>
+            <History className="w-4 h-4 text-sky-600 dark:text-sky-400" />
+          </div>
+          <div className="text-xl font-extrabold text-zinc-900 dark:text-foreground mt-1.5">
+            {auditLogs.length}{" "}
+            <span className="text-xs font-semibold text-zinc-500">lượt</span>
+          </div>
+          <p className="text-[11px] text-zinc-400 mt-1">
+            Hôm nay: <strong>{kpi.auditsToday}</strong> thao tác được ghi nhận
+          </p>
+        </button>
       </div>
 
-      {tab === "audit" && (
-        <div className="space-y-2.5">
-          {auditLogs.map((log) => (
-            <div
-              key={log.id}
-              className="p-4 rounded-2xl border border-zinc-200/80 dark:border-border bg-white dark:bg-card shadow-sm space-y-2 text-xs"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <span className="px-2.5 py-0.5 rounded-full font-bold bg-[#6B1F2E]/10 text-[#6B1F2E] dark:bg-[#FF7F6B]/15 dark:text-[#FF7F6B]">
-                    {log.actionLabel}
+      {/* Main Unified Workspace Card */}
+      <div className="p-4 sm:p-5 rounded-3xl bg-white dark:bg-card border border-zinc-200/80 dark:border-border shadow-xs space-y-4">
+        {/* Top Navigation Tabs + Unified Search & Date Scope */}
+        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 pb-4 border-b border-zinc-100 dark:border-border">
+          <div className="inline-flex flex-wrap items-center gap-1 bg-zinc-100/80 dark:bg-muted/60 p-1 rounded-2xl w-fit">
+            {[
+              {
+                id: "invoices" as const,
+                label: "Hóa đơn đã xuất",
+                count: filteredInvoices.length,
+                icon: FileText,
+              },
+              {
+                id: "ledgers" as const,
+                label: "Hoàn / Bù tiền",
+                count: filteredLedgers.length,
+                icon: ArrowRightLeft,
+              },
+              {
+                id: "audit" as const,
+                label: "Nhật ký thao tác",
+                count: filteredAuditLogs.length,
+                icon: History,
+              },
+            ].map((item) => {
+              const Icon = item.icon;
+              const isActive = tab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setTab(item.id)}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-all cursor-pointer ${
+                    isActive
+                      ? "bg-[#6B1F2E] text-white dark:bg-[#FF7F6B] dark:text-zinc-950 shadow-sm"
+                      : "text-zinc-600 dark:text-muted-foreground hover:text-zinc-900 dark:hover:text-foreground"
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  <span>{item.label}</span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-extrabold ${
+                      isActive
+                        ? "bg-white/20 text-white dark:bg-zinc-950/15 dark:text-zinc-950"
+                        : "bg-zinc-200/80 dark:bg-background text-zinc-600 dark:text-zinc-300"
+                    }`}
+                  >
+                    {item.count}
                   </span>
-                  {log.targetCode && (
-                    <span className="font-mono font-bold text-zinc-700 dark:text-foreground">
-                      Mã: {log.targetCode}
-                    </span>
-                  )}
-                </div>
-                <span className="text-zinc-400">
-                  Người làm: <strong className="text-zinc-700 dark:text-foreground">{log.actorName}</strong> •{" "}
-                  {formatDateTimeDdMmYyyy(log.createdAt)}
-                </span>
-              </div>
+                </button>
+              );
+            })}
+          </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
-                <div className="p-2.5 rounded-xl bg-zinc-50 dark:bg-muted/50 border border-zinc-100 dark:border-border">
-                  <span className="text-[10px] uppercase font-bold text-zinc-400 block">
-                    Trước thay đổi:
-                  </span>
-                  <span className="font-medium text-zinc-700 dark:text-foreground/90">
-                    {log.beforeState}
-                  </span>
-                </div>
-                <div className="p-2.5 rounded-xl bg-emerald-500/5 border border-emerald-500/20">
-                  <span className="text-[10px] uppercase font-bold text-emerald-600 block">
-                    Sau thay đổi:
-                  </span>
-                  <span className="font-bold text-zinc-900 dark:text-foreground">
-                    {log.afterState}
-                  </span>
-                </div>
-              </div>
-
-              {log.reason && (
-                <div className="text-[11px] text-zinc-500">
-                  Lý do / Ghi chú: <strong>{log.reason}</strong>
-                </div>
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+            {/* Search Input */}
+            <div className="relative flex-1 sm:w-72">
+              <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Tìm mã DL/INV, tên khách, SĐT, lý do..."
+                className="w-full h-9 pl-9 pr-8 rounded-xl border border-zinc-200 dark:border-border bg-zinc-50/70 dark:bg-background text-xs font-medium placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-[#6B1F2E]/20 focus:border-[#6B1F2E]"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery("")}
+                  aria-label="Xóa từ khóa"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-600 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
               )}
             </div>
-          ))}
-        </div>
-      )}
 
-      {tab === "invoices" && (
-        <div className="space-y-3">
-          {invoices.length === 0 ? (
-            <div className="p-8 rounded-3xl border border-dashed text-center text-xs text-zinc-400">
-              Chưa có hóa đơn nào được xuất trong phiên này. Hãy bấm &quot;Đã thu &amp; Xuất HĐ&quot; ở
-              Bàn Quầy Tiếp Nhận.
-            </div>
-          ) : (
-            invoices.map((inv) => (
-              <div
-                key={inv.id}
-                className="p-4 rounded-2xl border border-zinc-200/80 dark:border-border bg-white dark:bg-card shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+            {/* Date Scope Toggle */}
+            <div className="inline-flex items-center p-1 rounded-xl bg-zinc-100/80 dark:bg-muted/60 text-xs font-bold shrink-0">
+              <button
+                type="button"
+                onClick={() => setDateScope("all")}
+                className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
+                  dateScope === "all"
+                    ? "bg-white dark:bg-card text-zinc-900 dark:text-foreground shadow-xs"
+                    : "text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200"
+                }`}
               >
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono font-extrabold text-[#6B1F2E] dark:text-[#FF7F6B]">
-                      {inv.invoiceCode}
-                    </span>
-                    <span className="text-zinc-400">• Đơn: {inv.bookingCode}</span>
-                  </div>
-                  <div className="font-bold">
-                    Khách: {inv.customerName} ({inv.customerPhone}) • Bé {inv.petName} (
-                    {inv.serviceName})
-                  </div>
-                  <div className="text-zinc-500">
-                    Thu ngân: {inv.issuedBy} • {formatDateTimeDdMmYyyy(inv.issuedAt)}
-                  </div>
-                </div>
-                <div className="flex items-center gap-3">
-                  <span className="text-sm font-extrabold text-emerald-600">
-                    {inv.finalAmount.toLocaleString("vi-VN")}đ
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      toast.success(`Đã gửi lệnh in hóa đơn ${inv.invoiceCode}!`)
-                    }
-                    className="px-3 py-1.5 rounded-xl bg-zinc-100 hover:bg-zinc-200 dark:bg-muted font-bold inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <Printer className="w-3.5 h-3.5" />
-                    <span>In lại</span>
-                  </button>
-                </div>
-              </div>
-            ))
-          )}
+                Tất cả ngày
+              </button>
+              <button
+                type="button"
+                onClick={() => setDateScope("today")}
+                className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
+                  dateScope === "today"
+                    ? "bg-white dark:bg-card text-zinc-900 dark:text-foreground shadow-xs"
+                    : "text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200"
+                }`}
+              >
+                Hôm nay
+              </button>
+            </div>
+          </div>
         </div>
-      )}
 
-      {tab === "ledgers" && (
-        <div className="space-y-3">
-          {ledgers.length === 0 ? (
-            <div className="p-8 rounded-3xl border border-dashed text-center text-xs text-zinc-400">
-              Chưa có phiếu hoàn hoặc thu bù tiền thủ công nào.
-            </div>
-          ) : (
-            ledgers.map((l) => (
-              <div
-                key={l.id}
-                className="p-4 rounded-2xl border border-zinc-200/80 dark:border-border bg-white dark:bg-card shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
-              >
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono font-bold">{l.code}</span>
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                        l.kind === "refund"
-                          ? "bg-rose-500/10 text-rose-600"
-                          : "bg-emerald-500/10 text-emerald-600"
-                      }`}
-                    >
-                      {l.kind === "refund" ? "Hoàn tiền cho khách" : "Thu bù chênh lệch"}
-                    </span>
-                    <span className="text-zinc-400">• Kênh: {l.method.toUpperCase()}</span>
-                  </div>
-                  <div className="font-bold">
-                    Khách: {l.customerName} ({l.customerPhone}) • Đơn: {l.bookingCode}
-                  </div>
-                  <div className="text-zinc-500">
-                    Lý do: <strong>{l.reason}</strong> • Người làm: {l.processedBy}
-                  </div>
-                </div>
-                <div className="text-sm font-extrabold">
-                  {l.kind === "refund" ? "-" : "+"}
-                  {l.amount.toLocaleString("vi-VN")}đ
-                </div>
-              </div>
-            ))
-          )}
-        </div>
-      )}
+        {/* Active Tab Content */}
+        {tab === "invoices" && (
+          <InvoiceListPanel
+            invoices={filteredInvoices}
+            hasGlobalFilter={hasGlobalFilter}
+          />
+        )}
+        {tab === "ledgers" && (
+          <ManualLedgerPanel
+            ledgers={filteredLedgers}
+            hasGlobalFilter={hasGlobalFilter}
+          />
+        )}
+        {tab === "audit" && (
+          <AuditLogPanel
+            logs={filteredAuditLogs}
+            hasGlobalFilter={hasGlobalFilter}
+          />
+        )}
+      </div>
     </div>
   );
 }
-

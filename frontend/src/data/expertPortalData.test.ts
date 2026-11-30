@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   computeCancellationFee,
+  getInitialExpertStore,
   getScopedPets,
   getScopedOwners,
   SEED_APPOINTMENTS,
@@ -81,5 +82,69 @@ describe("Expert Portal Business Logic Tests", () => {
     scopedOwners.forEach((owner) => {
       assert.ok(spaOwnerIds.has(owner.id));
     });
+  });
+
+  it("isolates all 3 veterinarians completely with distinct schedules, records, prescriptions, and pet-owner pairs", () => {
+    const vetIds = ["exp-vet-01", "exp-vet-02", "exp-vet-03"] as const;
+    const seenPetIds = new Set<string>();
+    const seenOwnerIds = new Set<string>();
+
+    for (const vetId of vetIds) {
+      const store = getInitialExpertStore(vetId);
+      assert.strictEqual(store.profile.id, vetId);
+      assert.ok(store.appointments.length >= 5, `${vetId} must have own appointments`);
+      assert.ok(store.medicalRecords.length >= 1, `${vetId} must have own medical records`);
+      assert.ok(store.prescriptions.length >= 1, `${vetId} must have own prescriptions`);
+      assert.ok(store.reviews.length >= 2, `${vetId} must have own reviews`);
+      assert.ok(store.notifications.length >= 2, `${vetId} must have own notifications`);
+
+      // Mọi bản ghi trong store của BS phải thuộc chính BS đó
+      store.appointments.forEach((a) => assert.strictEqual(a.expertId, vetId));
+      store.medicalRecords.forEach((m) => assert.strictEqual(m.expertId, vetId));
+      store.prescriptions.forEach((p) => assert.strictEqual(p.expertId, vetId));
+
+      const scopedPets = getScopedPets(
+        vetId,
+        store.appointments,
+        SEED_PETS,
+        store.medicalRecords,
+        store.prescriptions
+      );
+      const scopedOwners = getScopedOwners(
+        vetId,
+        store.appointments,
+        SEED_OWNERS,
+        scopedPets
+      );
+
+      assert.ok(scopedPets.length >= 3, `${vetId} must have dedicated pets`);
+      assert.ok(scopedOwners.length >= 2, `${vetId} must have dedicated owners`);
+
+      const scopedPetIdSet = new Set(scopedPets.map((p) => p.id));
+      const scopedOwnerIdSet = new Set(scopedOwners.map((o) => o.id));
+
+      // Mọi healthEntries & weightLogs của BS chỉ thuộc các thú cưng của chính BS đó (không rò rỉ từ BS khác)
+      store.healthEntries.forEach((h) => assert.ok(scopedPetIdSet.has(h.petId)));
+      store.weightLogs.forEach((w) => assert.ok(scopedPetIdSet.has(w.petId)));
+
+      // Mọi thú cưng đều gắn chặt với 1 chủ nuôi tồn tại trong scopedOwners và không trùng chéo giữa 3 BS seed
+      scopedPets.forEach((pet) => {
+        assert.ok(scopedOwnerIdSet.has(pet.ownerId), `Pet ${pet.id} missing owner ${pet.ownerId}`);
+        assert.strictEqual(seenPetIds.has(pet.id), false, `Pet ${pet.id} leaked across doctors`);
+        seenPetIds.add(pet.id);
+      });
+      scopedOwners.forEach((owner) => {
+        assert.strictEqual(seenOwnerIds.has(owner.id), false, `Owner ${owner.id} leaked across doctors`);
+        seenOwnerIds.add(owner.id);
+      });
+    }
+
+    // Tài khoản Bác sĩ tùy chỉnh mới phải khởi tạo store riêng biệt, không dùng chung dữ liệu của exp-vet-01
+    const customVetStore = getInitialExpertStore("exp-vet-custom-dr-minh");
+    assert.strictEqual(customVetStore.profile.id, "exp-vet-custom-dr-minh");
+    assert.strictEqual(customVetStore.appointments.length, 0);
+    assert.strictEqual(customVetStore.medicalRecords.length, 0);
+    assert.strictEqual(customVetStore.healthEntries.length, 0);
+    assert.strictEqual(customVetStore.weightLogs.length, 0);
   });
 });

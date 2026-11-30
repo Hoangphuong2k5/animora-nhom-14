@@ -1,8 +1,12 @@
 import React from 'react';
 import {
+  Activity,
   AlertCircle,
+  AlertTriangle,
   Check,
   CheckCircle2,
+  Clock,
+  MapPin,
   Sparkles,
   XCircle,
 } from 'lucide-react';
@@ -22,6 +26,81 @@ export const BookingStatusPill = ({
   const isVi = lang === 'vi';
 
   switch (status) {
+    case 'Giữ chỗ':
+      return (
+        <span
+          data-testid="booking-status-pill"
+          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold whitespace-nowrap border"
+          style={{
+            backgroundColor: '#FFF4E5',
+            color: '#9A4A06',
+            borderColor: '#FDBA74',
+          }}
+        >
+          <Clock className="w-3.5 h-3.5 shrink-0" />
+          <span>{isVi ? 'Giữ chỗ (10p)' : 'On Hold (10m)'}</span>
+        </span>
+      );
+    case 'Hết hạn giữ chỗ':
+      return (
+        <span
+          data-testid="booking-status-pill"
+          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold whitespace-nowrap border"
+          style={{
+            backgroundColor: darkMode ? '#374151' : '#F3F4F6',
+            color: darkMode ? '#D1D5DB' : '#4B5563',
+            borderColor: darkMode ? '#4B5563' : '#D1D5DB',
+          }}
+        >
+          <Clock className="w-3.5 h-3.5 shrink-0" />
+          <span>{isVi ? 'Hết hạn giữ chỗ' : 'Hold Expired'}</span>
+        </span>
+      );
+    case 'Đã đến':
+      return (
+        <span
+          data-testid="booking-status-pill"
+          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold whitespace-nowrap border"
+          style={{
+            backgroundColor: '#E0F2FE',
+            color: '#075985',
+            borderColor: '#7DD3FC',
+          }}
+        >
+          <MapPin className="w-3.5 h-3.5 shrink-0" />
+          <span>{isVi ? 'Đã đến' : 'Checked in'}</span>
+        </span>
+      );
+    case 'Đang làm':
+      return (
+        <span
+          data-testid="booking-status-pill"
+          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold whitespace-nowrap border"
+          style={{
+            backgroundColor: '#EDE9FE',
+            color: '#5B21B6',
+            borderColor: '#C4B5FD',
+          }}
+        >
+          <Activity className="w-3.5 h-3.5 shrink-0" />
+          <span>{isVi ? 'Đang làm' : 'In progress'}</span>
+        </span>
+      );
+    case 'Cần điều phối':
+      return (
+        <span
+          data-testid="booking-status-pill"
+          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold whitespace-nowrap border"
+          style={{
+            backgroundColor: '#FEF3C7',
+            color: '#92400E',
+            borderColor: '#F59E0B',
+          }}
+        >
+          <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+          <span>{isVi ? 'Cần điều phối' : 'Reassigning'}</span>
+        </span>
+      );
     case 'Mới':
       return (
         <span

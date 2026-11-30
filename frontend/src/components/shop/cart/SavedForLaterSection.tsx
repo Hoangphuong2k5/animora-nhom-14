@@ -1,5 +1,5 @@
 import React from 'react';
-import { Bookmark, ShoppingBag } from 'lucide-react';
+import { Bookmark, ShoppingBag, Trash2 } from 'lucide-react';
 import { CartItem, Language, Product } from '@/types';
 import {
   formatVnd,
@@ -31,7 +31,7 @@ export const SavedForLaterSection = ({
     <section
       data-testid="saved-for-later-section"
       aria-labelledby="saved-for-later-heading"
-      className="rounded-[24px] border p-5 sm:p-6 space-y-4"
+      className="rounded-[24px] border p-4 sm:p-6 space-y-4"
       style={{
         backgroundColor: 'var(--surface)',
         borderColor: 'var(--border)',
@@ -40,20 +40,37 @@ export const SavedForLaterSection = ({
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <Bookmark className="w-5 h-5" style={{ color: 'var(--primary)' }} />
+          <span
+            className="w-8 h-8 rounded-xl inline-flex items-center justify-center shrink-0"
+            style={{
+              backgroundColor:
+                'color-mix(in srgb, var(--primary) 10%, var(--surface))',
+              color: 'var(--primary)',
+            }}
+          >
+            <Bookmark className="w-4 h-4" />
+          </span>
           <h2
             id="saved-for-later-heading"
-            className="font-heading text-xl font-bold"
+            className="font-heading text-lg font-extrabold"
             style={{ color: 'var(--primary)' }}
           >
-            {lang === 'vi'
-              ? `Đã lưu để mua sau (${savedForLater.length})`
-              : `Saved for later (${savedForLater.length})`}
+            {lang === 'vi' ? 'Đã lưu để mua sau' : 'Saved for later'}
           </h2>
+          <span
+            className="px-2 py-0.5 rounded-full text-xs font-extrabold border"
+            style={{
+              backgroundColor: 'var(--bg)',
+              borderColor: 'var(--border)',
+              color: 'var(--text-muted)',
+            }}
+          >
+            {savedForLater.length}
+          </span>
         </div>
       </div>
 
-      <div className="divide-y" style={{ borderColor: 'var(--border)' }}>
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
         {savedForLater.map((item) => {
           const catalogProd =
             products.find((p) => p.id === item.productId) || item.product;
@@ -75,15 +92,23 @@ export const SavedForLaterSection = ({
             <div
               key={itemKey}
               data-testid={`saved-item-${item.productId}`}
-              className="py-4 first:pt-1 last:pb-1 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+              className="p-3.5 rounded-2xl border flex flex-col justify-between gap-3 transition-colors"
+              style={{
+                backgroundColor: 'var(--bg)',
+                borderColor: 'var(--border)',
+              }}
             >
-              <div className="flex items-center gap-3.5 min-w-0">
+              <div className="flex items-start gap-3 min-w-0">
                 <a
                   href={`/cua-hang/${productSlug}`}
                   onClick={(e) =>
-                    handleSpaLinkClick(e, `/cua-hang/${productSlug}`, onNavigateUrl)
+                    handleSpaLinkClick(
+                      e,
+                      `/cua-hang/${productSlug}`,
+                      onNavigateUrl
+                    )
                   }
-                  className="w-18 h-18 rounded-2xl border p-2 shrink-0 flex items-center justify-center focus-visible:outline-2 focus-visible:outline-[#FF7F6B]"
+                  className="w-16 h-16 rounded-xl border p-1.5 shrink-0 flex items-center justify-center focus-visible:outline-2 focus-visible:outline-[#FF7F6B]"
                   style={{
                     backgroundColor: '#FFFFFF',
                     borderColor: 'var(--border)',
@@ -97,25 +122,30 @@ export const SavedForLaterSection = ({
                     className="w-full h-full object-contain"
                   />
                 </a>
-                <div className="min-w-0 space-y-1">
+
+                <div className="min-w-0 space-y-0.5">
                   <a
                     href={`/cua-hang/${productSlug}`}
                     onClick={(e) =>
-                      handleSpaLinkClick(e, `/cua-hang/${productSlug}`, onNavigateUrl)
+                      handleSpaLinkClick(
+                        e,
+                        `/cua-hang/${productSlug}`,
+                        onNavigateUrl
+                      )
                     }
-                    className="font-heading text-base font-bold line-clamp-2 hover:underline focus-visible:outline-2 focus-visible:outline-[#FF7F6B] rounded-sm"
+                    className="font-heading text-sm font-bold leading-snug line-clamp-2 hover:underline focus-visible:outline-2 focus-visible:outline-[#FF7F6B] rounded-sm block"
                     style={{ color: 'var(--text)' }}
                   >
                     {displayName}
                   </a>
                   <p
-                    className="text-xs font-semibold"
+                    className="text-[11px] font-semibold truncate"
                     style={{ color: 'var(--text-muted)' }}
                   >
                     {resolved.displaySpec}
                   </p>
                   <p
-                    className="text-sm font-extrabold"
+                    className="text-sm font-extrabold pt-0.5 tabular-nums"
                     style={{ color: 'var(--primary)' }}
                   >
                     {formatVnd(resolved.unitPrice)}
@@ -123,17 +153,23 @@ export const SavedForLaterSection = ({
                 </div>
               </div>
 
-              <div className="flex items-center gap-2.5 shrink-0">
+              <div className="flex items-center gap-2 pt-1">
                 <button
                   type="button"
                   disabled={isOutOfStock}
                   data-testid={`move-to-cart-${item.productId}`}
                   onClick={() => onMoveSavedToCart(item)}
-                  className="btn-secondary min-h-[44px] px-4 py-2 rounded-full text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-[#FF7F6B] cursor-pointer"
+                  className="btn-secondary flex-1 h-9 px-3 rounded-full text-xs font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-[#FF7F6B] cursor-pointer"
                 >
-                  <ShoppingBag className="w-4 h-4" />
+                  <ShoppingBag className="w-3.5 h-3.5 shrink-0" />
                   <span>
-                    {lang === 'vi' ? 'Chuyển vào giỏ' : 'Move to cart'}
+                    {isOutOfStock
+                      ? lang === 'vi'
+                        ? 'Hết hàng'
+                        : 'Out of stock'
+                      : lang === 'vi'
+                      ? 'Chuyển vào giỏ'
+                      : 'Move to cart'}
                   </span>
                 </button>
                 <button
@@ -144,10 +180,14 @@ export const SavedForLaterSection = ({
                       ? `Xóa ${displayName} khỏi danh sách đã lưu`
                       : `Remove ${displayName} from saved list`
                   }
-                  className="min-h-[44px] px-3 py-2 rounded-full text-xs font-bold transition-colors hover:bg-[var(--surface-2)] focus-visible:outline-2 focus-visible:outline-[#FF7F6B] cursor-pointer"
-                  style={{ color: 'var(--text-muted)' }}
+                  className="w-9 h-9 rounded-full border inline-flex items-center justify-center shrink-0 transition-colors hover:bg-[var(--surface-2)] focus-visible:outline-2 focus-visible:outline-[#FF7F6B] cursor-pointer"
+                  style={{
+                    borderColor: 'var(--border)',
+                    backgroundColor: 'var(--surface)',
+                    color: 'var(--text-muted)',
+                  }}
                 >
-                  {lang === 'vi' ? 'Xóa' : 'Remove'}
+                  <Trash2 className="w-3.5 h-3.5" />
                 </button>
               </div>
             </div>
@@ -157,4 +197,3 @@ export const SavedForLaterSection = ({
     </section>
   );
 };
-

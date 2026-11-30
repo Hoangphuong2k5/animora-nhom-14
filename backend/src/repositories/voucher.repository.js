@@ -1,10 +1,7 @@
+// Author: ToanNgoDev & Animora Team (Group 14)
 import { AppDataSource } from '../config/data-source.js';
-import { VoucherEntity, VoucherUsageHistoryEntity } from '../entities/voucher.entity.js';
-import { CustomerProfileEntity } from '../entities/user.entity.js';
+import { CustomerEntity } from '../entities/user.entity.js';
 
-/**
- * VoucherRepository ánh xạ dbo.Vouchers, dbo.VoucherUsageHistory và dbo.Orders (AnimoraDB ver 1.5)
- */
 class VoucherRepository {
   constructor(dataSource = AppDataSource) {
     this.dataSource = dataSource;
@@ -15,157 +12,168 @@ class VoucherRepository {
   }
 
   async resolveCustomerByUserId(userId, manager = null) {
-    return await this.getRepo(CustomerProfileEntity, manager).findOne({
-      where: { UserID: Number(userId) },
-    });
+    const custRepo = this.getRepo(CustomerEntity, manager);
+    return await custRepo.findOne({ where: { user_id: Number(userId) } });
   }
 
-  async findAll({ search } = {}, manager = null) {
-    const qb = this.getRepo(VoucherEntity, manager)
-      .createQueryBuilder('v')
-      .orderBy('v.CreatedAt', 'DESC')
-      .addOrderBy('v.VoucherID', 'DESC');
+  async findAll({ search = '', scope = null } = {}, manager = null) {
+    const runner = manager || this.dataSource;
+    const whereClauses = ['v.is_active = 1'];
+    const params = [];
+    let idx = 0;
 
     if (search && String(search).trim()) {
-      const kw = `%${String(search).trim().toLowerCase()}%`;
-      qb.where('(LOWER(v.VoucherCode) LIKE :kw OR LOWER(v.VoucherName) LIKE :kw)', { kw });
+      whereClauses.push(`(LOWER(v.voucher_code) LIKE @${idx} OR LOWER(v.voucher_name) LIKE @${idx})`);
+      params.push(`%${String(search).trim().toLowerCase()}%`);
+      idx++;
     }
 
-    return await qb.getMany();
+    if (scope && String(scope).trim()) {
+      whereClauses.push(`(v.voucher_scope = @${idx} OR v.voucher_scope = N'ALL')`);
+      params.push(String(scope).trim().toUpperCase());
+      idx++;
+    }
+
+    const sql = `
+      SELECT v.voucher_id, v.voucher_code, v.voucher_name, v.voucher_scope,
+             v.discount_type, v.discount_value, v.max_discount_amount, v.min_order_amount,
+             v.is_emergency_comp, v.usage_limit, v.used_count, v.start_at, v.end_at,
+             v.is_active, v.created_at
+      FROM dbo.vouchers v
+      WHERE ${whereClauses.join(' AND ')}
+      ORDER BY v.created_at DESC
+    `;
+
+    return await runner.query(sql, params);
   }
 
   async findById(voucherId, manager = null) {
-    return await this.getRepo(VoucherEntity, manager).findOne({
-      where: { VoucherID: Number(voucherId) },
-    });
+    const runner = manager || this.dataSource;
+    const rows = await runner.query(
+      `SELECT v.voucher_id, v.voucher_code, v.voucher_name, v.voucher_scope,
+              v.discount_type, v.discount_value, v.max_discount_amount, v.min_order_amount,
+              v.is_emergency_comp, v.usage_limit, v.used_count, v.start_at, v.end_at,
+              v.is_active, v.created_at
+       FROM dbo.vouchers v
+       WHERE v.voucher_id = @0`,
+      [Number(voucherId)]
+    );
+    return rows.length > 0 ? rows[0] : null;
   }
 
   async findByCode(code, manager = null) {
-    return await this.getRepo(VoucherEntity, manager).findOne({
-      where: { VoucherCode: String(code).trim().toUpperCase() },
-    });
+    const runner = manager || this.dataSource;
+    const rows = await runner.query(
+      `SELECT v.voucher_id, v.voucher_code, v.voucher_name, v.voucher_scope,
+              v.discount_type, v.discount_value, v.max_discount_amount, v.min_order_amount,
+              v.is_emergency_comp, v.usage_limit, v.used_count, v.start_at, v.end_at,
+              v.is_active, v.created_at
+       FROM dbo.vouchers v
+       WHERE UPPER(v.voucher_code) = @0`,
+      [String(code).trim().toUpperCase()]
+    );
+    return rows.length > 0 ? rows[0] : null;
+  }
+
+  async findUserVouchers(customerId, manager = null) {
+    const runner = manager || this.dataSource;
+    return await runner.query(
+      `SELECT uv.user_voucher_id, uv.customer_id, uv.voucher_id, uv.voucher_status, uv.saved_at,
+              v.voucher_code, v.voucher_name, v.voucher_scope, v.discount_type, v.discount_value,
+              v.max_discount_amount, v.min_order_amount, v.is_emergency_comp, v.usage_limit, v.used_count,
+              v.start_at, v.end_at, v.is_active
+       FROM dbo.user_vouchers uv
+       INNER JOIN dbo.vouchers v ON v.voucher_id = uv.voucher_id
+       WHERE uv.customer_id = @0
+       ORDER BY uv.saved_at DESC`,
+      [Number(customerId)]
+    );
+  }
+
+  async findUserVoucher(customerId, voucherId, manager = null) {
+    const runner = manager || this.dataSource;
+    const rows = await runner.query(
+      `SELECT uv.user_voucher_id, uv.customer_id, uv.voucher_id, uv.voucher_status, uv.saved_at
+       FROM dbo.user_vouchers uv
+       WHERE uv.customer_id = @0 AND uv.voucher_id = @1`,
+      [Number(customerId), Number(voucherId)]
+    );
+    return rows.length > 0 ? rows[0] : null;
+  }
+
+  async claimVoucher(customerId, voucherId, manager = null) {
+    const runner = manager || this.dataSource;
+    const rows = await runner.query(
+      `INSERT INTO dbo.user_vouchers (customer_id, voucher_id, voucher_status, saved_at)
+       OUTPUT INSERTED.user_voucher_id, INSERTED.customer_id, INSERTED.voucher_id, INSERTED.voucher_status, INSERTED.saved_at
+       VALUES (@0, @1, N'UNUSED', SYSDATETIME())`,
+      [Number(customerId), Number(voucherId)]
+    );
+    return rows[0];
   }
 
   async createVoucher(data, manager = null) {
-    const repo = this.getRepo(VoucherEntity, manager);
-    const entity = repo.create(data);
-    return await repo.save(entity);
+    const runner = manager || this.dataSource;
+    const insertSql = `
+      INSERT INTO dbo.vouchers (
+        voucher_code, voucher_name, voucher_scope, discount_type, discount_value,
+        max_discount_amount, min_order_amount, is_emergency_comp, usage_limit,
+        used_count, start_at, end_at, is_active, created_by_user_id, created_at
+      )
+      OUTPUT INSERTED.voucher_id
+      VALUES (@0, @1, @2, @3, @4, @5, @6, @7, @8, 0, @9, @10, @11, @12, SYSDATETIME())
+    `;
+    const rows = await runner.query(insertSql, [
+      String(data.code || data.voucher_code).toUpperCase(),
+      data.name || data.voucher_name,
+      data.voucher_scope || data.scope || 'ALL',
+      data.discount_type || data.discountType,
+      Number(data.discount_value ?? data.discountValue),
+      data.max_discount_amount !== undefined ? Number(data.max_discount_amount) : (data.maxDiscount !== undefined ? Number(data.maxDiscount) : null),
+      Number(data.min_order_amount ?? data.minOrderValue ?? 0),
+      data.is_emergency_comp ? 1 : 0,
+      data.usage_limit ? Number(data.usage_limit) : null,
+      data.start_at || data.startAt,
+      data.end_at || data.endAt,
+      data.is_active !== undefined ? (data.is_active ? 1 : 0) : 1,
+      Number(data.created_by_user_id || 1),
+    ]);
+    return await this.findById(rows[0]?.voucher_id, manager);
   }
 
   async updateVoucher(voucherId, patch, manager = null) {
-    const repo = this.getRepo(VoucherEntity, manager);
-    await repo.update({ VoucherID: Number(voucherId) }, patch);
+    const runner = manager || this.dataSource;
+    const setClauses = [];
+    const params = [Number(voucherId)];
+    let idx = 1;
+
+    if (patch.name || patch.voucher_name) {
+      setClauses.push(`voucher_name = @${idx}`);
+      params.push(patch.name || patch.voucher_name);
+      idx++;
+    }
+    if (patch.discount_value !== undefined || patch.discountValue !== undefined) {
+      setClauses.push(`discount_value = @${idx}`);
+      params.push(Number(patch.discount_value ?? patch.discountValue));
+      idx++;
+    }
+    if (patch.is_active !== undefined) {
+      setClauses.push(`is_active = @${idx}`);
+      params.push(patch.is_active ? 1 : 0);
+      idx++;
+    }
+
+    if (setClauses.length > 0) {
+      await runner.query(`UPDATE dbo.vouchers SET ${setClauses.join(', ')} WHERE voucher_id = @0`, params);
+    }
     return await this.findById(voucherId, manager);
   }
 
   async deleteVoucher(voucherId, manager = null) {
-    const repo = this.getRepo(VoucherEntity, manager);
-    return await repo.delete({ VoucherID: Number(voucherId) });
-  }
-
-  async hasOrderReference(voucherId, manager = null) {
     const runner = manager || this.dataSource;
-    const rows = await runner.query(
-      `SELECT TOP 1 1 AS HasRef
-       FROM dbo.Orders
-       WHERE VoucherID = @0
-       UNION ALL
-       SELECT TOP 1 1 AS HasRef
-       FROM dbo.VoucherUsageHistory
-       WHERE VoucherID = @0`,
-      [Number(voucherId)]
-    );
-    return Array.isArray(rows) && rows.length > 0;
-  }
-
-  async findActiveUsageByCustomer(voucherId, customerId, manager = null) {
-    return await this.getRepo(VoucherUsageHistoryEntity, manager).findOne({
-      where: {
-        VoucherID: Number(voucherId),
-        CustomerID: Number(customerId),
-        UsageStatus: 'Used',
-      },
-    });
-  }
-
-  async findUsageByOrderId(orderId, manager = null) {
-    return await this.getRepo(VoucherUsageHistoryEntity, manager).findOne({
-      where: { OrderID: Number(orderId) },
-    });
-  }
-
-  async findOrderById(orderId, manager = null) {
-    const runner = manager || this.dataSource;
-    const rows = await runner.query(
-      `SELECT OrderID, CustomerID, OrderCode, VoucherID, SubtotalAmount, DiscountAmount, ShippingFee, TotalAmount, OrderStatus
-       FROM dbo.Orders
-       WHERE OrderID = @0`,
-      [Number(orderId)]
-    );
-    return rows[0] || null;
-  }
-
-  async incrementUsedCountAtomically(voucherId, manager = null) {
-    const runner = manager || this.dataSource;
-    const rows = await runner.query(
-      `UPDATE dbo.Vouchers
-       SET UsedCount = UsedCount + 1
-       OUTPUT INSERTED.VoucherID, INSERTED.UsedCount
-       WHERE VoucherID = @0
-         AND IsActive = 1
-         AND (UsageLimit IS NULL OR UsedCount < UsageLimit)`,
-      [Number(voucherId)]
-    );
-    return Array.isArray(rows) && rows.length > 0;
-  }
-
-  async decrementUsedCount(voucherId, manager = null) {
-    const runner = manager || this.dataSource;
-    const rows = await runner.query(
-      `UPDATE dbo.Vouchers
-       SET UsedCount = CASE WHEN UsedCount > 0 THEN UsedCount - 1 ELSE 0 END
-       OUTPUT INSERTED.VoucherID, INSERTED.UsedCount
-       WHERE VoucherID = @0`,
-      [Number(voucherId)]
-    );
-    return Array.isArray(rows) && rows.length > 0;
-  }
-
-  async createUsageHistory(data, manager = null) {
-    const repo = this.getRepo(VoucherUsageHistoryEntity, manager);
-    return await repo.save(repo.create(data));
-  }
-
-  async markUsageReverted(historyId, manager = null) {
-    const repo = this.getRepo(VoucherUsageHistoryEntity, manager);
-    await repo.update(
-      { VoucherUsageHistoryID: Number(historyId) },
-      { UsageStatus: 'Reverted', RevertedAt: new Date() }
-    );
-    return await repo.findOne({
-      where: { VoucherUsageHistoryID: Number(historyId) },
-    });
-  }
-
-  async updateOrderVoucherTotals(
-    orderId,
-    { voucherId, discountAmount, totalAmount },
-    manager = null
-  ) {
-    const runner = manager || this.dataSource;
-    await runner.query(
-      `UPDATE dbo.Orders
-       SET VoucherID = @1,
-           DiscountAmount = @2,
-           TotalAmount = @3,
-           UpdatedAt = SYSDATETIME()
-       WHERE OrderID = @0`,
-      [Number(orderId), voucherId !== null ? Number(voucherId) : null, Number(discountAmount), Number(totalAmount)]
-    );
+    await runner.query(`UPDATE dbo.vouchers SET is_active = 0 WHERE voucher_id = @0`, [Number(voucherId)]);
+    return { deleted: true, voucher_id: Number(voucherId) };
   }
 }
 
-const defaultVoucherRepository = new VoucherRepository();
-export { defaultVoucherRepository, VoucherRepository };
-export default defaultVoucherRepository;
-
+export default new VoucherRepository();

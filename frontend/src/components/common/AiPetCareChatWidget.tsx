@@ -11,7 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import type { Language } from '@/types';
-import { CONTACT_INFO } from '@/constants/contact.constant';
+import { useLiveClinicSettings } from '@/hooks/portal/useLiveClinicSettings';
 import {
   Tooltip,
   TooltipContent,
@@ -45,6 +45,7 @@ export const AiPetCareChatWidget = ({
   lang,
   onNavigateUrl,
 }: AiPetCareChatWidgetProps) => {
+  const { clinic, phoneHref } = useLiveClinicSettings();
   const isVi = lang === 'vi';
   const [isOpen, setIsOpen] = useState(false);
   const [input, setInput] = useState('');
@@ -134,8 +135,8 @@ export const AiPetCareChatWidget = ({
                   <Sparkles className="w-3 h-3 shrink-0" />
                   <span className="truncate">
                     {isVi
-                      ? 'Khung Chat AI • Chờ kết nối Backend'
-                      : 'AI Shell • Pending Backend'}
+                      ? 'Hỗ trợ tư vấn chăm sóc 24/7'
+                      : '24/7 Pet Care Assistant'}
                   </span>
                 </div>
               </div>
@@ -278,12 +279,12 @@ export const AiPetCareChatWidget = ({
             <TooltipTrigger
               render={
                 <a
-                  href={CONTACT_INFO.phoneHref}
+                  href={phoneHref}
                   data-testid="floating-hotline-btn"
                   aria-label={
                     isVi
-                      ? `Gọi Hotline ${CONTACT_INFO.phoneDisplay}`
-                      : `Call Hotline ${CONTACT_INFO.phoneDisplay}`
+                      ? `Gọi Hotline ${clinic.hotline}`
+                      : `Call Hotline ${clinic.hotline}`
                   }
                   className="group relative w-14 h-14 rounded-full shadow-xl border flex items-center justify-center cursor-pointer transition-transform hover:scale-110 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FF7F6B]"
                   style={{
@@ -305,8 +306,8 @@ export const AiPetCareChatWidget = ({
             </TooltipTrigger>
             <TooltipContent side="left">
               {isVi
-                ? `Gọi ngay: ${CONTACT_INFO.phoneDisplay}`
-                : `Call now: ${CONTACT_INFO.phoneDisplay}`}
+                ? `Gọi ngay: ${clinic.hotline}`
+                : `Call now: ${clinic.hotline}`}
             </TooltipContent>
           </Tooltip>
         )}

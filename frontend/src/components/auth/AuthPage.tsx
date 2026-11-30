@@ -12,9 +12,11 @@ import { ANIMORA_LOGO_SRC } from './shared/authConstants';
 import { useAuthFlows } from './shared/useAuthFlows';
 import { useAccountManagement } from './shared/useAccountManagement';
 import { AuthFeedbackBanners } from './shared/AuthFeedbackBanners';
+import { PendingAuthActionBanner } from './shared/PendingAuthActionBanner';
 import { AuthModeContent } from './shared/AuthModeContent';
 import { AuthShowcasePanel } from './AuthShowcasePanel';
 import { TermsPrivacyDialog } from './TermsPrivacyDialog';
+import { clearPendingAuthAction } from '@/utils/pendingAuthAction';
 
 interface AuthPageProps {
   lang: Language;
@@ -131,19 +133,22 @@ export const AuthPage = ({
       }}
     >
       {/* LEFT COLUMN: Auth Form Container */}
-      <div className="w-full lg:w-[48%] xl:w-[45%] flex flex-col justify-between items-center px-6 sm:px-10 lg:px-12 py-5 sm:py-6 relative z-10 min-h-screen">
+      <div className="w-full lg:w-[48%] xl:w-[45%] flex flex-col justify-between items-center px-6 sm:px-10 lg:px-12 py-3 sm:py-4 relative z-10 min-h-screen">
         {/* Center Form Body */}
-        <div className="w-full max-w-[420px] mx-auto my-auto py-1">
+        <div className="w-full max-w-[420px] mx-auto my-auto py-0.5">
           {/* Brand Header */}
-          <div className="flex flex-col items-center text-center mb-4">
+          <div className="flex flex-col items-center text-center mb-2.5">
             <button
               type="button"
-              onClick={() => onNavigate('home')}
+              onClick={() => {
+                clearPendingAuthAction();
+                onNavigate('home');
+              }}
               title={lang === 'vi' ? 'Quay về Trang chủ Animora' : 'Back to Animora Home'}
-              className="group inline-flex items-center gap-2.5 mb-2.5 cursor-pointer focus:outline-none"
+              className="group inline-flex items-center gap-2 mb-1.5 cursor-pointer focus:outline-none"
             >
               <div
-                className="relative flex items-center justify-center w-10 h-10 rounded-full shadow-sm group-hover:scale-105 transition-transform overflow-hidden border-2"
+                className="relative flex items-center justify-center w-8 h-8 rounded-full shadow-sm group-hover:scale-105 transition-transform overflow-hidden border-2"
                 style={{
                   borderColor: 'var(--primary)',
                   backgroundColor: 'transparent',
@@ -157,7 +162,7 @@ export const AuthPage = ({
                   className="w-full h-full object-cover !filter-none"
                 />
               </div>
-              <span className="font-heading text-2xl font-extrabold tracking-tight text-[var(--primary)]">
+              <span className="font-heading text-xl font-extrabold tracking-tight text-[var(--primary)]">
                 Animora
               </span>
             </button>
@@ -267,36 +272,29 @@ export const AuthPage = ({
               <>
                 {mode === 'login' && (
                   <>
-                    <h1 className="font-heading text-[26px] sm:text-[30px] font-extrabold tracking-tight leading-tight mb-0.5 text-[var(--text)]">
+                    <h1 className="font-heading text-[22px] sm:text-[24px] font-extrabold tracking-tight leading-tight mb-0.5 text-[var(--text)]">
                       {lang === 'vi' ? 'Chào Mừng Trở Lại' : 'Welcome Back'}
                     </h1>
-                    <p className="text-[13.5px] font-medium text-[var(--text-muted)]">
+                    <p className="text-xs font-medium text-[var(--text-muted)]">
                       {lang === 'vi'
-                        ? 'Đăng nhập để nhận ưu đãi và quản lý chăm sóc thú cưng'
-                        : "Log in to access your pet's care dashboard"}
+                        ? 'Đăng nhập để đặt lịch và quản lý hồ sơ thú cưng'
+                        : "Log in to manage your pet's care dashboard"}
                     </p>
                   </>
                 )}
 
                 {mode === 'register' && (
-                  <>
-                    <h1 className="font-heading text-[26px] sm:text-[30px] font-extrabold tracking-tight leading-tight mb-0.5 text-[var(--text)]">
-                      {lang === 'vi' ? 'Tạo Tài Khoản Mới' : 'Create Account'}
-                    </h1>
-                    <p className="text-[13.5px] font-medium text-[var(--text-muted)]">
-                      {lang === 'vi'
-                        ? 'Đồng hành cùng Animora chăm sóc bé cưng hạnh phúc mỗi ngày'
-                        : 'Join the Animora pet care community today'}
-                    </p>
-                  </>
+                  <h1 className="font-heading text-[22px] sm:text-[24px] font-extrabold tracking-tight leading-tight text-[var(--text)]">
+                    {lang === 'vi' ? 'Tạo Tài Khoản Mới' : 'Create Account'}
+                  </h1>
                 )}
 
                 {mode === 'forgot-password' && (
                   <>
-                    <h1 className="font-heading text-[26px] sm:text-[30px] font-extrabold tracking-tight leading-tight mb-0.5 text-[var(--text)]">
+                    <h1 className="font-heading text-[22px] sm:text-[24px] font-extrabold tracking-tight leading-tight mb-0.5 text-[var(--text)]">
                       {t.forgotTitle}
                     </h1>
-                    <p className="text-[13.5px] font-medium text-[var(--text-muted)]">
+                    <p className="text-xs font-medium text-[var(--text-muted)]">
                       {t.forgotSubtitle}
                     </p>
                   </>
@@ -306,7 +304,7 @@ export const AuthPage = ({
                 {(mode === 'login' || mode === 'register') && (
                   <div
                     data-testid="auth-mode-tabs"
-                    className="w-full mt-3.5 p-1 rounded-2xl border grid grid-cols-2 gap-1"
+                    className="w-full mt-2.5 p-0.5 rounded-xl border grid grid-cols-2 gap-1"
                     style={{
                       backgroundColor: 'var(--bg)',
                       borderColor: 'var(--border)',
@@ -316,7 +314,7 @@ export const AuthPage = ({
                       type="button"
                       data-testid="auth-tab-login"
                       onClick={() => switchMode('login')}
-                      className="py-2 px-4 rounded-xl text-xs sm:text-sm font-extrabold transition-all cursor-pointer"
+                      className="py-1.5 px-3 rounded-[10px] text-xs font-extrabold transition-all cursor-pointer"
                       style={{
                         backgroundColor:
                           mode === 'login' ? 'var(--primary)' : 'transparent',
@@ -330,7 +328,7 @@ export const AuthPage = ({
                       type="button"
                       data-testid="auth-tab-register"
                       onClick={() => switchMode('register')}
-                      className="py-2 px-4 rounded-xl text-xs sm:text-sm font-extrabold transition-all cursor-pointer"
+                      className="py-1.5 px-3 rounded-[10px] text-xs font-extrabold transition-all cursor-pointer"
                       style={{
                         backgroundColor:
                           mode === 'register' ? 'var(--primary)' : 'transparent',
@@ -350,6 +348,7 @@ export const AuthPage = ({
 
           {!currentUser && (
             <>
+              <PendingAuthActionBanner lang={lang} mode={mode} />
               <AuthFeedbackBanners errorMsg={errorMsg} successBanner={successBanner} />
 
               <AuthModeContent
@@ -373,7 +372,7 @@ export const AuthPage = ({
           )}
         </div>
 
-        <div className="w-full max-w-[420px] text-center text-[11px] text-[var(--text-muted)] pt-4 pb-2">
+        <div className="w-full max-w-[420px] text-center text-[10.5px] text-[var(--text-muted)] pt-2 pb-0">
           © {new Date().getFullYear()} Animora Pet Care. All rights reserved.
         </div>
       </div>

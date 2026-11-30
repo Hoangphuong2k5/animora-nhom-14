@@ -144,6 +144,29 @@ test("3. Đếm violation trong 90 ngày, khóa trả sau khi đạt 2 lỗi và
   assert.equal(lockedState.isPostpaidLocked, true);
   assert.ok(lockedState.lockReasonMessage?.includes("khóa lựa chọn"));
 
+  // Sau khi đã chạm 2/2 và bị khóa Trả sau, không cộng dồn lên 3/2
+  const withExtraViolation: Booking[] = [
+    ...bookings,
+    {
+      id: "v3-after-lock",
+      code: "DL-V3",
+      service: "Khám tổng quát",
+      petType: "Chó",
+      date: "2026-11-11",
+      timeSlot: "09:00",
+      fullName: "Khách Vi Phạm",
+      phone,
+      paymentTiming: "postpaid",
+      status: "Không đến",
+      noShowMarkedAt: "2026-11-11T09:20:00.000Z",
+      createdAt: "2026-11-10T08:00:00.000Z",
+    },
+  ];
+  const cappedState = evaluateCustomerViolationStatus(phone, withExtraViolation, now);
+  assert.equal(cappedState.violationCount, 2);
+  assert.equal(cappedState.isPostpaidLocked, true);
+  assert.equal(cappedState.violatingBookings?.length, 2);
+
   // ver1.4.1 (🔴2): Đơn online hẹn "counter" hoặc chưa thanh toán (unpaid) KHÔNG được tính mở khóa
   const bookingsWithLoopholeAttempt: Booking[] = [
     ...bookings,

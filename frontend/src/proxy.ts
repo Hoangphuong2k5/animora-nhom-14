@@ -81,7 +81,7 @@ export async function proxy(request: NextRequest) {
       // Refresh thất bại -> Xóa sạch cookie cũ và đá về Login kèm vết đường dẫn ?continue=
       if (!newTokens?.accessToken) {
         const loginUrl = new URL(ROUTES.LOGIN, request.nextUrl.origin);
-        loginUrl.searchParams.set("continue", pathname);
+        loginUrl.searchParams.set("continue", `${pathname}${request.nextUrl.search}`);
 
         const redirectRes = NextResponse.redirect(loginUrl);
         redirectRes.cookies.delete(COOKIE_KEYS.ACCESS_TOKEN);

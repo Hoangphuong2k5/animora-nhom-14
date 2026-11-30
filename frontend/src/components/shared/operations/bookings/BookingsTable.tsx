@@ -2,12 +2,15 @@
 
 import React from "react";
 import {
+  AlertTriangle,
   CalendarCheck,
-  Check,
   ChevronDown,
   ChevronsUpDown,
   ChevronUp,
+  Clock,
   Phone,
+  Star,
+  Timer,
 } from "lucide-react";
 import {
   Table,
@@ -20,10 +23,16 @@ import {
 import { TablePagination } from "@/components/ui/table-pagination";
 import { formatDateDdMmYyyy } from "@/utils/dateFormat";
 import { getWeightRangeLabel } from "@/data/serviceBookingData";
+import {
+  evaluateCheckinGraceState,
+  evaluateOnlineHoldCountdown,
+} from "@/utils/bookingPolicy";
 import type { BookingStatus } from "@/types";
 import {
   type ExtendedBooking,
   getBookingPaymentMeta,
+  getBookingStatusBadgeClass,
+  getDisplayBookingStatus,
   resolveBookingPetPhoto,
 } from "./bookingsTypesAndData";
 
@@ -31,6 +40,7 @@ export type BookingSortKey = "code" | "client" | "pet" | "time";
 
 interface BookingsTableProps {
   readOnly?: boolean;
+  now?: Date | null;
   totalFilteredCount: number;
   bookings: ExtendedBooking[];
   sortKey: BookingSortKey | null;
@@ -43,9 +53,10 @@ interface BookingsTableProps {
   onQuickConfirm?: (id: string, status: BookingStatus) => void;
 }
 
-/** Shared sortable, paginated bookings table for Manager and Admin (read-only). */
+/** Shared sortable, paginated bookings table with live 10m hold countdown & 15m check-in grace warning. */
 export function BookingsTable({
   readOnly = false,
+  now = null,
   totalFilteredCount,
   bookings,
   sortKey,
@@ -55,7 +66,6 @@ export function BookingsTable({
   totalPages,
   onPageChange,
   onSelectBooking,
-  onQuickConfirm,
 }: BookingsTableProps) {
   const renderSortIcon = (key: BookingSortKey) => {
     if (sortKey !== key) return <ChevronsUpDown className="w-3 h-3 opacity-35" />;
@@ -128,15 +138,8 @@ export function BookingsTable({
             </TableHeader>
             <TableBody className="divide-y divide-zinc-100 dark:divide-border/60 text-zinc-700 dark:text-foreground/80">
               {bookings.map((b, idx) => {
-                const status = b.status || "Mới";
-                const badgeClasses =
-                  status === "Hoàn thành"
-                    ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20"
-                    : status === "Đã xác nhận"
-                      ? "bg-sky-500/10 text-sky-600 dark:text-sky-400 border-sky-500/20"
-                      : status === "Đã hủy"
-                        ? "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20"
-                        : "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20";
+                const status = getDisplayBookingStatus(b);
+                const badgeClasses = getBookingStatusBadgeClass(status);
 
                 const petSubtitle = [
                   b.petBreed || b.petType,
@@ -146,21 +149,46 @@ export function BookingsTable({
                   .filter(Boolean)
                   .join(" · ");
 
-                const { badgeLabel, badgeClass } = getBookingPaymentMeta(b);
+                const { badgeLabel, badgeClass, isOnline } = getBookingPaymentMeta(b);
+                const holdCountdown = now ? evaluateOnlineHoldCountdown(b, now) : null;
+                const graceState = now ? evaluateCheckinGraceState(b, now) : null;
+                const itemCount = Array.isArray(b.items) ? b.items.length : 0;
 
                 return (
                   <TableRow
                     key={b.id || idx}
                     onClick={() => onSelectBooking(b)}
-                    className="hover:bg-zinc-50 dark:hover:bg-muted/40 border-zinc-100 dark:border-border/60 transition-colors group cursor-pointer"
+                    className={`border-zinc-100 dark:border-border/60 transition-colors group cursor-pointer ${
+                      status === "Cần điều phối"
+                        ? "bg-rose-50/45 dark:bg-rose-950/15 hover:bg-rose-50/80 dark:hover:bg-rose-950/25"
+                        : "hover:bg-zinc-50 dark:hover:bg-muted/40"
+                    }`}
                   >
-                    <TableCell className="py-3.5 px-1.5 font-extrabold text-[#6B1F2E] dark:text-[#FF7F6B] whitespace-nowrap">
-                      {b.code || `BK-${b.id?.slice(0, 5) || idx + 101}`}
+                    <TableCell className="py-3.5 px-1.5 whitespace-nowrap">
+                      <div className="font-extrabold text-[#6B1F2E] dark:text-[#FF7F6B]">
+                        {b.code || `BK-${b.id?.slice(0, 5) || idx + 101}`}
+                      </div>
+                      <div className="mt-0.5 flex items-center gap-1">
+                        <span
+                          className={`text-[9px] font-bold px-1.5 py-0.2 rounded ${
+                            isOnline
+                              ? "bg-sky-500/12 text-sky-700 dark:text-sky-300"
+                              : "bg-amber-500/12 text-amber-700 dark:text-amber-300"
+                          }`}
+                        >
+                          {isOnline ? "Online" : "Quầy LT"}
+                        </span>
+                        {b.bookingMode === "walk_in_now" && (
+                          <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-emerald-500/12 text-emerald-700 dark:text-emerald-300">
+                            Làm ngay
+                          </span>
+                        )}
+                      </div>
                     </TableCell>
 
                     <TableCell className="py-3.5 px-1.5">
                       <div
-                        className="font-bold text-zinc-900 dark:text-foreground max-w-[115px] truncate"
+                        className="font-bold text-zinc-900 dark:text-foreground max-w-[120px] truncate"
                         title={b.fullName}
                       >
                         {b.fullName}
@@ -183,7 +211,7 @@ export function BookingsTable({
                             {b.petName || "Bé cưng"}
                           </div>
                           <div
-                            className="text-[11px] text-zinc-400 truncate max-w-[110px]"
+                            className="text-[11px] text-zinc-400 truncate max-w-[115px]"
                             title={petSubtitle}
                           >
                             {petSubtitle}
@@ -194,28 +222,55 @@ export function BookingsTable({
 
                     <TableCell className="py-3.5 px-1.5">
                       <div
-                        className="font-bold text-zinc-900 dark:text-foreground max-w-[115px] truncate"
+                        className="font-bold text-zinc-900 dark:text-foreground max-w-[130px] truncate"
                         title={b.service}
                       >
                         {b.service}
                       </div>
-                      <div className="text-[11px] font-semibold text-[#6B1F2E] dark:text-[#FF7F6B]">
-                        {(b.price || 350000).toLocaleString("vi-VN")}₫
+                      <div className="flex flex-wrap items-center gap-1 mt-0.5">
+                        {b.emergencyResolution === "pa1_reassigned" &&
+                          typeof b.pa1OriginalTotalPrice === "number" &&
+                          b.pa1OriginalTotalPrice >
+                            (b.price || b.estimatedPrice || 0) && (
+                            <span className="text-[10px] line-through text-zinc-400">
+                              {b.pa1OriginalTotalPrice.toLocaleString("vi-VN")}₫
+                            </span>
+                          )}
+                        <span className="text-[11px] font-semibold text-[#6B1F2E] dark:text-[#FF7F6B]">
+                          {(b.price || b.estimatedPrice || 300000).toLocaleString("vi-VN")}₫
+                        </span>
+                        {b.emergencyResolution === "pa1_reassigned" && (
+                          <span className="text-[9px] font-bold px-1.5 py-0.2 rounded-full bg-emerald-500/12 text-emerald-700 dark:text-emerald-400">
+                            PA1 -15%
+                          </span>
+                        )}
+                        {itemCount > 1 && (
+                          <span className="text-[9px] font-bold px-1.5 py-0.2 rounded-full bg-indigo-500/12 text-indigo-600 dark:text-indigo-300">
+                            {itemCount} dịch vụ
+                          </span>
+                        )}
                       </div>
                     </TableCell>
 
                     <TableCell className="py-3.5 px-1.5 text-zinc-500 font-medium">
                       <div
-                        className="max-w-[105px] truncate"
-                        title={b.staffName || "BS. Lê Huy Hoàng"}
+                        className="max-w-[125px] truncate text-zinc-700 dark:text-foreground/85"
+                        title={b.staffName || b.doctorName || "BS. Lê Huy Hoàng"}
                       >
-                        {b.staffName || "BS. Lê Huy Hoàng"}
+                        {b.staffName || b.doctorName || "BS. Lê Huy Hoàng"}
                       </div>
+                      {b.isPreferredStaff &&
+                        b.emergencyResolution !== "pa1_reassigned" && (
+                          <span className="mt-0.5 inline-flex items-center gap-0.5 text-[9px] font-bold px-1.5 py-0.2 rounded-full bg-[#6B1F2E]/10 dark:bg-[#FF7F6B]/15 text-[#6B1F2E] dark:text-[#FF7F6B]">
+                            <Star className="w-2.5 h-2.5 fill-current" />
+                            +10% Đích danh
+                          </span>
+                        )}
                     </TableCell>
 
                     <TableCell className="py-3.5 px-1.5 whitespace-nowrap">
                       <div className="font-bold text-zinc-900 dark:text-foreground">
-                        {b.timeSlot || "09:00"}
+                        {b.timeSlot || b.startTime || "09:00"}
                       </div>
                       <div className="text-[11px] text-zinc-400">
                         {formatDateDdMmYyyy(b.date)}
@@ -231,42 +286,52 @@ export function BookingsTable({
                     </TableCell>
 
                     <TableCell className="py-3.5 px-1.5 text-center">
-                      <span
-                        className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-bold border whitespace-nowrap ${badgeClasses}`}
-                      >
-                        {status}
-                      </span>
+                      <div className="flex flex-col items-center gap-1">
+                        <span
+                          className={`inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold border whitespace-nowrap ${badgeClasses}`}
+                        >
+                          {status}
+                        </span>
+
+                        {/* Đếm ngược 10 phút Giữ chỗ Online (BR-BKG-08) */}
+                        {holdCountdown?.isHold && !holdCountdown.isExpired && (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300 font-mono text-[10px] font-bold whitespace-nowrap">
+                            <Timer className="w-3 h-3 shrink-0" />
+                            {holdCountdown.formattedMmSs}
+                          </span>
+                        )}
+
+                        {/* Cảnh báo Ân hạn 15 phút & Quá 15p chưa Check-in */}
+                        {graceState?.state === "grace" && (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-bold whitespace-nowrap">
+                            <Clock className="w-3 h-3 shrink-0" />
+                            Ân hạn còn {graceState.graceRemainingMinutes}p
+                          </span>
+                        )}
+                        {graceState?.state === "overdue_15m" && (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-rose-600/15 text-rose-600 dark:text-rose-400 border border-rose-500/30 text-[10px] font-bold whitespace-nowrap">
+                            <AlertTriangle className="w-3 h-3 shrink-0" />
+                            Quá 15p chưa Check-in
+                          </span>
+                        )}
+                      </div>
                     </TableCell>
 
                     <TableCell className="py-3.5 px-1.5 text-right">
-                      <div className="flex items-center justify-end gap-1">
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onSelectBooking(b);
-                          }}
-                          className="inline-flex items-center justify-center whitespace-nowrap px-2.5 py-1 rounded-xl bg-zinc-100 hover:bg-zinc-200 dark:bg-[#222735] dark:hover:bg-[#2C3347] border border-zinc-200/80 dark:border-[#343C52] font-bold text-[11px] text-zinc-700 dark:text-[#F4F5F8] transition-colors cursor-pointer shrink-0"
-                        >
-                          Chi tiết
-                        </button>
-
-                        {!readOnly &&
-                          onQuickConfirm &&
-                          (status === "Mới" || !b.status) && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onQuickConfirm(b.id, "Đã xác nhận");
-                              }}
-                              className="p-1.5 rounded-lg bg-emerald-500/10 hover:bg-emerald-500 text-emerald-600 hover:text-white transition-colors cursor-pointer"
-                              title="Duyệt lịch"
-                            >
-                              <Check className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSelectBooking(b);
+                        }}
+                        className={`inline-flex items-center justify-center whitespace-nowrap px-2.5 py-1 rounded-xl border font-bold text-[11px] transition-colors cursor-pointer shrink-0 ${
+                          status === "Cần điều phối"
+                            ? "bg-rose-600 hover:bg-rose-700 text-white border-rose-600"
+                            : "bg-zinc-100 hover:bg-zinc-200 dark:bg-[#222735] dark:hover:bg-[#2C3347] border-zinc-200/80 dark:border-[#343C52] text-zinc-700 dark:text-[#F4F5F8]"
+                        }`}
+                      >
+                        {status === "Cần điều phối" && !readOnly ? "Điều phối" : "Chi tiết"}
+                      </button>
                     </TableCell>
                   </TableRow>
                 );

@@ -1,9 +1,10 @@
 "use client";
 
-import React from "react";
+import React, { useMemo, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
+  Lock,
   PawPrint,
   Phone,
   Plus,
@@ -13,10 +14,14 @@ import {
   UserPlus,
   X,
 } from "lucide-react";
+import type { CustomerLockMetadata } from "@/utils/customerPolicy";
 import {
   ALLOWED_V14_SPECIES,
   type AllowedV14Species,
   type CustomerViolationAssessment,
+  getPetWeightBounds,
+  isValidVietnamPhone,
+  validatePetWeightForSpecies,
   type WalkInCustomerRecord,
   type WalkInPetRecord,
 } from "@/data/receptionistOpsData";
@@ -27,6 +32,7 @@ interface CounterPosCustomerPetSectionProps {
   customerPets: WalkInPetRecord[];
   selectedPetId: string;
   violationAssessment: CustomerViolationAssessment | null;
+  accountLockMeta?: CustomerLockMetadata | null;
   phoneSearch: string;
   newCustomerName: string;
   showQuickPetForm: boolean;
@@ -36,8 +42,8 @@ interface CounterPosCustomerPetSectionProps {
   quickPetAllergies: string;
   onChangePhoneSearch: (value: string) => void;
   onChangeNewCustomerName: (value: string) => void;
-  onLookupPhone: () => void;
-  onCreateWalkInCustomer: () => void;
+  onLookupPhone: () => boolean;
+  onCreateWalkInCustomer: () => boolean;
   onSelectCustomer: (customer: WalkInCustomerRecord) => void;
   onSelectPetId: (petId: string) => void;
   onToggleQuickPetForm: () => void;
@@ -54,6 +60,7 @@ export function CounterPosCustomerPetSection({
   customerPets,
   selectedPetId,
   violationAssessment,
+  accountLockMeta = null,
   phoneSearch,
   newCustomerName,
   showQuickPetForm,
@@ -74,11 +81,34 @@ export function CounterPosCustomerPetSection({
   onChangeQuickPetAllergies,
   onCreateQuickPet,
 }: CounterPosCustomerPetSectionProps) {
+  const [showWalkInForm, setShowWalkInForm] = useState(false);
+
+  const quickWeightBounds = useMemo(
+    () => getPetWeightBounds(quickPetSpecies),
+    [quickPetSpecies]
+  );
+  const quickWeightValidation = useMemo(
+    () => validatePetWeightForSpecies(quickPetSpecies, quickPetWeight),
+    [quickPetSpecies, quickPetWeight]
+  );
+
+  const visibleCustomers = useMemo(() => {
+    const q = phoneSearch.trim().toLowerCase();
+    const digits = q.replace(/\D/g, "");
+    if (!q) return customers.slice(0, 6);
+    const matched = customers.filter(
+      (c) =>
+        c.fullName.toLowerCase().includes(q) ||
+        (digits ? c.phone.includes(digits) : c.phone.includes(q))
+    );
+    return (matched.length > 0 ? matched : customers).slice(0, 6);
+  }, [customers, phoneSearch]);
+
   return (
     <div className="space-y-4">
       {/* KHỐI 1: KHÁCH HÀNG TẠI QUẦY */}
-      <section className="p-4 sm:p-5 rounded-2xl border border-zinc-200/80 dark:border-border bg-white dark:bg-card shadow-xs space-y-3.5">
-        <div className="flex items-center justify-between gap-2">
+      <section className="p-4 sm:p-5 rounded-2xl border border-zinc-200/80 dark:border-border bg-white dark:bg-card shadow-xs space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <span className="w-6 h-6 rounded-full bg-[#6B1F2E] text-white dark:bg-[#FF7F6B] dark:text-zinc-950 text-xs font-extrabold inline-flex items-center justify-center">
               1
@@ -87,87 +117,158 @@ export function CounterPosCustomerPetSection({
               Khách Hàng Tại Quầy
             </h2>
           </div>
-          {selectedCustomer && (
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-500/10 text-emerald-700 dark:text-emerald-300">
-              <UserCheck className="w-3.5 h-3.5" />
-              {selectedCustomer.fullName} • {selectedCustomer.phone}
-            </span>
-          )}
+
+          <div className="flex items-center gap-2">
+            {selectedCustomer && (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-500/10 text-emerald-700 dark:text-emerald-300">
+                <UserCheck className="w-3.5 h-3.5" />
+                {selectedCustomer.fullName} • {selectedCustomer.phone}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowWalkInForm((prev) => !prev)}
+              className="px-3 py-1.5 rounded-xl text-xs font-bold bg-[#6B1F2E]/10 text-[#6B1F2E] dark:bg-[#FF7F6B]/15 dark:text-[#FF7F6B] hover:bg-[#6B1F2E]/15 inline-flex items-center gap-1 cursor-pointer transition-colors"
+            >
+              {showWalkInForm ? (
+                <>
+                  <X className="w-3.5 h-3.5" /> Đóng form
+                </>
+              ) : (
+                <>
+                  <UserPlus className="w-3.5 h-3.5" /> Khách vãng lai mới
+                </>
+              )}
+            </button>
+          </div>
         </div>
 
-        {/* Tra cứu SĐT + Tạo nhanh vãng lai */}
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5">
-          <div className="md:col-span-6 flex gap-1.5">
-            <div className="relative flex-1">
-              <Phone className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+        {/* Thanh tra cứu SĐT / tên khách rộng rãi */}
+        <div className="flex gap-2">
+          <div className="relative flex-1">
+            <Phone className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={phoneSearch}
+              onChange={(e) => onChangePhoneSearch(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  const found = onLookupPhone();
+                  if (!found && isValidVietnamPhone(phoneSearch)) {
+                    setShowWalkInForm(true);
+                  }
+                }
+              }}
+              placeholder="Gõ SĐT hoặc tên khách để tra cứu nhanh (VD: 0915 888 999)..."
+              className="w-full h-10 pl-9 pr-8 rounded-xl text-xs sm:text-sm border border-zinc-200 dark:border-border bg-zinc-50/80 dark:bg-muted text-zinc-900 dark:text-foreground focus:outline-none focus:ring-2 focus:ring-[#6B1F2E]/25 dark:focus:ring-[#FF7F6B]/35 focus:border-[#6B1F2E]"
+            />
+            {phoneSearch && (
+              <button
+                type="button"
+                onClick={() => onChangePhoneSearch("")}
+                aria-label="Xóa tìm kiếm"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-600 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const found = onLookupPhone();
+              if (!found && isValidVietnamPhone(phoneSearch)) {
+                setShowWalkInForm(true);
+              }
+            }}
+            className="px-4 h-10 rounded-xl bg-zinc-900 dark:bg-primary text-white dark:text-primary-foreground text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0 hover:opacity-90 transition-opacity"
+          >
+            <Search className="w-3.5 h-3.5" />
+            Tìm khách
+          </button>
+        </div>
+
+        {/* Form tạo nhanh khách vãng lai (ẩn gọn, bật khi cần) */}
+        {showWalkInForm && (
+          <div className="p-3.5 rounded-xl bg-[#FBF6F7] dark:bg-muted/50 border border-[#6B1F2E]/20 dark:border-border space-y-2.5 text-xs">
+            <div className="font-bold text-[#6B1F2E] dark:text-[#FF7F6B]">
+              Tạo hồ sơ khách vãng lai mới (không cần mật khẩu)
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
               <input
                 type="text"
                 value={phoneSearch}
                 onChange={(e) => onChangePhoneSearch(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    onLookupPhone();
+                placeholder="SĐT 10 số *"
+                className="sm:col-span-4 h-9 px-3 rounded-lg border border-zinc-200 dark:border-border bg-white dark:bg-card"
+              />
+              <input
+                type="text"
+                value={newCustomerName}
+                onChange={(e) => onChangeNewCustomerName(e.target.value)}
+                placeholder="Họ và tên khách hàng *"
+                className="sm:col-span-5 h-9 px-3 rounded-lg border border-zinc-200 dark:border-border bg-white dark:bg-card"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  const ok = onCreateWalkInCustomer();
+                  if (ok) {
+                    setShowWalkInForm(false);
                   }
                 }}
-                placeholder="Gõ SĐT khách (VD: 0915 888 999)..."
-                className="w-full h-9 pl-8 pr-3 rounded-xl text-xs border border-zinc-200 dark:border-border bg-zinc-50 dark:bg-muted text-zinc-900 dark:text-foreground focus:outline-none focus:ring-2 focus:ring-[#6B1F2E]/30 dark:focus:ring-[#FF7F6B]/40"
-              />
-            </div>
-            <button
-              type="button"
-              onClick={onLookupPhone}
-              className="px-3 h-9 rounded-xl bg-zinc-900 dark:bg-primary text-white dark:text-primary-foreground text-xs font-bold inline-flex items-center gap-1 cursor-pointer shrink-0 hover:opacity-90"
-            >
-              <Search className="w-3.5 h-3.5" />
-              Tìm
-            </button>
-          </div>
-
-          <div className="md:col-span-6 flex gap-1.5">
-            <input
-              type="text"
-              value={newCustomerName}
-              onChange={(e) => onChangeNewCustomerName(e.target.value)}
-              placeholder="Tên khách mới (nếu chưa có SĐT)..."
-              className="flex-1 h-9 px-3 rounded-xl text-xs border border-zinc-200 dark:border-border bg-zinc-50 dark:bg-muted text-zinc-900 dark:text-foreground focus:outline-none focus:ring-2 focus:ring-[#6B1F2E]/30 dark:focus:ring-[#FF7F6B]/40"
-            />
-            <button
-              type="button"
-              onClick={onCreateWalkInCustomer}
-              className="px-3 h-9 rounded-xl bg-[#6B1F2E] hover:bg-[#8C2B3E] text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
-            >
-              <UserPlus className="w-3.5 h-3.5" />
-              Tạo vãng lai
-            </button>
-          </div>
-        </div>
-
-        {/* Danh sách chọn nhanh khách quen / gần đây */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[11px] font-bold text-zinc-400 mr-1">
-            Chọn nhanh:
-          </span>
-          {customers.slice(0, 6).map((c) => {
-            const active = selectedCustomer?.id === c.id;
-            return (
-              <button
-                key={c.id}
-                type="button"
-                onClick={() => onSelectCustomer(c)}
-                className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition-all cursor-pointer inline-flex items-center gap-1.5 ${
-                  active
-                    ? "bg-[#6B1F2E] text-white border-[#6B1F2E] dark:bg-[#FF7F6B] dark:text-zinc-950 dark:border-[#FF7F6B]"
-                    : "bg-zinc-50 dark:bg-muted text-zinc-700 dark:text-foreground border-zinc-200 dark:border-border hover:border-[#6B1F2E]/40"
-                }`}
+                className="sm:col-span-3 h-9 px-3 rounded-lg bg-[#6B1F2E] hover:bg-[#8C2B3E] text-white font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
               >
-                <span>{c.fullName}</span>
-                <span className={active ? "opacity-80" : "text-zinc-400"}>
-                  {c.phone}
-                </span>
+                <UserPlus className="w-3.5 h-3.5" />
+                Lưu &amp; Chọn
               </button>
-            );
-          })}
+            </div>
+          </div>
+        )}
+
+        {/* Lưới thẻ chọn nhanh khách hàng đều, gọn, dễ quét */}
+        <div className="space-y-2">
+          <div className="text-[11px] font-bold text-zinc-400 uppercase tracking-wide">
+            Chọn nhanh khách gần đây
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+            {visibleCustomers.map((c) => {
+              const active = selectedCustomer?.id === c.id;
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => onSelectCustomer(c)}
+                  className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between gap-2 ${
+                    active
+                      ? "bg-[#6B1F2E] text-white border-[#6B1F2E] dark:bg-[#FF7F6B] dark:text-zinc-950 dark:border-[#FF7F6B] shadow-xs"
+                      : "bg-zinc-50/70 dark:bg-muted/40 text-zinc-800 dark:text-foreground border-zinc-200/80 dark:border-border hover:border-[#6B1F2E]/40 hover:bg-white dark:hover:bg-muted"
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-extrabold truncate">
+                      {c.fullName}
+                    </div>
+                    <div
+                      className={`text-[11px] font-mono mt-0.5 ${
+                        active ? "opacity-85" : "text-zinc-500 dark:text-zinc-400"
+                      }`}
+                    >
+                      {c.phone}
+                    </div>
+                  </div>
+                  {active ? (
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <span className="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-zinc-200/70 dark:bg-background text-zinc-500 shrink-0">
+                      {c.hasWebAccount ? "Web" : "Vãng lai"}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {/* Cảnh báo vi phạm / khóa trả sau */}
@@ -192,6 +293,25 @@ export function CounterPosCustomerPetSection({
               </span>
             </div>
           )}
+
+        {/* Cảnh báo tài khoản Web bị Admin khóa */}
+        {accountLockMeta?.status === "locked" && (
+          <div className="p-2.5 rounded-xl border bg-rose-50 dark:bg-rose-950/35 border-rose-300 dark:border-rose-900 text-rose-800 dark:text-rose-200 text-xs flex items-start gap-2">
+            <Lock className="w-4 h-4 shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" />
+            <div>
+              <span className="font-extrabold">
+                Tài khoản Web của khách đang bị Admin khóa
+              </span>
+              {accountLockMeta.reason && (
+                <span> — Lý do: {accountLockMeta.reason}</span>
+              )}
+              <span className="block text-[11px] opacity-85 mt-0.5">
+                Lễ tân không tự kích hoạt lại tài khoản Web; vẫn có thể hỗ trợ
+                đặt dịch vụ tại quầy theo quy định.
+              </span>
+            </div>
+          </div>
+        )}
       </section>
 
       {/* KHỐI 2: THÚ CƯNG CỦA KHÁCH */}
@@ -208,8 +328,9 @@ export function CounterPosCustomerPetSection({
 
           <button
             type="button"
+            disabled={!selectedCustomer}
             onClick={onToggleQuickPetForm}
-            className="px-3 py-1.5 rounded-xl text-xs font-bold bg-[#6B1F2E]/10 text-[#6B1F2E] dark:bg-[#FF7F6B]/15 dark:text-[#FF7F6B] hover:bg-[#6B1F2E]/15 inline-flex items-center gap-1 cursor-pointer"
+            className="px-3 py-1.5 rounded-xl text-xs font-bold bg-[#6B1F2E]/10 text-[#6B1F2E] dark:bg-[#FF7F6B]/15 dark:text-[#FF7F6B] hover:bg-[#6B1F2E]/15 disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center gap-1 cursor-pointer"
           >
             {showQuickPetForm ? (
               <>
@@ -254,12 +375,17 @@ export function CounterPosCustomerPetSection({
               </select>
               <input
                 type="number"
-                step="0.1"
-                min="0.1"
+                step={quickWeightBounds.stepKg}
+                min={quickWeightBounds.minKg}
+                max={quickWeightBounds.maxKg}
                 value={quickPetWeight}
                 onChange={(e) => onChangeQuickPetWeight(e.target.value)}
-                placeholder="Cân nặng (kg)"
-                className="h-9 px-3 rounded-lg border border-zinc-200 dark:border-border bg-white dark:bg-card"
+                placeholder={`Cân (${quickWeightBounds.minKg}–${quickWeightBounds.maxKg} kg)`}
+                className={`h-9 px-3 rounded-lg border bg-white dark:bg-card font-semibold ${
+                  quickPetWeight && !quickWeightValidation.valid
+                    ? "border-rose-500 text-rose-700 dark:text-rose-300"
+                    : "border-zinc-200 dark:border-border"
+                }`}
               />
               <input
                 type="text"
@@ -269,11 +395,27 @@ export function CounterPosCustomerPetSection({
                 className="h-9 px-3 rounded-lg border border-zinc-200 dark:border-border bg-white dark:bg-card"
               />
             </div>
-            <div className="flex justify-end">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="text-[11px]">
+                {quickPetWeight && !quickWeightValidation.valid ? (
+                  <span className="font-bold text-rose-600 dark:text-rose-400">
+                    {quickWeightValidation.error}
+                  </span>
+                ) : (
+                  <span className="text-zinc-500">
+                    Ngưỡng hợp lệ loài <strong>{quickWeightBounds.species}</strong>:{" "}
+                    <strong>
+                      {quickWeightBounds.minKg} – {quickWeightBounds.maxKg} kg
+                    </strong>{" "}
+                    ({quickWeightBounds.tiersLabel})
+                  </span>
+                )}
+              </div>
               <button
                 type="button"
+                disabled={!quickPetName.trim() || !quickWeightValidation.valid}
                 onClick={onCreateQuickPet}
-                className="px-3.5 py-1.5 rounded-lg bg-[#6B1F2E] text-white font-bold inline-flex items-center gap-1 cursor-pointer hover:bg-[#8C2B3E]"
+                className="px-3.5 py-1.5 rounded-lg bg-[#6B1F2E] text-white font-bold inline-flex items-center gap-1 cursor-pointer hover:bg-[#8C2B3E] disabled:opacity-45 disabled:cursor-not-allowed shrink-0"
               >
                 <Plus className="w-3.5 h-3.5" /> Lưu &amp; Chọn bé này
               </button>
@@ -282,7 +424,15 @@ export function CounterPosCustomerPetSection({
         )}
 
         {/* Lưới thẻ thú cưng của khách */}
-        {customerPets.length === 0 ? (
+        {!selectedCustomer ? (
+          <div className="p-4 rounded-xl border border-dashed border-zinc-300 dark:border-border text-center text-xs text-zinc-500">
+            Vui lòng chọn hoặc tạo khách hàng ở{" "}
+            <strong className="text-[#6B1F2E] dark:text-[#FF7F6B]">
+              Bước 1
+            </strong>{" "}
+            để hiển thị hoặc thêm thú cưng.
+          </div>
+        ) : customerPets.length === 0 ? (
           <div className="p-4 rounded-xl border border-dashed border-zinc-300 dark:border-border text-center text-xs text-zinc-500">
             Khách hàng này chưa có hồ sơ thú cưng hoạt động. Hãy bấm{" "}
             <strong className="text-[#6B1F2E] dark:text-[#FF7F6B]">
@@ -332,4 +482,3 @@ export function CounterPosCustomerPetSection({
     </div>
   );
 }
-
