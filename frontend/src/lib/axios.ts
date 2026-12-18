@@ -1,5 +1,5 @@
 import axios, { type AxiosError, type InternalAxiosRequestConfig } from "axios";
-import { devGetSessionInfoAction, devLogoutAction } from "@/actions/auth.action";
+import { devLogoutAction } from "@/actions/auth.action";
 import { CONFIG, ROUTES } from "@/constants/config.constant";
 
 interface RetryableRequestConfig extends InternalAxiosRequestConfig {
@@ -46,16 +46,6 @@ async function handleUnauthorizedRedirect(
 
   if (!logoutRedirectPromise) {
     logoutRedirectPromise = (async () => {
-      try {
-        const devSession = await devGetSessionInfoAction();
-        // Bảo toàn phiên Dev Mode Role Switcher (cookie giả lập không hợp lệ với Backend thật)
-        if (devSession.isLoggedIn && devSession.role !== "guest") {
-          return;
-        }
-      } catch {
-        // Bỏ qua nếu kiểm tra Dev Mode lỗi
-      }
-
       await Promise.allSettled([
         authControlAxios.post("/auth/logout"),
         devLogoutAction(),

@@ -9,8 +9,10 @@ import {
   createUserSchema,
   updateUserSchema,
   updateUserStatusSchema,
+  resetUserPasswordSchema,
   auditLogFilterSchema,
   updateSettingSchema,
+  batchUpdateSettingsSchema,
 } from '../../validators/admin.validator.js';
 
 const router = express.Router();
@@ -26,6 +28,7 @@ router.get('/users/:id', adminController.getUserById);
 router.post('/users', validate(createUserSchema), adminController.createUser);
 router.put('/users/:id', validate(updateUserSchema), adminController.updateUser);
 router.patch('/users/:id/status', validate(updateUserStatusSchema), adminController.updateUserStatus);
+router.post('/users/:id/reset-password', validate(resetUserPasswordSchema), adminController.resetUserPassword);
 
 // ==========================================
 // MODULE 2: SYSTEM AUDIT LOGS (APPEND-ONLY)
@@ -37,6 +40,9 @@ router.get('/audit-logs/:id', adminController.getAuditLogById);
 // MODULE 3: SYSTEM SETTINGS
 // ==========================================
 router.get('/settings', adminController.getSettings);
+router.get('/settings/schedule-conflicts', adminController.getScheduleConflicts);
+router.post('/settings/payos-health', adminController.checkPayosHealth);
+router.put('/settings/batch', validate(batchUpdateSettingsSchema), adminController.batchUpdateSettings);
 router.get('/settings/:key', adminController.getSettingByKey);
 router.put('/settings/:key', validate(updateSettingSchema), adminController.updateSetting);
 

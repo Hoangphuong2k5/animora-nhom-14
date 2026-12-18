@@ -60,8 +60,8 @@ export const AboutUs = ({ lang, onOpenDetail }: AboutUsProps) => {
                   ? 'Chuyên khoa chăm sóc đa loài riêng biệt: Chó, Mèo, Thỏ, Chuột cảnh'
                   : 'Dedicated multi-species wings for Dogs, Cats, Rabbits & Rodents',
                 isVi
-                  ? 'Trạm cứu trợ & nhà chung nhận nuôi nhân đạo phi lợi nhuận'
-                  : 'Non-profit animal sanctuary and ethical companion adoption network',
+                  ? 'Sổ sức khỏe điện tử đồng bộ minh bạch & hệ thống đặt lịch chuẩn giờ hành chính'
+                  : 'Transparent digital pet health records and online appointment scheduling',
               ].map((item, i) => (
                 <div
                   key={i}

@@ -1,64 +1,20 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
+import { useQueryClient } from '@tanstack/react-query';
 import { Language, UserAccount } from '@/types/animora.type';
 import { translations } from '@/data/translations';
-import { devGetSessionInfoAction, devLogoutAction } from '@/actions/auth.action';
 import { ROUTES } from '@/constants/config.constant';
-import { getMeUser, logoutUser } from '@/services/animora/authApi';
+import { QUERY_KEYS } from '@/constants/query-keys.constant';
+import { ApiError } from '@/services/animora/apiClient';
 import {
-  findCustomerByPhone,
-  normalizeVietnamPhone,
-} from '@/data/receptionist/customerPetOps';
-import {
-  dispatchReceptionistSync,
-  loadWalkInCustomers,
-  loadWalkInPets,
-  saveWalkInCustomers,
-} from '@/data/receptionist/storage';
-import {
-  type PetProfileEntity,
-} from '@/data/petProfilesData';
-import {
-  CUSTOMER_DIRECTORY_SYNC_EVENT,
-  PET_SYNC_EVENT,
-} from '@/utils/clinicalSync';
-import {
-  ADMIN_USERS_SYNC_EVENT,
-  checkAccountLockStatus,
-} from '@/utils/userAccountPolicy';
+  getAddressesUser,
+  getMeUser,
+  logoutUser,
+} from '@/services/animora/authApi';
 import { mapBackendUserToAccount } from '@/components/auth/shared/authFlowHelpers';
-import {
-  safeGetStorage,
-  safeRemoveStorage,
-  safeSetStorage,
-} from '@/utils/cartLogic';
 import { clearPendingAuthAction } from '@/utils/pendingAuthAction';
-import { clearScopedBuyNowSession } from '@/utils/userCartScope';
-import {
-  getScopedPetProfilesStorageKey,
-  getScopedPetsStorageKey,
-} from '@/utils/petOwnerScope';
+import { clearScopedBuyNowSession } from '@/policies/userCartScope';
 import { ToastOptions } from './useAnimoraPreferences';
-
-function mapSessionRoleToAccountRole(
-  role: string,
-  expertType?: string
-): UserAccount['role'] {
-  switch (role) {
-    case 'admin':
-      return 'admin';
-    case 'manager':
-      return 'manager';
-    case 'expert':
-      return expertType === 'vet' ? 'vet' : 'care_staff';
-    case 'supplier':
-      return 'supplier';
-    case 'receptionist':
-      return 'receptionist';
-    default:
-      return 'owner';
-  }
-}
 
 const PORTAL_BY_ACCOUNT_ROLE: Record<UserAccount['role'], string> = {
   admin: ROUTES.ADMIN,
@@ -70,37 +26,6 @@ const PORTAL_BY_ACCOUNT_ROLE: Record<UserAccount['role'], string> = {
   owner: ROUTES.HOME,
 };
 
-export const DEFAULT_DEMO_USER: UserAccount = {
-  id: 'user-demo-owner',
-  fullName: 'Phan Thị Đinh Thùy',
-  email: 'phanthidinhthuy6@gmail.com',
-  phone: '0337203332',
-  passwordHash: '123456',
-  role: 'owner',
-  createdAt: '2026-01-15',
-  addresses: [
-    {
-      id: 'addr-demo-1',
-      label: 'Nhà riêng',
-      recipientName: 'Phan Thị Đinh Thùy',
-      phone: '0337203332',
-      addressLine: '128 Nguyễn Trãi, Phường Bến Thành, Quận 1, TP. Hồ Chí Minh',
-      isDefault: true,
-    },
-  ],
-};
-
-export const SECONDARY_DEMO_USER: UserAccount = {
-  id: 'user-demo-minhanh',
-  fullName: 'Nguyễn Minh Anh',
-  email: 'minhanh@animora.vn',
-  phone: '0901234567',
-  passwordHash: '123456',
-  role: 'owner',
-  createdAt: '2026-01-15',
-  addresses: [],
-};
-
 interface UseAnimoraAuthParams {
   lang: Language;
   isStorageHydrated: boolean;
@@ -108,179 +33,78 @@ interface UseAnimoraAuthParams {
 }
 
 /**
- * Manages registered demo users, currentUser persistence,
- * HttpOnly session cookie synchronization, and auth actions.
+ * Manages live HttpOnly cookie session synchronization (`GET /auth/me` + `GET /users/addresses`)
+ * and authentication lifecycle actions with zero demo/localStorage fallbacks.
  */
 export function useAnimoraAuth({
   lang,
-  isStorageHydrated,
   addToast,
 }: UseAnimoraAuthParams) {
   const router = useRouter();
-  const [registeredUsers, setRegisteredUsers] = useState<UserAccount[]>([
-    DEFAULT_DEMO_USER,
-    SECONDARY_DEMO_USER,
-  ]);
-  const isInitialMountUserRef = useRef(true);
+  const queryClient = useQueryClient();
   const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
   const [isAuthResolved, setIsAuthResolved] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  const syncWithSession = useCallback(async () => {
+    setAuthError(null);
+    try {
+      const me = await getMeUser();
+      const mapped = mapBackendUserToAccount(me);
+      if (mapped.role === 'owner') {
+        try {
+          const addresses = await getAddressesUser();
+          mapped.addresses = addresses;
+        } catch {
+          // Keep user authenticated even if addresses endpoint temporarily fails;
+          // MyAccountPage / useAccountManagement surfaces address fetch errors directly.
+        }
+      }
+      setCurrentUser(mapped);
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 401 || err.status === 404)) {
+        setCurrentUser(null);
+      } else {
+        setCurrentUser(null);
+        setAuthError(
+          err instanceof Error
+            ? err.message
+            : lang === 'vi'
+              ? 'Không thể đồng bộ phiên đăng nhập.'
+              : 'Unable to verify session.'
+        );
+      }
+    } finally {
+      setIsAuthResolved(true);
+    }
+  }, [lang]);
 
   const hydrateAuthFromStorage = useCallback(() => {
-    setRegisteredUsers(
-      safeGetStorage<UserAccount[]>('animora_users_v2', [
-        DEFAULT_DEMO_USER,
-        SECONDARY_DEMO_USER,
-      ])
-    );
-    const saved = safeGetStorage<UserAccount | null>('animora_current_user', null);
-    if (saved) {
-      setCurrentUser(saved);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!isStorageHydrated) return;
-    safeSetStorage('animora_users_v2', registeredUsers);
-  }, [registeredUsers, isStorageHydrated]);
-
-  useEffect(() => {
-    if (isInitialMountUserRef.current) {
-      isInitialMountUserRef.current = false;
-      return;
-    }
-    if (currentUser) {
-      safeSetStorage('animora_current_user', currentUser);
-    } else {
-      safeRemoveStorage('animora_current_user');
-    }
-  }, [currentUser]);
+    // Kept as hydration entry point for AnimoraApp mount; delegates directly to live BE session sync.
+    void syncWithSession();
+  }, [syncWithSession]);
 
   useEffect(() => {
     let isCancelled = false;
-    const syncWithSession = async () => {
-      try {
-        // 1. Ưu tiên nạp hồ sơ & sổ địa chỉ thật từ Backend qua apiClient (tự động xử lý refresh token)
-        try {
-          const me = await getMeUser();
-          if (isCancelled) return;
-          if (me) {
-            const syncedUser = mapBackendUserToAccount(me);
-            setCurrentUser(syncedUser);
-            safeSetStorage('animora_current_user', syncedUser);
-            return;
-          }
-        } catch {
-          // Chưa có phiên Backend hoặc đang chạy Dev Mode offline -> kiểm tra Dev Session
-        }
-
-        const session = await devGetSessionInfoAction();
-        if (isCancelled) return;
-        if (session.isLoggedIn && session.role !== 'guest') {
-          const mappedRole: UserAccount['role'] = mapSessionRoleToAccountRole(
-            session.role,
-            session.expertType
-          );
-          const mappedId = session.id
-            ? String(session.id)
-            : mappedRole === 'admin'
-            ? 'admin-root'
-            : mappedRole === 'manager'
-            ? 'manager-root'
-            : mappedRole === 'vet'
-            ? 'exp-vet-01'
-            : mappedRole === 'care_staff'
-            ? 'exp-spa-01'
-            : mappedRole === 'supplier'
-            ? 'sup-01'
-            : mappedRole === 'receptionist'
-            ? 'rec-01'
-            : 'user-demo';
-          const sessionEmail =
-            session.email ||
-            (mappedRole === 'admin'
-              ? 'admin@animora.vn'
-              : mappedRole === 'manager'
-              ? 'manager@animora.vn'
-              : 'user@animora.vn');
-          const cachedLocal = safeGetStorage<UserAccount | null>(
-            'animora_current_user',
-            null
-          );
-          const reuseCachedDetails =
-            cachedLocal &&
-            cachedLocal.email?.toLowerCase() === sessionEmail.toLowerCase();
-
-          const syncedUser: UserAccount = {
-            id: mappedId,
-            fullName:
-              session.fullName ||
-              (reuseCachedDetails ? cachedLocal.fullName : '') ||
-              (mappedRole === 'admin'
-                ? 'Animora Administrator'
-                : mappedRole === 'manager'
-                ? 'Animora Manager'
-                : mappedRole === 'vet'
-                ? 'Bác sĩ Thú y Animora'
-                : 'Animora User'),
-            email: sessionEmail,
-            phone: reuseCachedDetails ? cachedLocal.phone : '0900000000',
-            passwordHash: reuseCachedDetails ? cachedLocal.passwordHash : '123456',
-            role: mappedRole,
-            createdAt: reuseCachedDetails ? cachedLocal.createdAt : '2026-01-01',
-            addresses: reuseCachedDetails ? cachedLocal.addresses : [],
-          };
-          setCurrentUser(syncedUser);
-          safeSetStorage('animora_current_user', syncedUser);
-          return;
-        }
-
-        const saved = safeGetStorage<UserAccount | null>(
-          'animora_current_user',
-          null
-        );
-        if (!saved) {
-          setCurrentUser(null);
-        }
-      } catch {
-        // Fallback
-      } finally {
-        if (!isCancelled) {
-          setIsAuthResolved(true);
-        }
+    const handleSync = (event: Event) => {
+      if (isCancelled) return;
+      if (
+        event instanceof CustomEvent &&
+        event.detail &&
+        typeof event.detail === 'object' &&
+        'source' in event.detail &&
+        (event.detail as { source?: string }).source === 'useAnimoraAuth'
+      ) {
+        return;
       }
+      void syncWithSession();
     };
-
-    syncWithSession();
-    const enforceLockOnActiveSession = () => {
-      const saved = safeGetStorage<UserAccount | null>('animora_current_user', null);
-      if (!saved) return;
-      const lockCheck = checkAccountLockStatus({
-        email: saved.email,
-        phone: saved.phone,
-      });
-      if (lockCheck.locked) {
-        setCurrentUser(null);
-        safeRemoveStorage('animora_current_user');
-        window.dispatchEvent(new Event('animora_user_sync'));
-        addToast(lockCheck.reason || 'Tài khoản đã bị Quản trị viên tạm khóa.');
-      }
-    };
-    window.addEventListener('animora_user_sync', syncWithSession);
-    window.addEventListener(ADMIN_USERS_SYNC_EVENT, enforceLockOnActiveSession);
-    window.addEventListener(
-      CUSTOMER_DIRECTORY_SYNC_EVENT,
-      enforceLockOnActiveSession
-    );
+    window.addEventListener('animora_user_sync', handleSync);
     return () => {
       isCancelled = true;
-      window.removeEventListener('animora_user_sync', syncWithSession);
-      window.removeEventListener(ADMIN_USERS_SYNC_EVENT, enforceLockOnActiveSession);
-      window.removeEventListener(
-        CUSTOMER_DIRECTORY_SYNC_EVENT,
-        enforceLockOnActiveSession
-      );
+      window.removeEventListener('animora_user_sync', handleSync);
     };
-  }, [addToast]);
+  }, [syncWithSession]);
 
   const redirectAfterAuth = useCallback(
     (user: UserAccount, skipOwnerRedirect = false) => {
@@ -315,6 +139,8 @@ export function useAnimoraAuth({
       const isAuthPage =
         window.location.pathname === ROUTES.LOGIN ||
         window.location.pathname === '/login' ||
+        window.location.pathname === '/register' ||
+        window.location.pathname === '/dang-nhap' ||
         window.location.pathname === '/dang-ky';
       if (isAuthPage) {
         router.push(safeContinue || ROUTES.HOME);
@@ -329,38 +155,33 @@ export function useAnimoraAuth({
     try {
       await logoutUser();
     } catch {
-      // Backend có thể đang offline hoặc đang ở Dev Mode
-    }
-    try {
-      await devLogoutAction();
-    } catch {
-      // ignore
+      // Proceed to clear client session state even if network fails
     }
     setCurrentUser(null);
-    safeRemoveStorage('animora_current_user');
-    window.dispatchEvent(new Event('animora_user_sync'));
+    setAuthError(null);
+    queryClient.setQueryData(QUERY_KEYS.auth.me, null);
+    queryClient.invalidateQueries({ queryKey: QUERY_KEYS.cart.all });
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('animora_user_sync'));
+    }
     addToast(translations[lang].loginModal.logoutToast);
     router.refresh();
-  }, [addToast, lang, router]);
+  }, [addToast, lang, queryClient, router]);
 
   const handleLoginSuccess = useCallback(
     (user: UserAccount, options?: { skipOwnerRedirect?: boolean }) => {
-      // BR-USR-05 / EC-USR-07: Chặn đăng nhập thật khi tài khoản đã bị Admin khóa
-      const lockCheck = checkAccountLockStatus({
-        email: user.email,
-        phone: user.phone,
-      });
-      if (lockCheck.locked) {
-        setCurrentUser(null);
-        safeRemoveStorage('animora_current_user');
-        addToast(
-          lockCheck.reason ||
-            'Tài khoản của bạn đã bị Quản trị viên tạm khóa. Vui lòng liên hệ phòng khám.'
-        );
-        return;
-      }
-
       setCurrentUser(user);
+      setAuthError(null);
+      setIsAuthResolved(true);
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.auth.all });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.cart.all });
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('animora_user_sync', {
+            detail: { user, source: 'useAnimoraAuth' },
+          })
+        );
+      }
       addToast(
         lang === 'vi'
           ? `Chào mừng ${user.fullName} đã đăng nhập thành công!`
@@ -368,135 +189,47 @@ export function useAnimoraAuth({
       );
       redirectAfterAuth(user, options?.skipOwnerRedirect);
     },
-    [addToast, lang, redirectAfterAuth]
+    [addToast, lang, queryClient, redirectAfterAuth]
   );
 
   const handleRegisterSuccess = useCallback(
     (
       newUser: UserAccount,
-      deduplicate = false,
+      _deduplicate = false,
       options?: { skipOwnerRedirect?: boolean }
     ) => {
-      // Nghiệp vụ v1.5 Module 4.1 #5: Tự động gộp hồ sơ khách vãng lai theo SĐT khi đăng ký mới
-      let mergedWalkIn = false;
-      try {
-        const normPhone = normalizeVietnamPhone(newUser.phone || '');
-        if (normPhone) {
-          const walkIns = loadWalkInCustomers();
-          const existingWalkIn = findCustomerByPhone(normPhone, walkIns);
-          if (existingWalkIn) {
-            const updatedWalkIns = walkIns.map((c) =>
-              c.id === existingWalkIn.id
-                ? {
-                    ...c,
-                    email: newUser.email,
-                    fullName: newUser.fullName || c.fullName,
-                    hasWebAccount: true,
-                    webAccountMethod: 'password' as const,
-                    webAccountActivatedAt: new Date().toISOString(),
-                  }
-                : c
-            );
-            saveWalkInCustomers(updatedWalkIns);
-
-            // Tự động sao chép thú cưng vãng lai tại quầy vào Hồ sơ thú cưng của User (đúng scope user mới, chống trùng theo id/tên)
-            const walkInPets = loadWalkInPets().filter(
-              (wp) => wp.customerId === existingWalkIn.id
-            );
-            if (walkInPets.length > 0) {
-              const userProfilesKey = getScopedPetProfilesStorageKey(newUser);
-              const userPetsKey = getScopedPetsStorageKey(newUser);
-              const existingProfiles = safeGetStorage<PetProfileEntity[]>(
-                userProfilesKey,
-                []
-              );
-              const baseProfiles = Array.isArray(existingProfiles)
-                ? existingProfiles
-                : [];
-              const toAdd: PetProfileEntity[] = walkInPets
-                .filter(
-                  (wp) =>
-                    !baseProfiles.some(
-                      (ep) =>
-                        ep.id === wp.id ||
-                        ep.name.trim().toLowerCase() === wp.name.trim().toLowerCase()
-                    )
-                )
-                .map((wp) => {
-                  const approxYears = Math.max(0, parseFloat(wp.age) || 1);
-                  const birthYear = new Date().getFullYear() - Math.floor(approxYears);
-                  return {
-                    id: wp.id,
-                    name: wp.name,
-                    species: wp.species,
-                    breed: wp.breed || 'Thú cưng tại quầy',
-                    age: wp.age || '1 tuổi',
-                    birthDate: `${birthYear}-01-01`,
-                    weight: wp.weightKg > 0 ? `${wp.weightKg} kg` : '3 kg',
-                    gender: wp.gender === 'Cái' ? 'Cái' : 'Đực',
-                    coatColor: 'Tự nhiên',
-                    coatColorEn: 'Natural',
-                    photo:
-                      wp.species === 'Mèo'
-                        ? '/assets/images/about_fluffy_cat_1793177483392.jpg'
-                        : '/assets/images/hero_golden_retriever_1793177482877.jpg',
-                    allergies: wp.allergies || 'Không có',
-                    allergiesEn: wp.allergies || 'None',
-                    specialBehavior: wp.behaviorNote || undefined,
-                    neutered: Boolean(wp.neutered),
-                    medicalLocked: Boolean(wp.lockedByVet),
-                    owner: wp.ownerName || newUser.fullName,
-                    ownerPhone: wp.ownerPhone,
-                    nextCheckupDate: '',
-                    isHidden: Boolean(wp.isHidden),
-                    note:
-                      wp.behaviorNote ||
-                      'Đồng bộ tự động từ hồ sơ khám tại quầy Animora',
-                  };
-                });
-              if (toAdd.length > 0) {
-                const mergedProfiles = [...toAdd, ...baseProfiles];
-                safeSetStorage(userProfilesKey, mergedProfiles);
-                safeSetStorage(userPetsKey, mergedProfiles);
-                if (typeof window !== 'undefined') {
-                  window.dispatchEvent(new Event(PET_SYNC_EVENT));
-                }
-              }
-            }
-
-            dispatchReceptionistSync();
-            mergedWalkIn = true;
-          }
-        }
-      } catch {
-        // ignore walk-in merge storage error
-      }
-
-      setRegisteredUsers((prev) => {
-        if (deduplicate && prev.some((u) => u.id === newUser.id)) return prev;
-        return [...prev, newUser];
-      });
       setCurrentUser(newUser);
+      setAuthError(null);
+      setIsAuthResolved(true);
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.auth.all });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.cart.all });
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('animora_user_sync', {
+            detail: { user: newUser, source: 'useAnimoraAuth' },
+          })
+        );
+      }
       addToast(
-        mergedWalkIn
-          ? lang === 'vi'
-            ? `Đăng ký thành công! Hồ sơ thú cưng & lịch sử khám trước đây của SĐT ${newUser.phone} đã được tự động đồng bộ.`
-            : `Account created! Previous clinic records for ${newUser.phone} have been linked automatically.`
-          : lang === 'vi'
+        lang === 'vi'
           ? `Đăng ký thành công! Chào mừng ${newUser.fullName} đến với Animora.`
           : `Account created! Welcome ${newUser.fullName} to Animora.`
       );
       redirectAfterAuth(newUser, options?.skipOwnerRedirect);
     },
-    [addToast, lang, redirectAfterAuth]
+    [addToast, lang, queryClient, redirectAfterAuth]
   );
 
   const handleUpdateUser = useCallback(
     (updatedUser: UserAccount, showToast = true) => {
       setCurrentUser(updatedUser);
-      setRegisteredUsers((prev) =>
-        prev.map((u) => (u.id === updatedUser.id ? updatedUser : u))
-      );
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('animora_user_sync', {
+            detail: { user: updatedUser, source: 'useAnimoraAuth' },
+          })
+        );
+      }
       if (showToast) {
         addToast(
           lang === 'vi'
@@ -509,15 +242,7 @@ export function useAnimoraAuth({
   );
 
   const handleResetPasswordSuccess = useCallback(
-    (identifier: string, newPassword: string, showToast = true) => {
-      const cleanId = identifier.toLowerCase();
-      setRegisteredUsers((prev) =>
-        prev.map((u) =>
-          u.email.toLowerCase() === cleanId || u.phone === cleanId
-            ? { ...u, passwordHash: newPassword }
-            : u
-        )
-      );
+    (_identifier: string, _newPassword: string, showToast = true) => {
       if (showToast) {
         addToast(
           lang === 'vi'
@@ -529,10 +254,17 @@ export function useAnimoraAuth({
     [addToast, lang]
   );
 
+  const retryAuthSync = useCallback(() => {
+    setIsAuthResolved(false);
+    void syncWithSession();
+  }, [syncWithSession]);
+
   return {
-    registeredUsers,
+    registeredUsers: [] as UserAccount[],
     currentUser,
     isAuthResolved,
+    authError,
+    retryAuthSync,
     hydrateAuthFromStorage,
     handleUniversalLogout,
     handleLoginSuccess,

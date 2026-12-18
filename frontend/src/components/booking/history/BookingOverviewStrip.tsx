@@ -103,13 +103,15 @@ export const BookingOverviewStrip = ({
         }}
       >
         <div
-          className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
+          className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+            pendingReviewCount > 0 ? 'text-amber-700 dark:text-amber-300' : ''
+          }`}
           style={{
             backgroundColor:
               pendingReviewCount > 0
                 ? 'rgba(232, 163, 61, 0.2)'
                 : 'var(--surface-2)',
-            color: pendingReviewCount > 0 ? '#B45309' : 'var(--primary)',
+            color: pendingReviewCount > 0 ? undefined : 'var(--primary)',
           }}
         >
           <Star
@@ -147,10 +149,9 @@ export const BookingOverviewStrip = ({
         }}
       >
         <div
-          className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
+          className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 text-emerald-700 dark:text-emerald-300"
           style={{
             backgroundColor: 'rgba(16, 185, 129, 0.14)',
-            color: '#047857',
           }}
         >
           <CheckCircle2 className="w-5 h-5" />
@@ -188,14 +189,19 @@ export const BookingOverviewStrip = ({
         }}
       >
         <div
-          className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
+          className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+            isLocked
+              ? 'text-rose-700 dark:text-rose-300'
+              : vCount > 0
+                ? 'text-amber-700 dark:text-amber-300'
+                : 'text-emerald-700 dark:text-emerald-300'
+          }`}
           style={{
             backgroundColor: isLocked
               ? 'rgba(225, 29, 72, 0.14)'
               : vCount > 0
               ? 'rgba(217, 119, 6, 0.16)'
               : 'rgba(16, 185, 129, 0.14)',
-            color: isLocked ? '#BE123C' : vCount > 0 ? '#B45309' : '#047857',
           }}
         >
           {isLocked ? (
@@ -214,9 +220,11 @@ export const BookingOverviewStrip = ({
             {isVi ? 'Uy tín 90 ngày' : '90d Standing'}
           </span>
           <span
-            className="font-heading text-base sm:text-lg font-extrabold leading-tight block truncate tabular-nums"
+            className={`font-heading text-base sm:text-lg font-extrabold leading-tight block truncate tabular-nums ${
+              isLocked ? 'text-rose-700 dark:text-rose-300' : ''
+            }`}
             style={{
-              color: isLocked ? '#BE123C' : 'var(--primary)',
+              color: isLocked ? undefined : 'var(--primary)',
             }}
           >
             {isLocked

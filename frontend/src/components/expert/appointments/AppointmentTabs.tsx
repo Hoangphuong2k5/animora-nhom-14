@@ -38,7 +38,12 @@ export function AppointmentTabs({
             <TabsTrigger
               key={tab.key}
               value={tab.key}
-              className="h-auto! flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap cursor-pointer text-zinc-500 hover:text-zinc-900 dark:text-muted-foreground dark:hover:text-foreground data-active:bg-[#6B1F2E] data-active:text-white dark:data-active:bg-[#6B1F2E] dark:data-active:text-white data-active:shadow-sm transition-all"
+              className={cn(
+                "h-auto! flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap cursor-pointer transition-all",
+                isActive
+                  ? "bg-[#6B1F2E] text-white hover:text-white dark:bg-[#6B1F2E] dark:text-white dark:hover:text-white data-active:bg-[#6B1F2E] data-active:text-white data-active:hover:text-white dark:data-active:bg-[#6B1F2E] dark:data-active:text-white dark:data-active:hover:text-white shadow-sm"
+                  : "text-zinc-500 hover:text-zinc-900 dark:text-muted-foreground dark:hover:text-foreground"
+              )}
             >
               <span>{tab.label}</span>
               <span

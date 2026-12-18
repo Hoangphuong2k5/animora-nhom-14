@@ -6,6 +6,7 @@ import {
   ClipboardCheck,
   HeartHandshake,
   Phone,
+  RefreshCw,
   RotateCcw,
   Scale,
   Search,
@@ -15,13 +16,14 @@ import {
 } from 'lucide-react';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import type { Booking, Language } from '@/types';
-import { CONTACT_INFO } from '@/constants/contact.constant';
+import { useLiveClinicSettings } from '@/hooks/portal/useLiveClinicSettings';
 import {
   SERVICE_CATEGORIES,
   ServiceCategoryId,
   ServiceEntity,
 } from '@/data/servicesData';
-import { getServiceRatingSummary } from '@/utils/serviceReviewHelpers';
+import type { LiveServiceEntity } from '@/services/animora/serviceApi';
+import type { ServiceRatingSummary } from '@/utils/serviceReviewHelpers';
 import { ServiceCatalogCard } from './ServiceCatalogCard';
 import { ServiceSpecialistStrip } from './ServiceSpecialistStrip';
 
@@ -29,10 +31,25 @@ interface ServiceCatalogViewProps {
   lang: Language;
   bookings?: Booking[];
   selectedCategory: ServiceCategoryId;
-  filteredServices: ServiceEntity[];
+  filteredServices: Array<ServiceEntity & Partial<LiveServiceEntity>>;
+  isLoading?: boolean;
+  error?: string | null;
+  onRetry?: () => void;
   onSelectCategory: (cat: ServiceCategoryId) => void;
   onOpenServiceDetail: (slug: string, e?: React.MouseEvent) => void;
-  onBookService: (serviceSlug?: string) => void;
+  onBookService: (serviceSlug?: string, doctorId?: string) => void;
+}
+
+function buildLiveRatingSummary(
+  srv: ServiceEntity & Partial<LiveServiceEntity>
+): ServiceRatingSummary {
+  const totalCount = Number(srv.reviewCount ?? 0);
+  const averageRating = totalCount > 0 ? Number(srv.ratingAvg ?? 5) : 0;
+  return {
+    averageRating,
+    totalCount,
+    distribution: { 5: totalCount, 4: 0, 3: 0, 2: 0, 1: 0 },
+  };
 }
 
 export const ServiceCatalogView = ({
@@ -40,11 +57,15 @@ export const ServiceCatalogView = ({
   bookings = [],
   selectedCategory,
   filteredServices,
+  isLoading = false,
+  error = null,
+  onRetry,
   onSelectCategory,
   onOpenServiceDetail,
   onBookService,
 }: ServiceCatalogViewProps) => {
   const isVi = lang === 'vi';
+  const liveSettings = useLiveClinicSettings();
   const [serviceQuery, setServiceQuery] = useState('');
 
   const displayedServices = useMemo(() => {
@@ -279,8 +300,62 @@ export const ServiceCatalogView = ({
           </div>
         </div>
 
-        {/* 4. Services Grid or Friendly Empty State */}
-        {displayedServices.length === 0 ? (
+        {/* 4. Services Grid (Loading / Error / Empty / Success) */}
+        {isLoading && displayedServices.length === 0 ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
+            {[0, 1, 2, 3].map((idx) => (
+              <div
+                key={idx}
+                className="rounded-[20px] border overflow-hidden animate-pulse"
+                style={{
+                  backgroundColor: 'var(--surface)',
+                  borderColor: 'var(--border)',
+                }}
+              >
+                <div
+                  className="h-40 w-full"
+                  style={{ backgroundColor: 'var(--surface-2)' }}
+                />
+                <div className="p-4 space-y-3">
+                  <div
+                    className="h-4 w-2/3 rounded-full"
+                    style={{ backgroundColor: 'var(--surface-2)' }}
+                  />
+                  <div
+                    className="h-3 w-full rounded-full"
+                    style={{ backgroundColor: 'var(--surface-2)' }}
+                  />
+                  <div
+                    className="h-9 w-full rounded-xl"
+                    style={{ backgroundColor: 'var(--surface-2)' }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : error && displayedServices.length === 0 ? (
+          <div
+            className="rounded-[24px] border p-10 text-center space-y-3"
+            style={{
+              backgroundColor: 'var(--surface)',
+              borderColor: 'var(--border)',
+            }}
+          >
+            <p className="text-sm font-bold text-red-600 dark:text-red-400">
+              {error}
+            </p>
+            {onRetry && (
+              <button
+                type="button"
+                onClick={onRetry}
+                className="btn-primary min-h-[42px] px-5 py-2 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>{isVi ? 'Thử tải lại' : 'Retry'}</span>
+              </button>
+            )}
+          </div>
+        ) : displayedServices.length === 0 ? (
           <div
             className="rounded-[24px] border p-10 text-center space-y-3"
             style={{
@@ -314,13 +389,13 @@ export const ServiceCatalogView = ({
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5 items-stretch">
             {displayedServices.map((srv) => (
               <ServiceCatalogCard
                 key={srv.slug}
                 srv={srv}
                 lang={lang}
-                ratingSummary={getServiceRatingSummary(srv.slug, bookings)}
+                ratingSummary={buildLiveRatingSummary(srv)}
                 onOpenServiceDetail={onOpenServiceDetail}
                 onBookService={onBookService}
               />
@@ -363,11 +438,11 @@ export const ServiceCatalogView = ({
 
           <div className="flex flex-wrap items-center gap-3 shrink-0">
             <a
-              href={CONTACT_INFO.phoneHref}
+              href={liveSettings.phoneHref}
               className="btn-secondary min-h-[46px] px-5 py-2.5 text-sm font-bold inline-flex items-center gap-2 cursor-pointer"
             >
               <Phone className="w-4 h-4" />
-              <span>{CONTACT_INFO.phoneDisplay}</span>
+              <span>{liveSettings.clinic.hotline}</span>
             </a>
             <button
               type="button"

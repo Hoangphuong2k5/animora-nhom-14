@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useId, useState } from "react";
 
 // ==========================================
 // 1. BIỂU ĐỒ CỘT (BAR CHART) - SỐ CA THEO NGÀY
@@ -286,31 +286,51 @@ export function LineChart({
   title,
   unit = "kg",
   height = 180,
-  strokeColor = "#6B1F2E",
+  strokeColor = "var(--primary)",
 }: LineChartProps) {
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const gradientId = useId().replace(/:/g, "");
+
   if (points.length === 0) return null;
 
   const width = 400;
-  const paddingX = 30;
-  const paddingY = 25;
+  const paddingX = 34;
+  const paddingTop = 30;
+  const paddingBottom = 26;
 
   const values = points.map((p) => p.value);
-  const minVal = Math.min(...values) * 0.95;
-  const maxVal = Math.max(...values) * 1.05;
+  const rawMin = Math.min(...values);
+  const rawMax = Math.max(...values);
+  const spread = rawMax - rawMin;
+  const buffer = spread === 0 ? Math.max(rawMax * 0.15, 0.4) : spread * 0.28;
+  const minVal = Math.max(0, rawMin - buffer);
+  const maxVal = rawMax + buffer;
   const range = maxVal - minVal || 1;
+  const plotHeight = height - paddingTop - paddingBottom;
 
-  const getX = (idx: number) =>
-    paddingX + (idx / Math.max(1, points.length - 1)) * (width - 2 * paddingX);
+  const getX = (idx: number) => {
+    if (points.length === 1) return width / 2;
+    return paddingX + (idx / (points.length - 1)) * (width - 2 * paddingX);
+  };
   const getY = (val: number) =>
-    height - paddingY - ((val - minVal) / range) * (height - 2 * paddingY);
+    paddingTop + plotHeight - ((val - minVal) / range) * plotHeight;
 
-  const pathD = points
-    .map((p, i) => `${i === 0 ? "M" : "L"} ${getX(i)} ${getY(p.value)}`)
-    .join(" ");
+  const baselineY = paddingTop + plotHeight;
+  const midY = paddingTop + plotHeight / 2;
 
-  const areaD = `${pathD} L ${getX(points.length - 1)} ${height - paddingY} L ${getX(
-    0
-  )} ${height - paddingY} Z`;
+  const pathD =
+    points.length > 1
+      ? points
+          .map((p, i) => `${i === 0 ? "M" : "L"} ${getX(i)} ${getY(p.value)}`)
+          .join(" ")
+      : "";
+
+  const areaD =
+    points.length > 1
+      ? `${pathD} L ${getX(points.length - 1)} ${baselineY} L ${getX(
+          0
+        )} ${baselineY} Z`
+      : "";
 
   return (
     <div className="w-full space-y-2">
@@ -324,70 +344,130 @@ export function LineChart({
           viewBox={`0 0 ${width} ${height}`}
           className="w-full h-auto overflow-visible"
         >
+          <defs>
+            <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor={strokeColor} stopOpacity="0.22" />
+              <stop offset="100%" stopColor={strokeColor} stopOpacity="0.01" />
+            </linearGradient>
+          </defs>
+
           {/* Subtle Grid */}
-          <line
-            x1={paddingX}
-            y1={getY(minVal)}
-            x2={width - paddingX}
-            y2={getY(minVal)}
-            stroke="currentColor"
-            className="text-zinc-200 dark:text-border"
-            strokeDasharray="2 2"
-          />
-          <line
-            x1={paddingX}
-            y1={getY(maxVal)}
-            x2={width - paddingX}
-            y2={getY(maxVal)}
-            stroke="currentColor"
-            className="text-zinc-200 dark:text-border"
-            strokeDasharray="2 2"
-          />
+          {[paddingTop, midY, baselineY].map((yPos, i) => (
+            <line
+              key={i}
+              x1={paddingX}
+              y1={yPos}
+              x2={width - paddingX}
+              y2={yPos}
+              stroke="currentColor"
+              className="text-zinc-200 dark:text-border"
+              strokeDasharray="3 3"
+            />
+          ))}
+
+          {/* Single-point subtle vertical guide */}
+          {points.length === 1 && (
+            <line
+              x1={getX(0)}
+              y1={getY(points[0].value)}
+              x2={getX(0)}
+              y2={baselineY}
+              stroke={strokeColor}
+              strokeOpacity="0.3"
+              strokeDasharray="3 3"
+            />
+          )}
 
           {/* Area under curve */}
-          <path d={areaD} fill={strokeColor} fillOpacity="0.08" />
+          {areaD && <path d={areaD} fill={`url(#${gradientId})`} />}
 
           {/* Line */}
-          <path
-            d={pathD}
-            fill="none"
-            stroke={strokeColor}
-            strokeWidth="2.5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
+          {pathD && (
+            <path
+              d={pathD}
+              fill="none"
+              stroke={strokeColor}
+              strokeWidth="2.75"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          )}
 
-          {/* Dots */}
-          {points.map((p, idx) => (
-            <g key={idx} className="group cursor-pointer">
-              <circle
-                cx={getX(idx)}
-                cy={getY(p.value)}
-                r="4"
-                fill={strokeColor}
-                className="transition-transform group-hover:scale-150"
-              />
-              <text
-                x={getX(idx)}
-                y={getY(p.value) - 10}
-                textAnchor="middle"
-                fontSize="10"
-                fontWeight="bold"
-                className="fill-zinc-700 dark:fill-muted-foreground pointer-events-none"
+          {/* Dots & Labels */}
+          {points.map((p, idx) => {
+            const cx = getX(idx);
+            const cy = getY(p.value);
+            const isHovered = hoveredIdx === idx;
+            const showValueLabel =
+              points.length <= 6 ||
+              isHovered ||
+              idx === 0 ||
+              idx === points.length - 1;
+
+            return (
+              <g
+                key={`${p.label}-${idx}`}
+                className="cursor-pointer"
+                onMouseEnter={() => setHoveredIdx(idx)}
+                onMouseLeave={() => setHoveredIdx(null)}
               >
-                {p.value} {unit}
-              </text>
-              <text
-                x={getX(idx)}
-                y={height - 8}
-                textAnchor="middle"
-                fontSize="9"
-                className="fill-zinc-400 dark:fill-muted-foreground/80 pointer-events-none"
-              >
-                {p.label}
-              </text>
-            </g>
-          ))}
+                {/* Invisible wider hit area */}
+                <circle cx={cx} cy={cy} r="14" fill="transparent" />
+
+                {isHovered && (
+                  <circle
+                    cx={cx}
+                    cy={cy}
+                    r="9"
+                    fill={strokeColor}
+                    fillOpacity="0.16"
+                  />
+                )}
+
+                <circle
+                  cx={cx}
+                  cy={cy}
+                  r={isHovered ? 5.5 : 4.25}
+                  fill={strokeColor}
+                  stroke="var(--card)"
+                  strokeWidth="2"
+                  className="transition-all duration-150"
+                />
+
+                {showValueLabel && (
+                  <text
+                    x={cx}
+                    y={cy - 11}
+                    textAnchor="middle"
+                    fontSize={isHovered ? "11" : "10"}
+                    fontWeight="bold"
+                    className={
+                      isHovered
+                        ? "fill-zinc-900 dark:fill-foreground pointer-events-none"
+                        : "fill-zinc-700 dark:fill-foreground/85 pointer-events-none"
+                    }
+                  >
+                    {p.value} {unit}
+                  </text>
+                )}
+
+                <text
+                  x={cx}
+                  y={height - 6}
+                  textAnchor="middle"
+                  fontSize="9.5"
+                  fontWeight={isHovered ? "bold" : "normal"}
+                  className={
+                    isHovered
+                      ? "fill-zinc-800 dark:fill-foreground pointer-events-none"
+                      : "fill-zinc-400 dark:fill-muted-foreground pointer-events-none"
+                  }
+                >
+                  {p.label}
+                </text>
+              </g>
+            );
+          })}
         </svg>
       </div>
     </div>

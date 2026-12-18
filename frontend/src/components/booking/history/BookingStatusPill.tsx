@@ -30,12 +30,7 @@ export const BookingStatusPill = ({
       return (
         <span
           data-testid="booking-status-pill"
-          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold whitespace-nowrap border"
-          style={{
-            backgroundColor: '#FFF4E5',
-            color: '#9A4A06',
-            borderColor: '#FDBA74',
-          }}
+          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold whitespace-nowrap border bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-500/15 dark:text-amber-200 dark:border-amber-400/35"
         >
           <Clock className="w-3.5 h-3.5 shrink-0" />
           <span>{isVi ? 'Giữ chỗ (10p)' : 'On Hold (10m)'}</span>
@@ -45,12 +40,11 @@ export const BookingStatusPill = ({
       return (
         <span
           data-testid="booking-status-pill"
-          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold whitespace-nowrap border"
-          style={{
-            backgroundColor: darkMode ? '#374151' : '#F3F4F6',
-            color: darkMode ? '#D1D5DB' : '#4B5563',
-            borderColor: darkMode ? '#4B5563' : '#D1D5DB',
-          }}
+          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold whitespace-nowrap border ${
+            darkMode
+              ? 'bg-gray-700 text-gray-200 border-gray-600'
+              : 'bg-gray-100 text-gray-700 border-gray-300 dark:bg-gray-700 dark:text-gray-200 dark:border-gray-600'
+          }`}
         >
           <Clock className="w-3.5 h-3.5 shrink-0" />
           <span>{isVi ? 'Hết hạn giữ chỗ' : 'Hold Expired'}</span>
@@ -60,12 +54,7 @@ export const BookingStatusPill = ({
       return (
         <span
           data-testid="booking-status-pill"
-          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold whitespace-nowrap border"
-          style={{
-            backgroundColor: '#E0F2FE',
-            color: '#075985',
-            borderColor: '#7DD3FC',
-          }}
+          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold whitespace-nowrap border bg-sky-50 text-sky-800 border-sky-300 dark:bg-sky-500/15 dark:text-sky-200 dark:border-sky-400/35"
         >
           <MapPin className="w-3.5 h-3.5 shrink-0" />
           <span>{isVi ? 'Đã đến' : 'Checked in'}</span>
@@ -75,12 +64,7 @@ export const BookingStatusPill = ({
       return (
         <span
           data-testid="booking-status-pill"
-          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold whitespace-nowrap border"
-          style={{
-            backgroundColor: '#EDE9FE',
-            color: '#5B21B6',
-            borderColor: '#C4B5FD',
-          }}
+          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold whitespace-nowrap border bg-violet-50 text-violet-800 border-violet-300 dark:bg-violet-500/15 dark:text-violet-200 dark:border-violet-400/35"
         >
           <Activity className="w-3.5 h-3.5 shrink-0" />
           <span>{isVi ? 'Đang làm' : 'In progress'}</span>
@@ -90,12 +74,7 @@ export const BookingStatusPill = ({
       return (
         <span
           data-testid="booking-status-pill"
-          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold whitespace-nowrap border"
-          style={{
-            backgroundColor: '#FEF3C7',
-            color: '#92400E',
-            borderColor: '#F59E0B',
-          }}
+          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold whitespace-nowrap border bg-amber-100 text-amber-900 border-amber-400 dark:bg-amber-500/20 dark:text-amber-200 dark:border-amber-400/40"
         >
           <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
           <span>{isVi ? 'Cần điều phối' : 'Reassigning'}</span>
@@ -150,12 +129,11 @@ export const BookingStatusPill = ({
       return (
         <span
           data-testid="booking-status-pill"
-          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold whitespace-nowrap border"
-          style={{
-            backgroundColor: darkMode ? '#374151' : '#E5E7EB',
-            color: darkMode ? '#F9FAFB' : '#1F2937',
-            borderColor: darkMode ? '#4B5563' : '#D1D5DB',
-          }}
+          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold whitespace-nowrap border ${
+            darkMode
+              ? 'bg-gray-700 text-gray-100 border-gray-600'
+              : 'bg-gray-200 text-gray-800 border-gray-300 dark:bg-gray-700 dark:text-gray-100 dark:border-gray-600'
+          }`}
         >
           <XCircle className="w-3.5 h-3.5 shrink-0" />
           <span>{isVi ? 'Đã hủy' : 'Cancelled'}</span>
@@ -165,12 +143,11 @@ export const BookingStatusPill = ({
       return (
         <span
           data-testid="booking-status-pill"
-          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold whitespace-nowrap border"
-          style={{
-            backgroundColor: darkMode ? '#374151' : '#E5E7EB',
-            color: darkMode ? '#F9FAFB' : '#1F2937',
-            borderColor: darkMode ? '#4B5563' : '#D1D5DB',
-          }}
+          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold whitespace-nowrap border ${
+            darkMode
+              ? 'bg-gray-700 text-gray-100 border-gray-600'
+              : 'bg-gray-200 text-gray-800 border-gray-300 dark:bg-gray-700 dark:text-gray-100 dark:border-gray-600'
+          }`}
         >
           <AlertCircle className="w-3.5 h-3.5 shrink-0" />
           <span>{isVi ? 'Không đến' : 'No-show'}</span>

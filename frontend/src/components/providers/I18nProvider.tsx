@@ -3,8 +3,7 @@
 import {
   createContext,
   useContext,
-  useEffect,
-  useState,
+  useSyncExternalStore,
   useTransition,
 } from "react";
 import { useRouter } from "next/navigation";
@@ -77,6 +76,42 @@ interface I18nContextValue {
 
 const I18nContext = createContext<I18nContextValue | null>(null);
 
+const i18nListeners = new Set<() => void>();
+let currentLocaleOverride: SupportedLocale | null = null;
+
+function subscribeLocale(listener: () => void) {
+  i18nListeners.add(listener);
+  if (typeof window !== "undefined") {
+    window.addEventListener("storage", listener);
+  }
+  return () => {
+    i18nListeners.delete(listener);
+    if (typeof window !== "undefined") {
+      window.removeEventListener("storage", listener);
+    }
+  };
+}
+
+function readClientLocale(fallback: SupportedLocale): SupportedLocale {
+  if (currentLocaleOverride) return currentLocaleOverride;
+  if (typeof document === "undefined") return fallback;
+  try {
+    const cookieMatch = document.cookie
+      .split("; ")
+      .find((row) => row.startsWith(`${COOKIE_KEYS.LOCALE}=`))
+      ?.split("=")[1] as SupportedLocale | undefined;
+    const saved =
+      cookieMatch ||
+      (localStorage.getItem(COOKIE_KEYS.LOCALE) as SupportedLocale | null);
+    if (saved === "vi" || saved === "en") {
+      return saved;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return fallback;
+}
+
 export function I18nProvider({
   children,
   defaultLocale = "vi",
@@ -84,29 +119,22 @@ export function I18nProvider({
   children: React.ReactNode;
   defaultLocale?: SupportedLocale;
 }) {
-  const [locale, setLocaleState] = useState<SupportedLocale>(defaultLocale);
+  const locale = useSyncExternalStore(
+    subscribeLocale,
+    () => readClientLocale(defaultLocale),
+    () => defaultLocale
+  );
   const [isPending, startTransition] = useTransition();
   const router = useRouter();
 
-  // Khôi phục ngôn ngữ đã lưu sau khi mount để không gây lỗi Hydration Mismatch với Static Shell
-  useEffect(() => {
-    const cookieMatch = document.cookie
-      .split("; ")
-      .find((row) => row.startsWith(`${COOKIE_KEYS.LOCALE}=`))
-      ?.split("=")[1] as SupportedLocale | undefined;
-
-    const saved =
-      cookieMatch ||
-      (localStorage.getItem(COOKIE_KEYS.LOCALE) as SupportedLocale | null);
-
-    if (saved === "vi" || saved === "en") {
-      setLocaleState(saved);
-    }
-  }, []);
-
   const setLocale = (nextLocale: SupportedLocale) => {
-    setLocaleState(nextLocale);
-    localStorage.setItem(COOKIE_KEYS.LOCALE, nextLocale);
+    currentLocaleOverride = nextLocale;
+    try {
+      localStorage.setItem(COOKIE_KEYS.LOCALE, nextLocale);
+    } catch {
+      // ignore storage errors
+    }
+    i18nListeners.forEach((listener) => listener());
 
     startTransition(async () => {
       await setLocaleAction(nextLocale);

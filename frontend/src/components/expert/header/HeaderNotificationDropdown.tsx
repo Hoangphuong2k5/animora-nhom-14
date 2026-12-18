@@ -4,6 +4,7 @@ import React, { useMemo } from "react";
 import {
   Bell,
   Calendar,
+  CalendarX2,
   CheckCircle2,
   Clock,
   Star,
@@ -21,6 +22,8 @@ interface HeaderNotificationDropdownProps {
   onToggle: () => void;
   onClose: () => void;
   onMarkAllRead: () => void;
+  onRefresh?: () => void;
+  isRefreshing?: boolean;
   onSelectNotification: (id: string, href?: string) => void;
   title: string;
   markAllReadLabel: string;
@@ -28,7 +31,18 @@ interface HeaderNotificationDropdownProps {
   lang: "vi" | "en";
 }
 
-function getNotifIcon(type: ExpertNotificationType) {
+function getNotifIcon(
+  type: ExpertNotificationType,
+  notificationCode?: string,
+  severity?: "info" | "warning" | "urgent"
+) {
+  const code = String(notificationCode || "").toUpperCase();
+  if (
+    type === "shift_result" &&
+    (code.includes("REJECT") || code.includes("REMOVED") || severity === "warning")
+  ) {
+    return <CalendarX2 className="size-4 text-rose-500" />;
+  }
   switch (type) {
     case "new_booking":
       return <Calendar className="size-4 text-emerald-500" />;
@@ -38,7 +52,7 @@ function getNotifIcon(type: ExpertNotificationType) {
     case "new_review":
       return <Star className="size-4 text-yellow-500 fill-yellow-500" />;
     case "shift_result":
-      return <CheckCircle2 className="size-4 text-blue-500" />;
+      return <CheckCircle2 className="size-4 text-emerald-500" />;
     default:
       return <Bell className="size-4 text-muted-foreground" />;
   }
@@ -51,6 +65,8 @@ export function HeaderNotificationDropdown({
   onToggle,
   onClose,
   onMarkAllRead,
+  onRefresh,
+  isRefreshing = false,
   onSelectNotification,
   title,
   markAllReadLabel,
@@ -65,7 +81,8 @@ export function HeaderNotificationDropdown({
         description: n.body[lang],
         time: n.at,
         unread: n.unread,
-        icon: getNotifIcon(n.type),
+        severity: n.severity,
+        icon: getNotifIcon(n.type, n.notificationCode, n.severity),
         href: n.href,
       })),
     [notifications, lang]
@@ -89,6 +106,8 @@ export function HeaderNotificationDropdown({
       emptyLabel={noNotificationsLabel}
       tooltipLabel={title}
       onMarkAllRead={onMarkAllRead}
+      onRefresh={onRefresh}
+      isRefreshing={isRefreshing}
       onSelectItem={(item) => onSelectNotification(item.id, item.href)}
     />
   );

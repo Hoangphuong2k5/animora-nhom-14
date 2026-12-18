@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { useTheme } from "@/contexts/ThemeContext";
 import { PawBubbleLayer } from "./PawBubbleLayer";
 import { CursorPawTrail } from "./CursorPawTrail";
+import { isInternalPortalRoute } from "@/utils/pawBubbles";
 
 export function ClientVisualEffects() {
   const [isMounted, setIsMounted] = useState(false);
@@ -23,15 +24,8 @@ export function ClientVisualEffects() {
     };
   }, []);
 
-  // Các trang nội bộ admin, quản lý, nhân viên, bác sĩ hoàn toàn không chạy hiệu ứng
-  const isInternalPortal =
-    pathname?.startsWith("/admin") ||
-    pathname?.startsWith("/manager") ||
-    pathname?.startsWith("/expert") ||
-    pathname?.startsWith("/supplier") ||
-    pathname?.startsWith("/receptionist") ||
-    pathname?.startsWith("/staff") ||
-    pathname?.startsWith("/doctor");
+  // Các trang nội bộ admin, quản lý, nhân viên, bác sĩ, lễ tân, nhà cung cấp không chạy hiệu ứng
+  const isInternalPortal = isInternalPortalRoute(pathname);
 
   if (!isMounted || isInternalPortal) {
     return null;
@@ -40,7 +34,7 @@ export function ClientVisualEffects() {
   return (
     <>
       <PawBubbleLayer darkMode={darkMode} />
-      <CursorPawTrail />
+      <CursorPawTrail darkMode={darkMode} />
     </>
   );
 }

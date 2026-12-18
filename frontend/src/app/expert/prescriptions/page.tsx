@@ -1,19 +1,14 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React from "react";
 import Link from "next/link";
-import { CheckCircle2, Plus, ShieldAlert } from "lucide-react";
+import { Plus, ShieldAlert } from "lucide-react";
 import { useExpert } from "@/components/expert/ExpertProvider";
 import { DataTable, ColumnDef } from "@/components/expert/DataTable";
 import { StatusBadge } from "@/components/expert/StatusBadge";
 import { VetRouteGuard } from "@/components/expert/VetOnly";
 import { PrescriptionDetailModal } from "@/components/expert/prescriptions/PrescriptionDetailModal";
 import { usePrescriptionFilters } from "@/hooks/expert/usePrescriptionFilters";
-import {
-  readPaidPrescriptionIds,
-  RECEPTIONIST_SYNC_EVENT,
-} from "@/data/receptionistOpsData";
-import { EXPERT_SYNC_EVENT } from "@/utils/clinicalSync";
 import { Prescription } from "@/types/expert.type";
 import { ROUTES } from "@/constants/config.constant";
 import {
@@ -39,23 +34,6 @@ const STATUS_FILTER_ITEMS: Record<string, string> = {
 
 export default function ExpertPrescriptionsPage() {
   const { store, allPets, allOwners } = useExpert();
-  const [paidAtCounterIds, setPaidAtCounterIds] = useState<string[]>([]);
-
-  useEffect(() => {
-    const syncPaidIds = () => {
-      setPaidAtCounterIds(readPaidPrescriptionIds());
-    };
-    const timerId = window.setTimeout(syncPaidIds, 0);
-    window.addEventListener(RECEPTIONIST_SYNC_EVENT, syncPaidIds);
-    window.addEventListener(EXPERT_SYNC_EVENT, syncPaidIds);
-    window.addEventListener("storage", syncPaidIds);
-    return () => {
-      window.clearTimeout(timerId);
-      window.removeEventListener(RECEPTIONIST_SYNC_EVENT, syncPaidIds);
-      window.removeEventListener(EXPERT_SYNC_EVENT, syncPaidIds);
-      window.removeEventListener("storage", syncPaidIds);
-    };
-  }, []);
 
   const {
     filterSeverity,
@@ -183,24 +161,13 @@ export default function ExpertPrescriptionsPage() {
       key: "status",
       header: "Trạng thái",
       render: (p) => {
-        const isPaidCounter = paidAtCounterIds.includes(p.id);
-        return (
-          <div className="flex flex-col items-start gap-1">
-            {p.severity === "severe" ? (
-              <StatusBadge status="needs_revisit" size="sm" />
-            ) : p.refillsUsed >= p.refillsAllowed ? (
-              <StatusBadge status="exhausted" size="sm" />
-            ) : (
-              <StatusBadge status="active" size="sm" />
-            )}
-            {isPaidCounter && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-                <CheckCircle2 className="w-2.5 h-2.5 shrink-0" />
-                <span>Đã thu tại quầy LT</span>
-              </span>
-            )}
-          </div>
-        );
+        if (p.severity === "severe") {
+          return <StatusBadge status="needs_revisit" size="sm" />;
+        }
+        if (p.refillsUsed >= p.refillsAllowed) {
+          return <StatusBadge status="exhausted" size="sm" />;
+        }
+        return <StatusBadge status="active" size="sm" />;
       },
     },
     {
@@ -322,7 +289,6 @@ export default function ExpertPrescriptionsPage() {
         {selectedRx && (
           <PrescriptionDetailModal
             rx={selectedRx}
-            isPaidAtCounter={paidAtCounterIds.includes(selectedRx.id)}
             onClose={() => setSelectedRx(null)}
           />
         )}

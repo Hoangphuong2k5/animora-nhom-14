@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import {
   Booking,
   Language,
@@ -7,67 +7,17 @@ import {
   UserAccount,
   Vaccination,
 } from '@/types/animora.type';
-import {
-  initialPets,
-  initialProducts,
-  initialVaccinations,
-} from '@/data/mockData';
-import { stripUnsupportedCatalogProducts } from '@/data/shopData';
-import { createLiveSeededServiceBookings } from '@/data/serviceBookingData';
 import { translations } from '@/data/translations';
-import { safeGetStorage, safeSetStorage } from '@/utils/cartLogic';
 import {
   ADMIN_BOOKINGS_SYNC_EVENT,
   PET_SYNC_EVENT,
-  syncMultiServiceBookingToAllExperts,
-} from '@/utils/clinicalSync';
-import { ORDERS_SYNC_EVENT } from '@/utils/orderSync';
-import { MEDICINE_BOX_SYNC_EVENT } from '@/utils/medicineBoxSync';
-import {
-  getScopedPetsStorageKey,
-  loadScopedPetsForUser,
-  loadScopedVaccinationsForUser,
-  saveScopedPetsForUser,
-  saveScopedVaccinationsForUser,
-} from '@/utils/petOwnerScope';
+} from '@/sync/clinicalSync';
+import { ORDERS_SYNC_EVENT } from '@/sync/orderSync';
+import { MEDICINE_BOX_SYNC_EVENT } from '@/sync/medicineBoxSync';
 import { fetchBookings } from '@/services/animora/bookingApi';
+import { fetchPublicProducts } from '@/services/animora/productApi';
+import { fetchPets } from '@/services/animora/petApi';
 import { ToastOptions } from './useAnimoraPreferences';
-
-const SHOP_PRODUCTS_STORAGE_KEY = 'animora_shop_products_v2';
-
-function loadWarehouseShopProducts(): Array<Product & { isHidden?: boolean }> {
-  const stored = safeGetStorage<Array<Product & { isHidden?: boolean }>>(
-    SHOP_PRODUCTS_STORAGE_KEY,
-    []
-  );
-  if (Array.isArray(stored) && stored.length > 0) {
-    const cleaned = stripUnsupportedCatalogProducts(stored);
-    if (cleaned.length !== stored.length) {
-      safeSetStorage(SHOP_PRODUCTS_STORAGE_KEY, cleaned);
-    }
-    return cleaned;
-  }
-  return initialProducts;
-}
-
-function sanitizeLegacyBirdVaccinations(list: Vaccination[]): Vaccination[] {
-  return list.map((vac) => {
-    const lower = (vac.vaccineName || '').toLowerCase();
-    if (vac.id === 'vac-11' || lower.includes('polyomavirus') || lower.includes('vẹt')) {
-      return {
-        ...vac,
-        vaccineName: 'Vắc-xin Xuất huyết Thỏ (RHDV2)',
-      };
-    }
-    if (vac.id === 'vac-12' || lower.includes('kiểm tra mỏ')) {
-      return {
-        ...vac,
-        vaccineName: 'Kiểm tra răng cửa & cắt móng định kỳ',
-      };
-    }
-    return vac;
-  });
-}
 
 interface UseAnimoraDomainDataParams {
   lang: Language;
@@ -77,8 +27,8 @@ interface UseAnimoraDomainDataParams {
 }
 
 /**
- * Manages pets, vaccinations, products, and bookings
- * along with localStorage persistence and CRUD handlers.
+ * Manages live domain state for pets, products, and bookings backed 100% by Animora API v1 & SQL Server.
+ * Exposes loading, error, and refetch callbacks with zero silent mock fallbacks.
  */
 export function useAnimoraDomainData({
   lang,
@@ -87,161 +37,209 @@ export function useAnimoraDomainData({
   addToast,
 }: UseAnimoraDomainDataParams) {
   const [pets, setPets] = useState<Pet[]>([]);
-  const loadedPetsUserKeyRef = useRef<string | null>(null);
+  const [petsLoading, setPetsLoading] = useState<boolean>(false);
+  const [petsError, setPetsError] = useState<string | null>(null);
   const [vaccinations, setVaccinations] = useState<Vaccination[]>([]);
-  const [products, setProducts] = useState<Product[]>(initialProducts);
+
+  const [products, setProducts] = useState<Product[]>([]);
+  const [productsLoading, setProductsLoading] = useState<boolean>(true);
+  const [productsError, setProductsError] = useState<string | null>(null);
+
   const [bookings, setBookings] = useState<Booking[]>([]);
+  const [bookingsLoading, setBookingsLoading] = useState<boolean>(false);
+  const [bookingsError, setBookingsError] = useState<string | null>(null);
+
+  const refetchProducts = useCallback(async () => {
+    setProductsLoading(true);
+    setProductsError(null);
+    try {
+      const apiProducts = await fetchPublicProducts({
+        include_out_of_stock: true,
+        limit: 100,
+      });
+      setProducts(apiProducts);
+    } catch (err) {
+      setProductsError(
+        err instanceof Error
+          ? err.message
+          : lang === 'vi'
+            ? 'Không thể tải danh sách sản phẩm từ máy chủ.'
+            : 'Failed to load products from server.'
+      );
+    } finally {
+      setProductsLoading(false);
+    }
+  }, [lang]);
+
+  const refetchPets = useCallback(async () => {
+    if (!currentUser) {
+      setPets([]);
+      setVaccinations([]);
+      setPetsError(null);
+      setPetsLoading(false);
+      return;
+    }
+    setPetsLoading(true);
+    setPetsError(null);
+    try {
+      const apiPets = await fetchPets(false);
+      setPets(apiPets);
+    } catch (err) {
+      setPetsError(
+        err instanceof Error
+          ? err.message
+          : lang === 'vi'
+            ? 'Không thể tải danh sách thú cưng từ máy chủ.'
+            : 'Failed to load pet profiles from server.'
+      );
+    } finally {
+      setPetsLoading(false);
+    }
+  }, [currentUser, lang]);
+
+  const refetchBookings = useCallback(async () => {
+    if (!currentUser) {
+      setBookings([]);
+      setBookingsError(null);
+      setBookingsLoading(false);
+      return;
+    }
+    setBookingsLoading(true);
+    setBookingsError(null);
+    try {
+      const apiBookings = await fetchBookings();
+      setBookings(apiBookings);
+    } catch (err) {
+      setBookingsError(
+        err instanceof Error
+          ? err.message
+          : lang === 'vi'
+            ? 'Không thể tải danh sách lịch hẹn từ máy chủ.'
+            : 'Failed to load bookings from server.'
+      );
+    } finally {
+      setBookingsLoading(false);
+    }
+  }, [currentUser, lang]);
 
   const hydrateDomainFromStorage = useCallback(() => {
-    setProducts(loadWarehouseShopProducts());
-
-    const parsedBookings = safeGetStorage<Booking[]>('animora_bookings_v2', []);
-    if (Array.isArray(parsedBookings) && parsedBookings.length > 0) {
-      setBookings(parsedBookings);
-    } else {
-      setBookings(createLiveSeededServiceBookings());
+    void refetchProducts();
+    if (currentUser) {
+      void refetchPets();
+      void refetchBookings();
     }
+  }, [currentUser, refetchBookings, refetchPets, refetchProducts]);
 
-    // Hydrate from Backend APIs when user session / backend is active
-    fetchBookings()
-      .then((apiBookings) => {
-        if (Array.isArray(apiBookings) && apiBookings.length > 0) {
-          setBookings(apiBookings);
-          safeSetStorage('animora_bookings_v2', apiBookings);
-        }
-      })
-      .catch(() => {
-        // Fallback already populated from storage/seed
-      });
-  }, []);
-
-  // Nạp danh sách thú cưng & tiêm chủng đúng theo từng tài khoản trên Front-end
+  // Refetch authenticated customer pets & bookings whenever signed-in account changes
   useEffect(() => {
     if (!isStorageHydrated) return;
     let cancelled = false;
-    const scopeKey = currentUser ? getScopedPetsStorageKey(currentUser) : null;
-    loadedPetsUserKeyRef.current = scopeKey;
-
-    const loadScoped = () => {
+    queueMicrotask(() => {
       if (cancelled) return;
-      setPets(loadScopedPetsForUser(currentUser, initialPets));
-      setVaccinations(
-        sanitizeLegacyBirdVaccinations(
-          loadScopedVaccinationsForUser(currentUser, initialVaccinations)
-        )
-      );
-    };
+      void refetchPets();
+      void refetchBookings();
+    });
 
-    loadScoped();
-    window.addEventListener(PET_SYNC_EVENT, loadScoped);
-    return () => {
-      cancelled = true;
-      window.removeEventListener(PET_SYNC_EVENT, loadScoped);
+    const handlePetsSync = () => {
+      void refetchPets();
     };
-  }, [currentUser, isStorageHydrated]);
-
-  useEffect(() => {
-    if (!isStorageHydrated) return;
-    const handleBookingsSync = () => {
-      const syncedBookings = safeGetStorage<Booking[]>('animora_bookings_v2', []);
-      if (Array.isArray(syncedBookings) && syncedBookings.length > 0) {
-        setBookings(syncedBookings);
+    const handleBookingsSync = (event: Event) => {
+      if (
+        event instanceof CustomEvent &&
+        event.detail &&
+        typeof event.detail === 'object' &&
+        (event.detail as { source?: string }).source === 'useAnimoraDomainData'
+      ) {
+        return;
       }
+      void refetchBookings();
     };
     const handleProductsSync = () => {
-      setProducts(loadWarehouseShopProducts());
+      void refetchProducts();
     };
-    window.addEventListener('animora_bookings_sync', handleBookingsSync);
+
+    window.addEventListener(PET_SYNC_EVENT, handlePetsSync);
+    window.addEventListener(ADMIN_BOOKINGS_SYNC_EVENT, handleBookingsSync);
     window.addEventListener(ORDERS_SYNC_EVENT, handleProductsSync);
     window.addEventListener(MEDICINE_BOX_SYNC_EVENT, handleProductsSync);
-    window.addEventListener('storage', handleBookingsSync);
-    window.addEventListener('storage', handleProductsSync);
+
     return () => {
-      window.removeEventListener('animora_bookings_sync', handleBookingsSync);
+      cancelled = true;
+      window.removeEventListener(PET_SYNC_EVENT, handlePetsSync);
+      window.removeEventListener(ADMIN_BOOKINGS_SYNC_EVENT, handleBookingsSync);
       window.removeEventListener(ORDERS_SYNC_EVENT, handleProductsSync);
       window.removeEventListener(MEDICINE_BOX_SYNC_EVENT, handleProductsSync);
-      window.removeEventListener('storage', handleBookingsSync);
-      window.removeEventListener('storage', handleProductsSync);
     };
-  }, [isStorageHydrated]);
-
-  useEffect(() => {
-    if (!isStorageHydrated || !currentUser) return;
-    const scopeKey = getScopedPetsStorageKey(currentUser);
-    if (loadedPetsUserKeyRef.current !== scopeKey) return;
-    saveScopedPetsForUser(currentUser, pets);
-  }, [pets, currentUser, isStorageHydrated]);
-
-  useEffect(() => {
-    if (!isStorageHydrated || !currentUser) return;
-    const scopeKey = getScopedPetsStorageKey(currentUser);
-    if (loadedPetsUserKeyRef.current !== scopeKey) return;
-    saveScopedVaccinationsForUser(currentUser, vaccinations);
-  }, [vaccinations, currentUser, isStorageHydrated]);
+  }, [currentUser, isStorageHydrated, refetchBookings, refetchPets, refetchProducts]);
 
   const handleAddBooking = useCallback(
     (newBooking: Booking) => {
-      setBookings((prev) => {
-        const next = [...prev, newBooking];
-        safeSetStorage('animora_bookings_v2', next);
-        return next;
-      });
+      setBookings((prev) => [newBooking, ...prev.filter((b) => b.id !== newBooking.id)]);
       if (typeof window !== 'undefined') {
-        window.dispatchEvent(new Event(ADMIN_BOOKINGS_SYNC_EVENT));
+        window.dispatchEvent(
+          new CustomEvent(ADMIN_BOOKINGS_SYNC_EVENT, {
+            detail: { source: 'useAnimoraDomainData' },
+          })
+        );
       }
-      syncMultiServiceBookingToAllExperts(newBooking, 'Khách hàng');
       addToast(translations[lang].quickBooking.successToast);
+      void refetchBookings();
     },
-    [addToast, lang]
+    [addToast, lang, refetchBookings]
   );
 
-  const handleUpdateBooking = useCallback((updatedBooking: Booking) => {
-    setBookings((prev) => {
-      const next = prev.map((b) =>
-        b.id === updatedBooking.id ? updatedBooking : b
+  const handleUpdateBooking = useCallback(
+    (updatedBooking: Booking) => {
+      setBookings((prev) =>
+        prev.map((b) => (b.id === updatedBooking.id ? updatedBooking : b))
       );
-      safeSetStorage('animora_bookings_v2', next);
-      return next;
-    });
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new Event(ADMIN_BOOKINGS_SYNC_EVENT));
-    }
-    syncMultiServiceBookingToAllExperts(updatedBooking, 'Khách hàng');
-  }, []);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent(ADMIN_BOOKINGS_SYNC_EVENT, {
+            detail: { source: 'useAnimoraDomainData' },
+          })
+        );
+      }
+      void refetchBookings();
+    },
+    [refetchBookings]
+  );
 
   const handleUpdatePet = useCallback(
     (updatedPet: Pet, updatedVaccinations: Vaccination[]) => {
       setPets((prev) =>
         prev.map((p) => (p.id === updatedPet.id ? updatedPet : p))
       );
-      setVaccinations((prev) => {
-        const otherVac = prev.filter((v) => v.petId !== updatedPet.id);
-        return [...otherVac, ...updatedVaccinations];
-      });
+      if (updatedVaccinations.length > 0) {
+        setVaccinations((prev) => {
+          const otherVac = prev.filter((v) => v.petId !== updatedPet.id);
+          return [...otherVac, ...updatedVaccinations];
+        });
+      }
       addToast(translations[lang].petProfiles.saveSuccessToast);
+      void refetchPets();
     },
-    [addToast, lang]
+    [addToast, lang, refetchPets]
   );
 
   const handleAddPet = useCallback(
     (newPet: Pet, newVaccines: Vaccination[]) => {
-      setPets((prev) => {
-        const next = prev.some((p) => p.id === newPet.id)
+      setPets((prev) =>
+        prev.some((p) => p.id === newPet.id)
           ? prev.map((p) => (p.id === newPet.id ? newPet : p))
-          : [...prev, newPet];
-        if (currentUser) {
-          saveScopedPetsForUser(currentUser, next);
-        }
-        return next;
-      });
-      setVaccinations((prev) => [...prev, ...newVaccines]);
+          : [newPet, ...prev]
+      );
+      if (newVaccines.length > 0) {
+        setVaccinations((prev) => [...prev, ...newVaccines]);
+      }
       addToast(
         lang === 'vi'
           ? `Đã thêm hồ sơ mới cho bé ${newPet.name}!`
           : `Added new profile for ${newPet.name}!`
       );
+      void refetchPets();
     },
-    [addToast, currentUser, lang]
+    [addToast, lang, refetchPets]
   );
 
   const handleDeletePet = useCallback(
@@ -251,18 +249,28 @@ export function useAnimoraDomainData({
       setVaccinations((prev) => prev.filter((v) => v.petId !== petId));
       addToast(
         lang === 'vi'
-          ? `Đã xóa hồ sơ của bé ${target?.name || 'thú cưng'}!`
-          : `Deleted ${target?.name || 'pet'}'s profile!`
+          ? `Đã ẩn hồ sơ của bé ${target?.name || 'thú cưng'}!`
+          : `Hidden ${target?.name || 'pet'}'s profile!`
       );
+      void refetchPets();
     },
-    [addToast, lang, pets]
+    [addToast, lang, pets, refetchPets]
   );
 
   return {
     pets,
+    petsLoading,
+    petsError,
+    refetchPets,
     vaccinations,
     products,
+    productsLoading,
+    productsError,
+    refetchProducts,
     bookings,
+    bookingsLoading,
+    bookingsError,
+    refetchBookings,
     hydrateDomainFromStorage,
     handleAddBooking,
     handleUpdateBooking,
@@ -271,4 +279,3 @@ export function useAnimoraDomainData({
     handleDeletePet,
   };
 }
-

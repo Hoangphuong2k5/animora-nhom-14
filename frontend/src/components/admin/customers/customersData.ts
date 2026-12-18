@@ -65,7 +65,7 @@ export const INITIAL_CUSTOMERS: CustomerProfile[] = [
     id: "cus-1",
     fullName: "Phan Thị Đinh Thùy",
     avatar:
-      "https://images.unsplash.com/photo-1544005313-94ddf0286df2?w=150&auto=format&fit=crop&q=80",
+      "https://images.unsplash.com/photo-1517841905240-472988babdf9?w=150&auto=format&fit=crop&q=80",
     email: "phanthidinhthuy6@gmail.com",
     phone: "0337203332",
     registeredDate: "2026-01-15",
@@ -135,7 +135,7 @@ export const INITIAL_CUSTOMERS: CustomerProfile[] = [
     id: "cus-3",
     fullName: "Hoàng Văn Tuấn",
     avatar:
-      "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&auto=format&fit=crop&q=80",
+      "https://images.unsplash.com/photo-1539571696357-5a69c17a67c6?w=150&auto=format&fit=crop&q=80",
     email: "tuan.hoangvan@yahoo.com",
     phone: "0988776655",
     registeredDate: "2026-03-12",
@@ -212,7 +212,7 @@ export const INITIAL_CUSTOMERS: CustomerProfile[] = [
     id: "cus-5",
     fullName: "Đỗ Quốc Bảo",
     avatar:
-      "https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=150&auto=format&fit=crop&q=80",
+      "https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?w=150&auto=format&fit=crop&q=80",
     email: "quocbao.do@outlook.com",
     phone: "0933445566",
     registeredDate: "2026-05-22",
@@ -238,7 +238,7 @@ export const INITIAL_CUSTOMERS: CustomerProfile[] = [
     id: "cus-6",
     fullName: "Đặng Quốc Minh",
     avatar:
-      "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&auto=format&fit=crop&q=80",
+      "https://images.unsplash.com/photo-1524504388940-b1c1722653e1?w=150&auto=format&fit=crop&q=80",
     email: "dangquocminh@gmail.com",
     phone: "0988123990",
     registeredDate: "2026-06-10",

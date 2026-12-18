@@ -16,6 +16,7 @@ const getCookieOptions = () => ({
   httpOnly: true, // Bảo mật cao nhất: Chặn JavaScript truy cập vào cookie -> Chống tấn công XSS đánh cắp token
   secure: env.NODE_ENV === 'production', // Khi lên production bắt buộc chạy qua giao thức HTTPS
   sameSite: env.NODE_ENV === 'production' ? 'none' : 'lax', // Cho phép gửi cookie trong các request cross-origin nếu khác domain
+  path: '/',
   maxAge: ms('14 days'), // Thư viện ms giúp đổi chuỗi '14 days' thành milliseconds chuẩn xác
 });
 
@@ -45,18 +46,8 @@ const register = asyncHandler(async (req, res) => {
   res.cookie('accessToken', tokens.accessToken, cookieOptions);
   res.cookie('refreshToken', tokens.refreshToken, cookieOptions);
 
-  // 3. Trả về thông tin user & token (hỗ trợ cả Web Cookie lẫn Postman testing)
-  return successResponse(
-    res,
-    {
-      user,
-      tokens,
-      accessToken: tokens.accessToken,
-      refreshToken: tokens.refreshToken,
-    },
-    'Đăng ký tài khoản thành công',
-    201
-  );
+  // 3. Trả về thông tin user (100% thuần HttpOnly Cookie, không trả token trong JSON body; hỗ trợ cả flat & nested data.user)
+  return successResponse(res, { ...user, user }, 'Đăng ký tài khoản thành công', 201);
 });
 
 /**
@@ -96,12 +87,7 @@ const login = asyncHandler(async (req, res) => {
 
   return successResponse(
     res,
-    {
-      user,
-      tokens,
-      accessToken: tokens.accessToken,
-      refreshToken: tokens.refreshToken,
-    },
+    { ...user, user },
     `Đăng nhập thành công với vai trò ${user.role_name} (${user.role_code})`
   );
 });
@@ -123,23 +109,18 @@ const login = asyncHandler(async (req, res) => {
  *    - successResponse(res, user, 'Đăng nhập bằng Google thành công');
  */
 const googleLogin = asyncHandler(async (req, res) => {
-  const result = await authService.googleLogin(req.body);
+  const reqInfo = {
+    ip: req.ip || req.connection?.remoteAddress,
+    deviceInfo: req.headers?.['user-agent'] || 'Google OAuth Web',
+  };
+  const result = await authService.googleLogin(req.body, reqInfo);
   const { tokens, user } = result;
 
   const cookieOptions = getCookieOptions();
   res.cookie('accessToken', tokens.accessToken, cookieOptions);
   res.cookie('refreshToken', tokens.refreshToken, cookieOptions);
 
-  return successResponse(
-    res,
-    {
-      user,
-      tokens,
-      accessToken: tokens.accessToken,
-      refreshToken: tokens.refreshToken,
-    },
-    'Đăng nhập bằng Google thành công'
-  );
+  return successResponse(res, { ...user, user }, 'Đăng nhập bằng Google thành công');
 });
 
 /**
@@ -161,13 +142,13 @@ const googleLogin = asyncHandler(async (req, res) => {
 const logout = asyncHandler(async (req, res) => {
   const userId = req.user?.id || req.user?.user_id;
   const refreshTokenFromCookie = req.cookies?.refreshToken;
-  if (userId) {
+  if (userId || refreshTokenFromCookie) {
     await authService.logout(userId, refreshTokenFromCookie);
   }
 
   // Xóa Cookie - đơn giản là làm ngược lại so với việc gán cookie ở hàm login
-  res.clearCookie('accessToken');
-  res.clearCookie('refreshToken');
+  res.clearCookie('accessToken', { path: '/' });
+  res.clearCookie('refreshToken', { path: '/' });
 
   return successResponse(res, null, 'Đăng xuất thành công');
 });
@@ -184,16 +165,16 @@ const refreshToken = asyncHandler(async (req, res) => {
   }
 
   const result = await authService.refreshToken(refreshTokenFromCookie);
+  const cookieOptions = getCookieOptions();
 
-  // Gán đè accessToken mới vào HttpOnly Cookie cho trình duyệt
-  res.cookie('accessToken', result.accessToken, getCookieOptions());
+  // Gán đè accessToken mới (và refreshToken mới nếu xoay vòng) vào HttpOnly Cookie cho trình duyệt
+  res.cookie('accessToken', result.accessToken, cookieOptions);
+  if (result.refreshToken) {
+    res.cookie('refreshToken', result.refreshToken, cookieOptions);
+  }
 
-  // Trả về kết quả thành công
-  return successResponse(
-    res,
-    { accessToken: result.accessToken },
-    'Làm mới Access Token thành công'
-  );
+  // Trả về kết quả thành công (100% thuần HttpOnly Cookie, không lộ token trong JSON body)
+  return successResponse(res, null, 'Làm mới Access Token thành công');
 });
 
 /**
@@ -218,8 +199,8 @@ const changePassword = asyncHandler(async (req, res) => {
 
   // Bảo mật phiên làm việc: Sau khi đổi mật khẩu thành công, xóa sạch cookie phiên cũ
   // để yêu cầu người dùng đăng nhập lại bằng mật khẩu mới
-  res.clearCookie('accessToken');
-  res.clearCookie('refreshToken');
+  res.clearCookie('accessToken', { path: '/' });
+  res.clearCookie('refreshToken', { path: '/' });
 
   return successResponse(res, null, 'Đổi mật khẩu thành công! Vui lòng đăng nhập lại với mật khẩu mới.');
 });

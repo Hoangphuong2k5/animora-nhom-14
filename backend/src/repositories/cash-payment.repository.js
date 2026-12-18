@@ -6,7 +6,8 @@
 // Thu xong: cập nhật appointments.payment_status = 'PAID', paid_amount,
 // và tạo hóa đơn (invoices, 1 hóa đơn / 1 lịch hẹn).
 import { AppDataSource } from '../config/data-source.js';
-import { AppointmentPaymentEntity, InvoiceEntity } from '../entities/payment.entity.js';
+import { AppointmentPaymentEntity } from '../entities/booking.entity.js';
+import { InvoiceEntity } from '../entities/payment.entity.js';
 import { ApiError } from '../utils/ApiError.js';
 
 const getAppointmentPaymentRepo = (manager = null) => (manager || AppDataSource).getRepository(AppointmentPaymentEntity);

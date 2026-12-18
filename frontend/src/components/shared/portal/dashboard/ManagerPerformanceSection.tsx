@@ -6,8 +6,8 @@ import { ArrowRight, Award, ShoppingBag, Star, Users } from "lucide-react";
 import type {
   DashboardTopServiceRow,
   StaffTodayRosterItem,
-} from "@/utils/dashboardPolicy";
-import type { TopProductSalesRow } from "@/utils/financePolicy";
+} from "@/policies/dashboardPolicy";
+import type { TopProductSalesRow } from "@/policies/financePolicy";
 
 interface ManagerPerformanceSectionProps {
   topServices: DashboardTopServiceRow[];
@@ -49,10 +49,10 @@ export function ManagerPerformanceSection({
   const [leftTab, setLeftTab] = useState<"services" | "products">("services");
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
       {/* Cột trái: Top Dịch vụ & Bán chạy Shop */}
-      <div className="p-6 rounded-3xl border border-zinc-200/80 dark:border-border bg-white dark:bg-card shadow-sm flex flex-col justify-between space-y-4">
-        <div className="space-y-3">
+      <div className="h-full p-6 rounded-3xl border border-zinc-200/80 dark:border-border bg-white dark:bg-card shadow-sm flex flex-col justify-between space-y-4">
+        <div className="flex-1 flex flex-col space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-base font-bold text-zinc-900 dark:text-foreground flex items-center gap-2">
               {leftTab === "services" ? (
@@ -94,7 +94,7 @@ export function ManagerPerformanceSection({
           </div>
 
           {leftTab === "services" ? (
-            <div className="space-y-3">
+            <div className="flex-1 flex flex-col justify-between">
               {topServices.length === 0 ? (
                 <div className="py-8 text-center text-xs text-zinc-500 dark:text-muted-foreground">
                   Chưa có lượt dịch vụ phát sinh trong kỳ lọc.
@@ -103,7 +103,7 @@ export function ManagerPerformanceSection({
                 topServices.slice(0, 5).map((svc) => (
                   <div
                     key={svc.name}
-                    className="flex items-center justify-between gap-3 text-xs py-1.5 border-b border-zinc-100 dark:border-border/60 last:border-none"
+                    className="flex items-center justify-between gap-3 text-xs py-2 border-b border-zinc-100 dark:border-border/60 last:border-none"
                   >
                     <div className="min-w-0">
                       <div className="font-bold text-zinc-800 dark:text-foreground truncate">
@@ -126,7 +126,7 @@ export function ManagerPerformanceSection({
               )}
             </div>
           ) : (
-            <div className="space-y-3">
+            <div className="flex-1 flex flex-col justify-between">
               {topProducts.length === 0 ? (
                 <div className="py-8 text-center text-xs text-zinc-500 dark:text-muted-foreground">
                   Chưa có sản phẩm bán ra trong kỳ lọc.
@@ -135,7 +135,7 @@ export function ManagerPerformanceSection({
                 topProducts.slice(0, 5).map((prod) => (
                   <div
                     key={prod.productId}
-                    className="flex items-center justify-between gap-3 text-xs py-1.5 border-b border-zinc-100 dark:border-border/60 last:border-none"
+                    className="flex items-center justify-between gap-3 text-xs py-2 border-b border-zinc-100 dark:border-border/60 last:border-none"
                   >
                     <div className="min-w-0">
                       <div className="font-bold text-zinc-800 dark:text-foreground truncate">
@@ -177,7 +177,7 @@ export function ManagerPerformanceSection({
       </div>
 
       {/* Cột phải: Trực ca 6 nhân sự hôm nay & Hiệu suất kỳ */}
-      <div className="p-6 rounded-3xl border border-zinc-200/80 dark:border-border bg-white dark:bg-card shadow-sm flex flex-col justify-between space-y-4">
+      <div className="h-full p-6 rounded-3xl border border-zinc-200/80 dark:border-border bg-white dark:bg-card shadow-sm flex flex-col justify-between space-y-4">
         <div className="space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div>
@@ -232,7 +232,7 @@ export function ManagerPerformanceSection({
                 <div className="text-right shrink-0">
                   {staff.roleCode === "receptionist" ? (
                     <span className="text-[11px] font-semibold text-zinc-500 dark:text-muted-foreground">
-                      Quầy POS
+                      Quầy lễ tân
                     </span>
                   ) : (
                     <>

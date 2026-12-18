@@ -2,15 +2,18 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  AlertCircle,
   Building2,
   Download,
   FileSearch,
   Filter,
   KeyRound,
+  Loader2,
   Lock,
   Mail,
   Phone,
   Plus,
+  RefreshCw,
   Scissors,
   Search,
   Shield,
@@ -21,28 +24,25 @@ import {
   Users,
 } from "lucide-react";
 import { toast } from "sonner";
-import { safeGetStorage, safeSetStorage } from "@/utils/cartLogic";
+import { useAuth } from "@/contexts/AuthContext";
 import { formatDateDdMmYyyy, getTodayLocalIso } from "@/utils/dateFormat";
 import { triggerTextDownload } from "@/utils/downloadFile";
+import {
+  formatAuditActionLabel,
+  formatAuditDiffPair,
+  safeParseAuditJson,
+} from "@/utils/auditLogFormatter";
 import { normalizeVietnamPhone } from "@/data/receptionist/customerPetOps";
-import { loadReceptionistBookings } from "@/data/receptionistOpsData";
 import {
-  MANAGER_STORAGE_KEYS,
-  SEED_PURCHASE_ORDERS,
-  type PurchaseOrder,
-} from "@/data/managerOpsData";
-import {
-  SUPPLIER_PROFILES_STORAGE_KEY,
-  SUPPLIER_SYNC_EVENT,
-  SEED_SUPPLIER_PROFILES,
-  type SupplierProfile,
-} from "@/data/supplierPortalData";
-import {
-  CUSTOMER_DIRECTORY_SYNC_EVENT,
-  readCustomerLockMetaMap,
-} from "@/utils/clinicalSync";
-import type { UserAccount } from "@/types/animora.type";
-import type { ExtendedBooking } from "@/components/shared/operations/bookings/bookingsTypesAndData";
+  createAdminUserApi,
+  fetchAdminAuditLogsApi,
+  fetchAdminUsersApi,
+  resetAdminUserPasswordApi,
+  updateAdminUserApi,
+  updateAdminUserStatusApi,
+  type AdminAuditLogRow,
+  type AdminUserRow,
+} from "@/services/animora/adminApi";
 import {
   Table,
   TableBody,
@@ -60,24 +60,16 @@ import {
 } from "@/components/ui/select";
 import { TablePagination, usePagination } from "@/components/ui/table-pagination";
 import {
-  ADMIN_USERS_STORAGE_KEY,
-  ADMIN_USERS_SYNC_EVENT,
   INTERNAL_STAFF_ROLES,
   ROLE_META_V15,
-  USER_ACCOUNT_AUDIT_SYNC_EVENT,
   VALID_V15_SYSTEM_ROLES,
-  buildUnifiedSystemUsers,
   buildUsersListCsv,
-  changeSystemAccountRoleWithAudit,
-  provisionNewSystemAccount,
-  readUserAccountAuditLogs,
-  resetSystemAccountPasswordWithAudit,
-  toggleSystemAccountLockWithAudit,
   type NewAccountFormInput,
   type SystemRole,
   type SystemUserAccount,
   type UserAccountAuditLogEntry,
-} from "@/utils/userAccountPolicy";
+  type UserAuditCategory,
+} from "@/policies/userAccountPolicy";
 import {
   UserKpiStrip,
   type UserKpiQuickFilter,
@@ -136,15 +128,142 @@ const ROLE_VISUALS: Record<
   },
 };
 
+function sqlRoleToSystemRole(code: string): SystemRole {
+  switch (String(code || "").toUpperCase()) {
+    case "AD":
+      return "admin";
+    case "QL":
+      return "manager";
+    case "BS":
+      return "vet";
+    case "NVCS":
+      return "care_staff";
+    case "LT":
+      return "receptionist";
+    case "SUP":
+      return "supplier";
+    default:
+      return "user";
+  }
+}
+
+function systemRoleToSqlRole(
+  role: SystemRole
+): "KH" | "BS" | "NVCS" | "LT" | "QL" | "AD" | "SUP" {
+  switch (role) {
+    case "admin":
+      return "AD";
+    case "manager":
+      return "QL";
+    case "vet":
+      return "BS";
+    case "care_staff":
+      return "NVCS";
+    case "receptionist":
+      return "LT";
+    case "supplier":
+      return "SUP";
+    default:
+      return "KH";
+  }
+}
+
+function mapAdminUserRow(row: AdminUserRow): SystemUserAccount {
+  const role = sqlRoleToSystemRole(row.role_code);
+  const status: "active" | "locked" =
+    String(row.account_status || "").toUpperCase() === "LOCKED"
+      ? "locked"
+      : "active";
+  const specStr = row.specialization || "";
+  const parsedLicenseMatch = specStr.match(/(CCHN-[A-Z0-9-]+)/i);
+  const licenseNumber = row.license_number || parsedLicenseMatch?.[1] || undefined;
+  return {
+    id: String(row.user_id),
+    fullName: row.full_name || row.user_code,
+    email: row.email || `${row.user_code.toLowerCase()}@walkin.animora.local`,
+    phone: row.phone_number || undefined,
+    role,
+    status,
+    createdAt: (row.created_at || "").slice(0, 10),
+    source: row.is_walk_in ? "walk_in_upgraded" : "system",
+    supplierCode: row.supplier_code || undefined,
+    specialty: row.specialization || undefined,
+    licenseNumber,
+    licenseVerifiedExternally: Boolean(row.license_verified || licenseNumber),
+    linkedStaffId: row.staff_code || undefined,
+    baseSalary:
+      row.current_salary !== null && row.current_salary !== undefined
+        ? Number(row.current_salary)
+        : undefined,
+  };
+}
+
+function mapAuditCategory(actionType: string): UserAuditCategory {
+  const a = String(actionType || "").toUpperCase();
+  if (a.includes("CREATE")) return "create_account";
+  if (a.includes("LOCK") || a.includes("STATUS")) return "account_lock";
+  if (a.includes("ROLE")) return "role_change";
+  if (a.includes("PASSWORD")) return "reset_password";
+  return "profile_sync";
+}
+
+function mapAdminAuditLogRow(
+  row: AdminAuditLogRow,
+  usersById: Map<string, SystemUserAccount>
+): UserAccountAuditLogEntry {
+  const oldObj = safeParseAuditJson(row.old_values);
+  const newObj = safeParseAuditJson(row.new_values);
+  const eid = String(row.entity_id || "").trim();
+  const matchedUser = usersById.get(eid);
+
+  const extractedName = String(
+    matchedUser?.fullName ??
+      newObj?.fullName ??
+      newObj?.full_name ??
+      oldObj?.fullName ??
+      oldObj?.full_name ??
+      ""
+  ).trim();
+  const extractedEmail = String(
+    matchedUser?.email ?? newObj?.email ?? oldObj?.email ?? ""
+  ).trim();
+
+  const { before, after } = formatAuditDiffPair(row.old_values, row.new_values, {
+    entityName: row.entity_name,
+    entityId: row.entity_id,
+    actionType: row.action_type,
+  });
+
+  const isCreate = String(row.action_type || "").toUpperCase().includes("CREATE");
+
+  return {
+    id: String(row.audit_log_id),
+    category: mapAuditCategory(row.action_type),
+    actionLabel: formatAuditActionLabel(row.action_type, oldObj, newObj),
+    actorId: String(row.actor_user_id ?? "system"),
+    actorName: row.actor_name || row.actor_role || "Admin",
+    targetUserId: eid,
+    targetUserName: extractedName || `Tài khoản #${eid}`,
+    targetEmail: extractedEmail,
+    beforeState: isCreate && before === "—" ? "Chưa có tài khoản" : before,
+    afterState: after,
+    reason: row.reason || undefined,
+    createdAt: row.created_at || new Date().toISOString(),
+  };
+}
+
 export default function AdminUsersPage() {
+  const { currentUser: authUser } = useAuth();
   const [users, setUsers] = useState<SystemUserAccount[]>([]);
   const [auditLogs, setAuditLogs] = useState<UserAccountAuditLogEntry[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedRoleFilter, setSelectedRoleFilter] = useState<string>("all");
   const [statusFilter, setStatusFilter] = useState<"all" | "active" | "locked">("all");
   const [quickFilter, setQuickFilter] = useState<UserKpiQuickFilter>("all");
 
-  // Modals & Drawers
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [isAuditOpen, setIsAuditOpen] = useState(false);
   const [detailUser, setDetailUser] = useState<SystemUserAccount | null>(null);
@@ -152,27 +271,41 @@ export default function AdminUsersPage() {
   const [roleTarget, setRoleTarget] = useState<SystemUserAccount | null>(null);
   const [resetTarget, setResetTarget] = useState<SystemUserAccount | null>(null);
 
-  const loadSyncedUsers = useCallback(() => {
-    const rawStored = safeGetStorage<SystemUserAccount[]>(
-      ADMIN_USERS_STORAGE_KEY,
-      []
-    );
-    const webUsers = safeGetStorage<UserAccount[]>("animora_users_v2", []);
-    const supplierProfiles = safeGetStorage<SupplierProfile[]>(
-      SUPPLIER_PROFILES_STORAGE_KEY,
-      SEED_SUPPLIER_PROFILES
-    );
-    const lockMap = readCustomerLockMetaMap();
-
-    const unified = buildUnifiedSystemUsers({
-      storedAdminUsers: rawStored,
-      webUsers,
-      supplierProfiles,
-      customerLockMetaMap: lockMap,
-    });
-    safeSetStorage(ADMIN_USERS_STORAGE_KEY, unified);
-    setUsers(unified);
-    setAuditLogs(readUserAccountAuditLogs());
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [userRes, logRes] = await Promise.all([
+        fetchAdminUsersApi({ limit: 200 }),
+        fetchAdminAuditLogsApi({ limit: 100 }),
+      ]);
+      const mappedUsers = (userRes.users || []).map(mapAdminUserRow);
+      const usersById = new Map<string, SystemUserAccount>(
+        mappedUsers.map((u) => [u.id, u])
+      );
+      const userAccountLogs = (logRes.logs || []).filter((log) => {
+        const ent = String(log.entity_name || "").toLowerCase();
+        const act = String(log.action_type || "").toUpperCase();
+        return (
+          ent.includes("user") ||
+          act.includes("USER") ||
+          act.includes("PASSWORD") ||
+          act.includes("ROLE")
+        );
+      });
+      setUsers(mappedUsers);
+      setAuditLogs(
+        userAccountLogs.map((row) => mapAdminAuditLogRow(row, usersById))
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Không thể tải danh sách người dùng từ máy chủ."
+      );
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
   useEffect(() => {
@@ -191,38 +324,20 @@ export default function AdminUsersPage() {
         if (qStatus === "locked") setQuickFilter("locked");
       }
       if (qText) setSearchQuery(qText);
-      loadSyncedUsers();
+      void loadData();
     });
-
-    const handleSync = () => {
-      if (!cancelled) loadSyncedUsers();
-    };
-    window.addEventListener(ADMIN_USERS_SYNC_EVENT, handleSync);
-    window.addEventListener(USER_ACCOUNT_AUDIT_SYNC_EVENT, handleSync);
-    window.addEventListener(CUSTOMER_DIRECTORY_SYNC_EVENT, handleSync);
-    window.addEventListener(SUPPLIER_SYNC_EVENT, handleSync);
-    window.addEventListener("storage", handleSync);
     return () => {
       cancelled = true;
-      window.removeEventListener(ADMIN_USERS_SYNC_EVENT, handleSync);
-      window.removeEventListener(USER_ACCOUNT_AUDIT_SYNC_EVENT, handleSync);
-      window.removeEventListener(CUSTOMER_DIRECTORY_SYNC_EVENT, handleSync);
-      window.removeEventListener(SUPPLIER_SYNC_EVENT, handleSync);
-      window.removeEventListener("storage", handleSync);
     };
-  }, [loadSyncedUsers]);
+  }, [loadData]);
 
   const currentActor = useMemo(() => {
-    if (typeof window === "undefined") {
-      return { id: "admin-root", email: "admin@animora.vn", name: "Animora Administrator" };
-    }
-    const cur = safeGetStorage<UserAccount | null>("animora_current_user", null);
     return {
-      id: cur?.id || "admin-root",
-      email: cur?.email || "admin@animora.vn",
-      name: cur?.fullName || "Animora Administrator",
+      id: authUser?.id || "",
+      email: authUser?.email || "admin@animora.vn",
+      name: authUser?.fullName || "Animora Administrator",
     };
-  }, []);
+  }, [authUser]);
 
   const kpiStats: UserKpiStats = useMemo(() => {
     const internalCount = users.filter((u) =>
@@ -301,99 +416,152 @@ export default function AdminUsersPage() {
     paginatedItems: paginatedUsers,
   } = usePagination(filteredUsers, 5);
 
-  const handleProvisionAccount = (input: NewAccountFormInput) => {
-    const res = provisionNewSystemAccount({
-      input,
-      existingUsers: users,
-      actorId: currentActor.id,
-      actorName: currentActor.name,
-    });
-    if (!res.ok) return res;
-    if (res.updatedUsers) setUsers(res.updatedUsers);
-    setAuditLogs(readUserAccountAuditLogs());
-    toast.success(
-      input.role === "supplier"
-        ? `Đã cấp tài khoản Nhà cung cấp ${res.account?.fullName} & đồng bộ Cổng NCC!`
-        : `Đã cấp tài khoản ${ROLE_META_V15[input.role].label} cho ${res.account?.fullName} & khởi tạo hồ sơ liên cổng!`
-    );
-    return { ok: true };
+  const handleProvisionAccount = async (input: NewAccountFormInput) => {
+    if (!input.fullName.trim()) {
+      return { ok: false, error: "Vui lòng nhập họ tên / tên đối tác.", field: "fullName" as const };
+    }
+    if (!input.email.trim()) {
+      return { ok: false, error: "Vui lòng nhập email đăng nhập.", field: "email" as const };
+    }
+    const rawPhoneDigits = (input.phone || "").trim().replace(/[\s.-]/g, "");
+    const normalizedPhone = normalizeVietnamPhone(rawPhoneDigits) || rawPhoneDigits;
+    if (!/^(0|\+84)[235789]\d{8,9}$/.test(normalizedPhone)) {
+      return {
+        ok: false,
+        error: "Vui lòng nhập số điện thoại Việt Nam hợp lệ (10 số di động hoặc số bàn 02x...).",
+        field: "phone" as const,
+      };
+    }
+    if (input.role === "vet" && (!input.licenseNumber?.trim() || !input.licenseVerifiedExternally)) {
+      return {
+        ok: false,
+        error: "Bác sĩ thú y bắt buộc nhập số CCHN và xác nhận đã xác minh bản gốc thủ công.",
+        field: "licenseNumber" as const,
+      };
+    }
+
+    try {
+      const roleCode = systemRoleToSqlRole(input.role);
+      const cleanLicense = input.licenseNumber?.trim().toUpperCase() || undefined;
+      const created = await createAdminUserApi({
+        fullName: input.fullName.trim(),
+        email: input.email.trim().toLowerCase(),
+        phoneNumber: normalizedPhone,
+        password: input.password || "Animora@123",
+        roleCode,
+        specialization:
+          input.role === "vet"
+            ? [input.specialty?.trim(), cleanLicense ? `(${cleanLicense})` : ""]
+                .filter(Boolean)
+                .join(" ") || undefined
+            : input.specialty?.trim() || undefined,
+        licenseNumber: input.role === "vet" ? cleanLicense : undefined,
+        licenseVerifiedExternally:
+          input.role === "vet" ? Boolean(input.licenseVerifiedExternally) : undefined,
+        currentSalary:
+          input.role === "vet" ||
+          input.role === "care_staff" ||
+          input.role === "receptionist"
+            ? input.baseSalary || 10000000
+            : undefined,
+        supplierName: input.role === "supplier" ? input.fullName.trim() : undefined,
+        supplierCode:
+          input.role === "supplier" && input.supplierCode?.trim()
+            ? input.supplierCode.trim().toUpperCase()
+            : undefined,
+      });
+      toast.success(
+        `Đã cấp tài khoản ${ROLE_META_V15[input.role].label} cho ${created.full_name}!`
+      );
+      await loadData();
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : "Không thể cấp tài khoản mới.",
+      };
+    }
   };
 
-  const handleConfirmLock = (target: SystemUserAccount, reason: string) => {
-    const liveBookings = loadReceptionistBookings() as unknown as ExtendedBooking[];
-    const livePos = safeGetStorage<PurchaseOrder[]>(
-      MANAGER_STORAGE_KEYS.purchaseOrders,
-      SEED_PURCHASE_ORDERS
-    );
-    const res = toggleSystemAccountLockWithAudit({
-      target,
-      allUsers: users,
-      reason,
-      actorId: currentActor.id,
-      actorEmail: currentActor.email,
-      actorName: currentActor.name,
-      bookings: liveBookings,
-      purchaseOrders: livePos,
-    });
-    if (!res.ok) return res;
-    if (res.updatedUsers) setUsers(res.updatedUsers);
-    setAuditLogs(readUserAccountAuditLogs());
-    toast.success(
-      res.nextStatus === "locked"
-        ? `Đã khóa tài khoản ${target.fullName} & lưu Audit Log!`
-        : `Đã mở khóa tài khoản ${target.fullName} & lưu Audit Log!`
-    );
-    return { ok: true };
+  const handleConfirmLock = async (target: SystemUserAccount, reason: string) => {
+    if (reason.trim().length < 5) {
+      return { ok: false, error: "Lý do bắt buộc phải từ 5 ký tự trở lên." };
+    }
+    try {
+      const nextStatus = target.status === "active" ? "LOCKED" : "ACTIVE";
+      await updateAdminUserStatusApi(target.id, {
+        accountStatus: nextStatus,
+        reason: reason.trim(),
+      });
+      toast.success(
+        nextStatus === "LOCKED"
+          ? `Đã khóa tài khoản ${target.fullName} & ghi Audit Log!`
+          : `Đã mở khóa tài khoản ${target.fullName} & ghi Audit Log!`
+      );
+      await loadData();
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : "Không thể cập nhật trạng thái tài khoản.",
+      };
+    }
   };
 
-  const handleConfirmRole = (
+  const handleConfirmRole = async (
     target: SystemUserAccount,
     newRole: SystemRole,
     reason: string
   ) => {
-    const liveBookings = loadReceptionistBookings() as unknown as ExtendedBooking[];
-    const livePos = safeGetStorage<PurchaseOrder[]>(
-      MANAGER_STORAGE_KEYS.purchaseOrders,
-      SEED_PURCHASE_ORDERS
-    );
-    const res = changeSystemAccountRoleWithAudit({
-      target,
-      newRole,
-      allUsers: users,
-      reason,
-      actorId: currentActor.id,
-      actorEmail: currentActor.email,
-      actorName: currentActor.name,
-      bookings: liveBookings,
-      purchaseOrders: livePos,
-    });
-    if (!res.ok) return res;
-    if (res.updatedUsers) setUsers(res.updatedUsers);
-    setAuditLogs(readUserAccountAuditLogs());
-    toast.success(
-      `Đã cập nhật vai trò của ${target.fullName} sang ${ROLE_META_V15[newRole].label}!`
-    );
-    return { ok: true };
+    if (reason.trim().length < 5) {
+      return { ok: false, error: "Lý do đổi vai trò bắt buộc từ 5 ký tự trở lên." };
+    }
+    try {
+      await updateAdminUserApi(target.id, {
+        roleCode: systemRoleToSqlRole(newRole),
+        reason: reason.trim(),
+      });
+      toast.success(
+        `Đã cập nhật vai trò của ${target.fullName} sang ${ROLE_META_V15[newRole].label}!`
+      );
+      await loadData();
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : "Không thể đổi vai trò người dùng.",
+      };
+    }
   };
 
-  const handleConfirmResetPassword = (
+  const handleConfirmResetPassword = async (
     target: SystemUserAccount,
     newPassword: string,
     reason: string
   ) => {
-    const res = resetSystemAccountPasswordWithAudit({
-      target,
-      newPassword,
-      reason,
-      actorId: currentActor.id,
-      actorName: currentActor.name,
-    });
-    if (!res.ok) return res;
-    setAuditLogs(readUserAccountAuditLogs());
-    toast.success(
-      `Đã đặt lại mật khẩu tạm cho ${target.email} & lưu Audit Log (đã ẩn giá trị mật khẩu).`
-    );
-    return { ok: true };
+    const cleanPwd = newPassword.trim();
+    if (cleanPwd.length < 6) {
+      return { ok: false, error: "Mật khẩu tạm mới bắt buộc phải từ 6 ký tự trở lên." };
+    }
+    if (reason.trim().length < 5) {
+      return { ok: false, error: "Vui lòng nhập lý do đặt lại mật khẩu (≥ 5 ký tự)." };
+    }
+    try {
+      await resetAdminUserPasswordApi(target.id, {
+        newPassword: cleanPwd,
+        reason: reason.trim(),
+      });
+      toast.success(
+        `Đã đặt lại mật khẩu (bcrypt) & thu hồi phiên đăng nhập cũ cho ${target.email}!`
+      );
+      await loadData();
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : "Không thể đặt lại mật khẩu tài khoản.",
+      };
+    }
   };
 
   const handleExportUsersCsv = () => {
@@ -423,11 +591,21 @@ export default function AdminUsersPage() {
             </span>
           </div>
           <p className="text-xs text-zinc-500 mt-1">
-            Quản trị chuẩn 7 vai trò hệ thống: Khách hàng (KH), Bác sĩ thú y (BS), NV Chăm sóc (NVCS), Lễ tân (LT), Quản lý (QL), Admin (AD) &amp; Nhà cung cấp (SUP).
+            Quản trị trực tiếp 7 vai trò trên SQL Server: Khách hàng (KH), Bác sĩ thú y (BS), NV Chăm sóc (NVCS), Lễ tân (LT), Quản lý (QL), Admin (AD) &amp; Nhà cung cấp (SUP).
           </p>
         </div>
 
         <div className="flex flex-nowrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => void loadData()}
+            disabled={loading}
+            className="p-2.5 rounded-2xl border border-zinc-200 dark:border-border bg-white dark:bg-card hover:bg-zinc-50 dark:hover:bg-muted text-zinc-700 dark:text-foreground cursor-pointer transition-colors"
+            title="Làm mới"
+          >
+            <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
+          </button>
+
           <button
             type="button"
             onClick={() => setIsAuditOpen(true)}
@@ -457,14 +635,30 @@ export default function AdminUsersPage() {
         </div>
       </div>
 
-      {/* 2. 4 Thẻ KPI bấm lọc 1 hàng ngang (lg:grid-cols-4) */}
+      {error && (
+        <div className="p-4 rounded-2xl border border-rose-500/30 bg-rose-500/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-rose-700 dark:text-rose-300">
+          <div className="flex items-center gap-2 font-semibold">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{error}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void loadData()}
+            className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold cursor-pointer self-start sm:self-auto"
+          >
+            Thử lại
+          </button>
+        </div>
+      )}
+
+      {/* 2. KPI */}
       <UserKpiStrip
         stats={kpiStats}
         activeQuickFilter={quickFilter}
         onSelectQuickFilter={handleSelectQuickFilter}
       />
 
-      {/* 3. Thanh lọc gọn 1 hàng */}
+      {/* 3. Thanh lọc */}
       <div className="p-4 rounded-3xl border border-zinc-200/80 dark:border-border bg-white dark:bg-card shadow-sm flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 flex-1">
           <div className="relative flex-1 max-w-md">
@@ -476,7 +670,7 @@ export default function AdminUsersPage() {
                 setSearchQuery(e.target.value);
                 setCurrentPage(1);
               }}
-              placeholder="Tìm tên, email, SĐT (+84/dấu cách), mã NCC, CCHN..."
+              placeholder="Tìm tên, email, SĐT, mã NCC..."
               className="w-full pl-9 pr-4 py-2 rounded-xl text-xs border border-zinc-200 dark:border-border bg-zinc-50 dark:bg-muted text-zinc-900 dark:text-foreground focus:outline-none focus:ring-2 focus:ring-[#FF7F6B]"
             />
           </div>
@@ -545,7 +739,7 @@ export default function AdminUsersPage() {
         </div>
       </div>
 
-      {/* 4. Bảng tài khoản (5 dòng/trang, bấm dòng mở Drawer Chi tiết 2 Tab) */}
+      {/* 4. Bảng tài khoản */}
       <div className="rounded-2xl border border-zinc-200/80 dark:border-border bg-white dark:bg-card shadow-sm overflow-hidden">
         <Table className="w-full text-left text-xs">
           <TableHeader className="bg-[#FBF6F7] dark:bg-muted/60 border-b border-zinc-200/80 dark:border-border">
@@ -571,7 +765,16 @@ export default function AdminUsersPage() {
             </TableRow>
           </TableHeader>
           <TableBody className="divide-y divide-zinc-100 dark:divide-border">
-            {filteredUsers.length === 0 ? (
+            {loading ? (
+              <TableRow>
+                <TableCell colSpan={6} className="py-12 text-center text-zinc-400">
+                  <span className="inline-flex items-center gap-2">
+                    <Loader2 className="w-4 h-4 animate-spin text-[#6B1F2E]" />
+                    Đang tải danh sách tài khoản từ SQL Server...
+                  </span>
+                </TableCell>
+              </TableRow>
+            ) : filteredUsers.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={6} className="py-12 text-center text-zinc-400">
                   Không tìm thấy tài khoản nào phù hợp với bộ lọc hiện tại.
@@ -607,9 +810,9 @@ export default function AdminUsersPage() {
                                 {u.supplierCode}
                               </span>
                             )}
-                            {u.licenseNumber && (
+                            {u.linkedStaffId && (
                               <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-sky-100 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300">
-                                {u.licenseNumber}
+                                {u.linkedStaffId}
                               </span>
                             )}
                           </div>
@@ -617,11 +820,6 @@ export default function AdminUsersPage() {
                             <Mail className="w-3 h-3 text-zinc-400 shrink-0" />
                             <span className="truncate">{u.email}</span>
                           </div>
-                          {u.status === "locked" && u.lockedReason && (
-                            <div className="text-[10px] text-rose-600 dark:text-rose-400 font-medium truncate max-w-xs">
-                              Lý do khóa: {u.lockedReason}
-                            </div>
-                          )}
                         </div>
                       </div>
                     </TableCell>
@@ -672,7 +870,10 @@ export default function AdminUsersPage() {
                       onClick={(e) => e.stopPropagation()}
                     >
                       <div className="inline-flex items-center justify-center gap-1.5">
-                        {u.role !== "admin" && u.role !== "manager" && !isSelf && (
+                        {u.role !== "admin" &&
+                          u.role !== "manager" &&
+                          u.role !== "user" &&
+                          !isSelf && (
                           <button
                             type="button"
                             onClick={() => setRoleTarget(u)}
@@ -709,7 +910,7 @@ export default function AdminUsersPage() {
                         <button
                           type="button"
                           onClick={() => setResetTarget(u)}
-                          title="Đặt lại mật khẩu an toàn (có Audit Log)"
+                          title="Gửi yêu cầu đặt lại mật khẩu an toàn"
                           className="p-1.5 rounded-lg border border-zinc-200 dark:border-border hover:bg-zinc-100 dark:hover:bg-muted text-zinc-500 cursor-pointer transition-colors"
                         >
                           <KeyRound className="w-3.5 h-3.5" />
@@ -731,14 +932,12 @@ export default function AdminUsersPage() {
         />
       </div>
 
-      {/* Modal Cấp tài khoản Đa vai trò */}
       <CreateAccountDialog
         open={isCreateOpen}
         onOpenChange={setIsCreateOpen}
         onSubmitAccount={handleProvisionAccount}
       />
 
-      {/* 3 Modal xác nhận hành động (Khóa/Mở, Đổi vai trò, Reset mật khẩu) */}
       <AccountActionModals
         lockTarget={lockTarget}
         onCloseLock={() => setLockTarget(null)}
@@ -751,14 +950,12 @@ export default function AdminUsersPage() {
         onConfirmReset={handleConfirmResetPassword}
       />
 
-      {/* Drawer Chi tiết Tài khoản 2 Tab (Hồ sơ & Quyền hạn RBAC) */}
       <UserDetailDrawer
         user={detailUser}
         onClose={() => setDetailUser(null)}
         auditLogs={auditLogs}
       />
 
-      {/* Drawer Nhật ký Audit Log Tài khoản & Phân quyền (5 nhóm + Xuất CSV) */}
       <UserAuditLogDrawer
         open={isAuditOpen}
         onOpenChange={setIsAuditOpen}

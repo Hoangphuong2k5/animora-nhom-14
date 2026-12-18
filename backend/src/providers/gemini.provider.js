@@ -1,15 +1,9 @@
 import { StatusCodes } from 'http-status-codes';
-import { GoogleGenerativeAI } from '@google/generative-ai';
-import { geminiConfig, SYSTEM_PROMPT } from '../config/gemini.config.js';
+import defaultGeminiClient from '../utils/gemini.client.js';
 import ApiError from '../utils/ApiError.js';
 
-let genAI = null;
-if (geminiConfig.apiKey) {
-  genAI = new GoogleGenerativeAI(geminiConfig.apiKey);
-}
-
-export const generateReply = async (prompt, systemInstruction = SYSTEM_PROMPT) => {
-  if (!genAI) {
+export const generateReply = async (prompt, systemInstruction = null) => {
+  if (!defaultGeminiClient.isAvailable()) {
     throw new ApiError(
       StatusCodes.SERVICE_UNAVAILABLE,
       'Dịch vụ AI chưa được cấu hình API key',
@@ -17,13 +11,19 @@ export const generateReply = async (prompt, systemInstruction = SYSTEM_PROMPT) =
     );
   }
   try {
-    const model = genAI.getGenerativeModel({
-      model: geminiConfig.model,
-      systemInstruction,
+    return await defaultGeminiClient.generate({
+      history: [],
+      message: prompt,
+      ...(systemInstruction ? { systemInstruction } : {}),
     });
-    const result = await model.generateContent(prompt);
-    return result.response.text();
   } catch (error) {
+    if (error?.code === 'GEMINI_NOT_CONFIGURED') {
+      throw new ApiError(
+        StatusCodes.SERVICE_UNAVAILABLE,
+        'Dịch vụ AI chưa được cấu hình API key',
+        'AI_PROVIDER_NOT_CONFIGURED'
+      );
+    }
     throw new ApiError(
       StatusCodes.BAD_GATEWAY,
       'Trợ lý AI đang bận, vui lòng thử lại sau',

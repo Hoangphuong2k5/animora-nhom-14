@@ -1,33 +1,35 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import {
+  AlertCircle,
   AlertTriangle,
   Banknote,
   Calendar,
   Clock,
   Eye,
+  MessageSquareWarning,
   ShieldAlert,
   UserCheck,
+  UserPlus,
   Users,
 } from "lucide-react";
+import { ROUTES } from "@/constants/config.constant";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAdminStaff } from "@/hooks/admin/useAdminStaff";
 import { getTodayLocalIso } from "@/utils/dateFormat";
 import {
   evaluateMonthlyLeaveQuota,
   isSundayDateIso,
-} from "@/utils/expertPolicy";
-import { EXPERT_IDS } from "@/utils/clinicalSync";
-import {
-  DEFAULT_RECEPTIONIST_PROFILE,
-  evaluateReceptionistMonthlyLeaveQuota,
-} from "@/data/receptionistOpsData";
+} from "@/policies/expertPolicy";
+import { evaluateReceptionistMonthlyLeaveQuota } from "@/data/receptionistOpsData";
 import { StaffDetailSheet } from "@/components/admin/staff/StaffDetailSheet";
 import { StaffDirectoryTable } from "@/components/admin/staff/StaffDirectoryTable";
 import type { StaffItem } from "@/components/admin/staff/staffData";
 import { LeaveQuotaPanel } from "@/components/manager/staff/LeaveQuotaPanel";
 import { LeaveRequestsPanel } from "@/components/manager/staff/LeaveRequestsPanel";
+import { ReviewModerationPanel } from "@/components/manager/staff/ReviewModerationPanel";
 import { StaffSalaryPanel } from "@/components/manager/staff/StaffSalaryPanel";
 
 export type { StaffItem };
@@ -36,7 +38,7 @@ export interface StaffWorkspaceProps {
   mode?: "manager" | "readonly";
 }
 
-type StaffTabKey = "requests" | "quota" | "salary" | "directory";
+type StaffTabKey = "requests" | "quota" | "salary" | "directory" | "reviews";
 
 /**
  * BR-STF-10 — Workspace thống nhất 4 Tab (1 hàng gọn gàng) cho cả Quản lý (/manager/staff) & Admin chỉ xem (/admin/staff):
@@ -59,7 +61,8 @@ export function StaffWorkspace({ mode = "manager" }: StaffWorkspaceProps) {
         tab === "directory" ||
         tab === "requests" ||
         tab === "quota" ||
-        tab === "salary"
+        tab === "salary" ||
+        tab === "reviews"
       ) {
         setActiveTab(tab);
       } else if (tab === "audit") {
@@ -83,8 +86,7 @@ export function StaffWorkspace({ mode = "manager" }: StaffWorkspaceProps) {
     let emergencyThisMonth = 0;
     let atOrOverQuotaCount = 0;
 
-    for (const id of EXPERT_IDS) {
-      const st = staff.expertStores[id];
+    for (const [id, st] of Object.entries(staff.expertStores)) {
       if (!st) continue;
       const hasApprovedToday = st.shiftRequests.some(
         (r) => r.kind === "leave" && r.date === todayIso && r.status === "approved"
@@ -107,13 +109,25 @@ export function StaffWorkspace({ mode = "manager" }: StaffWorkspaceProps) {
       if (q.usedDays >= q.maxDays) atOrOverQuotaCount += 1;
     }
 
-    const recApprovedToday = staff.recLeaveReqs.some(
-      (r) =>
-        r.staffId === DEFAULT_RECEPTIONIST_PROFILE.id &&
-        r.date === todayIso &&
-        r.status === "approved"
+    const receptionistMembers = staff.staffList.filter(
+      (s) => s.roleGroup === "receptionist"
     );
-    if (!isSunday && !recApprovedToday) onDutyToday += 1;
+    for (const rec of receptionistMembers) {
+      const recApprovedToday = staff.recLeaveReqs.some(
+        (r) =>
+          String(r.staffId) === String(rec.id) &&
+          r.date === todayIso &&
+          r.status === "approved"
+      );
+      if (!isSunday && !recApprovedToday) onDutyToday += 1;
+
+      const recQuota = evaluateReceptionistMonthlyLeaveQuota(
+        staff.recLeaveReqs,
+        String(rec.id),
+        todayIso
+      );
+      if (recQuota.usedDays >= recQuota.maxDays) atOrOverQuotaCount += 1;
+    }
 
     pendingRequests += staff.recLeaveReqs.filter(
       (r) => r.status === "pending"
@@ -126,13 +140,6 @@ export function StaffWorkspace({ mode = "manager" }: StaffWorkspaceProps) {
         r.status === "approved"
     ).length;
 
-    const recQuota = evaluateReceptionistMonthlyLeaveQuota(
-      staff.recLeaveReqs,
-      DEFAULT_RECEPTIONIST_PROFILE.id,
-      todayIso
-    );
-    if (recQuota.usedDays >= recQuota.maxDays) atOrOverQuotaCount += 1;
-
     return {
       totalStaff: staff.staffList.length,
       onDutyToday,
@@ -141,7 +148,17 @@ export function StaffWorkspace({ mode = "manager" }: StaffWorkspaceProps) {
       emergencyThisMonth,
       atOrOverQuotaCount,
     };
-  }, [staff.expertStores, staff.recLeaveReqs, staff.staffList.length]);
+  }, [staff.expertStores, staff.recLeaveReqs, staff.staffList]);
+
+  const pendingReportedReviewsCount = useMemo(
+    () =>
+      staff.serviceReviews.filter(
+        (r) =>
+          Boolean(r.is_reported) &&
+          String(r.review_status || "PUBLISHED").toUpperCase() !== "HIDDEN"
+      ).length,
+    [staff.serviceReviews]
+  );
 
   const tabs: Array<{
     value: StaffTabKey;
@@ -158,6 +175,13 @@ export function StaffWorkspace({ mode = "manager" }: StaffWorkspaceProps) {
     { value: "quota", label: "Hạn mức & Vắng mặt", Icon: Clock },
     { value: "salary", label: "Quản lý Lương", Icon: Banknote },
     { value: "directory", label: "Đội ngũ nhân sự", Icon: UserCheck },
+    {
+      value: "reviews",
+      label: "Kiểm duyệt đánh giá",
+      Icon: MessageSquareWarning,
+      badge:
+        pendingReportedReviewsCount > 0 ? pendingReportedReviewsCount : undefined,
+    },
   ];
 
   return (
@@ -179,10 +203,19 @@ export function StaffWorkspace({ mode = "manager" }: StaffWorkspaceProps) {
                   : "Nhân Sự, Nghỉ Phép & Quản Lý Lương"}
               </h1>
               {isReadOnly && (
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-zinc-100 dark:bg-muted text-zinc-600 dark:text-zinc-300 text-[11px] font-bold">
-                  <Eye className="w-3 h-3" />
-                  Chế độ chỉ xem (Admin)
-                </span>
+                <>
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-zinc-100 dark:bg-muted text-zinc-600 dark:text-zinc-300 text-[11px] font-bold">
+                    <Eye className="w-3 h-3" />
+                    Chế độ chỉ xem (Admin)
+                  </span>
+                  <Link
+                    href={ROUTES.ADMIN_USERS}
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#6B1F2E] hover:bg-[#8C2B3E] text-white text-[11px] font-bold transition-colors shadow-xs"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    <span>Tạo tài khoản nhân sự (/admin/users)</span>
+                  </Link>
+                </>
               )}
             </div>
             <p className="text-xs text-zinc-500 mt-1">
@@ -210,6 +243,22 @@ export function StaffWorkspace({ mode = "manager" }: StaffWorkspaceProps) {
             ))}
           </TabsList>
         </div>
+
+        {staff.error && (
+          <div className="p-3.5 rounded-2xl border border-rose-500/30 bg-rose-500/10 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs text-rose-700 dark:text-rose-300">
+            <div className="flex items-center gap-2 font-semibold">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{staff.error}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => void staff.reload()}
+              className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold cursor-pointer self-start sm:self-auto"
+            >
+              Thử tải lại
+            </button>
+          </div>
+        )}
 
         {/* Tab 1: Nghỉ phép & Đột xuất (kèm 4 thẻ KPI vận hành đầu tab chính) */}
         <TabsContent value="requests" className="space-y-4">
@@ -301,7 +350,17 @@ export function StaffWorkspace({ mode = "manager" }: StaffWorkspaceProps) {
             staffList={staff.staffList}
             expertStores={staff.expertStores}
             recLeaveReqs={staff.recLeaveReqs}
+            servingTodayStaffIds={staff.servingTodayStaffIds}
             onSelectStaff={staff.setSelectedStaff}
+          />
+        </TabsContent>
+
+        {/* Tab 5: Kiểm duyệt đánh giá dịch vụ */}
+        <TabsContent value="reviews" className="space-y-4">
+          <ReviewModerationPanel
+            reviews={staff.serviceReviews}
+            readOnly={isReadOnly}
+            onReload={staff.reload}
           />
         </TabsContent>
       </Tabs>

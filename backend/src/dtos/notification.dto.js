@@ -3,22 +3,43 @@
  */
 const toNotificationDTO = (entity) => {
   if (!entity) return null;
+  const id = Number(entity.notification_id ?? entity.NotificationID ?? entity.id);
+  const userId = Number(entity.recipient_user_id ?? entity.UserID ?? entity.user_id);
+  const notifType = String(
+    entity.notification_type ?? entity.NotificationType ?? entity.type ?? 'SYSTEM'
+  );
+  const severity = String(entity.severity ?? 'INFO').toUpperCase();
+  const title = String(entity.title ?? entity.Title ?? '');
+  const content = entity.content ?? entity.MessageContent ?? null;
+  const refType = entity.reference_type ?? entity.RelatedEntityType ?? entity.ref_type ?? null;
+  const rawRefId = entity.reference_id ?? entity.RelatedEntityID ?? entity.ref_id ?? null;
+  const referenceId =
+    rawRefId !== null && rawRefId !== undefined && String(rawRefId).trim() !== ''
+      ? String(rawRefId).trim()
+      : null;
+  const legacyRefId =
+    referenceId !== null && /^\d+$/.test(referenceId) ? Number(referenceId) : referenceId;
+  const isRead = Boolean(entity.is_read ?? entity.IsRead);
+  const createdAt = entity.created_at ?? entity.SentAt ?? null;
+  const readAt = entity.read_at ?? entity.ReadAt ?? null;
+
   return Object.freeze({
-    id: Number(entity.NotificationID ?? entity.id),
-    user_id: Number(entity.UserID ?? entity.user_id),
-    type: String(entity.NotificationType ?? entity.type ?? 'system'),
-    title: String(entity.Title ?? entity.title),
-    content: entity.MessageContent ?? entity.content ?? null,
-    ref_type: entity.RelatedEntityType ?? entity.ref_type ?? null,
-    ref_id:
-      entity.RelatedEntityID !== null && entity.RelatedEntityID !== undefined
-        ? Number(entity.RelatedEntityID)
-        : entity.ref_id !== null && entity.ref_id !== undefined
-          ? Number(entity.ref_id)
-          : null,
-    is_read: Boolean(entity.IsRead ?? entity.is_read),
-    created_at: entity.SentAt ?? entity.created_at ?? null,
-    read_at: entity.ReadAt ?? entity.read_at ?? null,
+    id,
+    notification_id: id,
+    user_id: userId,
+    recipient_user_id: userId,
+    severity,
+    type: notifType,
+    notification_type: notifType,
+    title,
+    content,
+    ref_type: refType,
+    reference_type: refType,
+    ref_id: legacyRefId,
+    reference_id: referenceId,
+    is_read: isRead,
+    created_at: createdAt,
+    read_at: readAt,
   });
 };
 

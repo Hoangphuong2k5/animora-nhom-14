@@ -3,11 +3,24 @@ import type { EmploymentType } from "./expert.type";
 
 export interface User {
   id: string | number;
+  user_id?: string | number;
+  user_code?: string;
   email: string;
   fullName: string;
+  full_name?: string;
+  phone?: string;
+  phone_number?: string;
   avatar?: string;
-  role?: Role;
-  /** Chỉ có khi role === "expert" (tương ứng cột expert_type phía backend) */
+  role?: Role | string;
+  role_code?: string;
+  role_name?: string;
+  staff_role?: string;
+  specialization?: string;
+  customer_id?: number | string | null;
+  is_postpaid_locked?: boolean;
+  is_oauth?: boolean;
+  has_password?: boolean;
+  /** Chỉ có khi role === "expert" (tương ứng cột staff_role / expert_type phía backend) */
   expertType?: ExpertType;
   /** Loại hình nhân sự: theo v1.4 toàn bộ nhân sự đều là full_time */
   employmentType?: EmploymentType;
@@ -19,7 +32,9 @@ export interface AuthTokens {
 }
 
 export interface LoginPayload {
-  email: string;
+  identifier?: string;
+  email?: string;
+  phone?: string;
   password: string;
 }
 

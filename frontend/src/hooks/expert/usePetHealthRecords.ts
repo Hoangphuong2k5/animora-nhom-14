@@ -4,6 +4,14 @@ import { useState, useMemo } from "react";
 import { ExpertPet, ExpertStoreState } from "@/types/expert.type";
 import { LinePoint } from "@/components/expert/Charts";
 
+function formatShortDayMonth(isoDate: string): string {
+  const m = String(isoDate || "").match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) {
+    return `${m[3]}/${m[2]}`;
+  }
+  return isoDate.slice(5);
+}
+
 export function usePetHealthRecords(
   scopedPets: ExpertPet[],
   store: ExpertStoreState,
@@ -38,7 +46,13 @@ export function usePetHealthRecords(
   );
 
   const petHealthEntries = useMemo(() => {
-    return store.healthEntries.filter((h) => h.petId === selectedPetId);
+    return store.healthEntries
+      .filter((h) => h.petId === selectedPetId)
+      .sort((a, b) => {
+        const dateA = a.performedDate || a.date || "";
+        const dateB = b.performedDate || b.date || "";
+        return dateB.localeCompare(dateA) || b.id.localeCompare(a.id);
+      });
   }, [store.healthEntries, selectedPetId]);
 
   const petWeightLogs = useMemo(() => {
@@ -66,12 +80,29 @@ export function usePetHealthRecords(
     return selectedPet?.weightKg ?? 0;
   }, [petWeightLogs, petMedicalRecords, selectedPet]);
 
+  const weightDeltaKg = useMemo<number | null>(() => {
+    if (petWeightLogs.length < 2) return null;
+    const latest = petWeightLogs[petWeightLogs.length - 1].weightKg;
+    const previous = petWeightLogs[petWeightLogs.length - 2].weightKg;
+    return Math.round((latest - previous) * 100) / 100;
+  }, [petWeightLogs]);
+
   const weightPoints: LinePoint[] = useMemo(() => {
     return petWeightLogs.map((w) => ({
-      label: w.date.slice(5),
+      label: formatShortDayMonth(w.date),
       value: w.weightKg,
     }));
   }, [petWeightLogs]);
+
+  const upcomingRemindersCount = useMemo(() => {
+    const entryReminders = petHealthEntries.filter(
+      (e) => Boolean(e.nextDueDate) && e.reminderStatus !== "COMPLETED"
+    ).length;
+    const revisitReminders = petMedicalRecords.filter((m) =>
+      Boolean(m.revisitDate)
+    ).length;
+    return entryReminders + revisitReminders;
+  }, [petHealthEntries, petMedicalRecords]);
 
   return {
     selectedPetId,
@@ -81,7 +112,8 @@ export function usePetHealthRecords(
     petWeightLogs,
     petMedicalRecords,
     latestWeightKg,
+    weightDeltaKg,
     weightPoints,
+    upcomingRemindersCount,
   };
 }
-

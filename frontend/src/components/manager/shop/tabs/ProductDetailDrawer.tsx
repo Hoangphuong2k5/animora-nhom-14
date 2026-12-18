@@ -11,7 +11,6 @@ import {
   Plus,
   ShieldAlert,
   Tag,
-  Trash2,
   Truck,
 } from "lucide-react";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -24,6 +23,7 @@ import {
 } from "@/components/ui/sheet";
 import type { PetSpecies, ShopPetGroup } from "@/types/animora.type";
 import type { ExtendedProduct } from "@/components/manager/shop/shopTypesAndData";
+import { calcDiscountPercent } from "@/services/animora/productApi";
 import {
   PO_STATUS_LABEL,
   type PurchaseOrder,
@@ -32,13 +32,12 @@ import {
 import {
   type SupplierCatalogMeta,
   type SupplierProfile,
-  defaultSupplierForCategory,
 } from "@/data/supplierPortalData";
 import {
   STOCK_MOVEMENT_META,
   type StockMovementRecord,
-} from "@/utils/stockLedger";
-import type { ProductReorderSuggestion } from "@/utils/shopInventoryPolicy";
+} from "@/sync/stockLedger";
+import type { ProductReorderSuggestion } from "@/policies/shopInventoryPolicy";
 import {
   formatDateDdMmYyyy,
   formatDateTimeDdMmYyyy,
@@ -55,7 +54,6 @@ interface ProductDetailDrawerProps {
   onClose: () => void;
   onCreatePO?: (product: ExtendedProduct, qty: number) => void;
   onEdit?: (product: ExtendedProduct) => void;
-  onDelete?: (product: ExtendedProduct) => void;
   onOpenPOByCode?: (poCode: string) => void;
   onOpenOrderByCode?: (orderCode: string) => void;
 }
@@ -102,7 +100,6 @@ export function ProductDetailDrawer({
   onClose,
   onCreatePO,
   onEdit,
-  onDelete,
   onOpenPOByCode,
   onOpenOrderByCode,
 }: ProductDetailDrawerProps) {
@@ -148,6 +145,11 @@ export function ProductDetailDrawer({
   }
 
   const price = product.price || 0;
+  const oldPrice =
+    product.oldPrice && product.oldPrice > price ? product.oldPrice : undefined;
+  const discountPercent = oldPrice
+    ? product.discountPercent || calcDiscountPercent(price, oldPrice)
+    : 0;
   const costPrice = product.costPrice ?? Math.round(price * 0.65);
   const profit = price - costPrice;
   const marginPct = price > 0 ? Math.round((profit / price) * 100) : 0;
@@ -155,7 +157,8 @@ export function ProductDetailDrawer({
   const supplierName =
     suggestion?.supplierName ||
     catalogMeta?.supplierName ||
-    defaultSupplierForCategory(product.category);
+    product.supplierName ||
+    "Chưa gán NCC";
   const supplierStock = catalogMeta?.supplierStock ?? 250;
   const isSupplierDiscontinued = catalogMeta?.supplyStatus === "discontinued";
   const speciesList = mapPetGroupsToSpecies(product.petTypes);
@@ -241,6 +244,16 @@ export function ProductDetailDrawer({
                   <strong className="text-sm font-extrabold text-[#6B1F2E] dark:text-[#FF7F6B]">
                     {formatVnd(price)}
                   </strong>
+                  {oldPrice && (
+                    <div className="mt-0.5 flex items-center gap-1 text-[10px]">
+                      <span className="line-through text-zinc-400">
+                        {formatVnd(oldPrice)}
+                      </span>
+                      <span className="font-bold text-rose-600 dark:text-rose-400">
+                        -{discountPercent}%
+                      </span>
+                    </div>
+                  )}
                 </div>
                 <div className="p-2.5 rounded-xl bg-white dark:bg-card border border-zinc-200/70 dark:border-border/70">
                   <span className="text-[10px] text-muted-foreground block">
@@ -633,19 +646,6 @@ export function ProductDetailDrawer({
                 >
                   <Pencil className="w-3.5 h-3.5" />
                   <span>Chỉnh sửa</span>
-                </button>
-              )}
-              {onDelete && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onDelete(product);
-                  }}
-                  className="py-2.5 px-3 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 dark:bg-rose-950/40 dark:hover:bg-rose-950/70 dark:text-rose-400 font-bold text-xs cursor-pointer inline-flex items-center gap-1"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>Xóa</span>
                 </button>
               )}
             </>

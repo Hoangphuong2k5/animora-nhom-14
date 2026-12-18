@@ -2,7 +2,7 @@
 
 import { useMemo } from "react";
 import { getTodayLocalIso } from "@/utils/dateFormat";
-import { getCurrentWeekMondayIso } from "@/utils/expertPolicy";
+import { getCurrentWeekMondayIso } from "@/policies/expertPolicy";
 import type { BarDataPoint, DonutSlice } from "@/components/expert/Charts";
 import type { ExpertServiceDef, ExpertStoreState } from "@/types/expert.type";
 
@@ -54,7 +54,13 @@ export function useExpertOverviewMetrics(
     );
 
     const pendingAppointments = store.appointments.filter(
+      (a) => a.status === "pending" || a.status === "upcoming"
+    );
+    const hasStrictlyPending = store.appointments.some(
       (a) => a.status === "pending"
+    );
+    const hasUpcoming = store.appointments.some(
+      (a) => a.status === "upcoming"
     );
     const rescheduleRequests = store.appointments.filter(
       (a) => Boolean(a.rescheduleRequest)
@@ -170,6 +176,10 @@ export function useExpertOverviewMetrics(
       completedAppointmentsCount,
       sortedToday,
       pendingAppointments,
+      pendingActionTab: (hasUpcoming ? "upcoming" : hasStrictlyPending ? "pending" : "all") as
+        | "upcoming"
+        | "pending"
+        | "all",
       rescheduleRequests,
       completedNoRecord,
       pendingShifts,

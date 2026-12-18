@@ -17,8 +17,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import type { DashboardActionAlert } from "@/utils/dashboardPolicy";
-import type { TopProductSalesRow } from "@/utils/financePolicy";
+import type { DashboardActionAlert } from "@/policies/dashboardPolicy";
+import type { TopProductSalesRow } from "@/policies/financePolicy";
 
 interface ManagerActionCenterSectionProps {
   alerts: DashboardActionAlert[];
@@ -159,10 +159,10 @@ export function ManagerActionCenterSection({
           <DialogHeader className="pr-8">
             <DialogTitle className="text-base font-bold flex items-center gap-2 text-rose-500">
               <AlertTriangle className="w-5 h-5 shrink-0" />
-              <span>Gợi Ý Nhập Kho Chuẩn SSOT (Module 6.4)</span>
+              <span>Gợi Ý Nhập Kho Tự Động</span>
             </DialogTitle>
             <DialogDescription className="text-xs text-muted-foreground">
-              Công thức: max(0, Tốc độ (Bán + Xuất dùng BS)/ngày còn hàng × (3N giao + 7N dự trữ) − Tồn kho − Hàng PO đang giao). Loại bỏ sản phẩm ngừng kinh doanh.
+              Tính tự động theo sức tiêu thụ thực tế (bán lẻ &amp; thuốc xuất dùng), thời gian giao hàng dự kiến, tồn kho hiện tại và lượng hàng đang về.
             </DialogDescription>
           </DialogHeader>
 

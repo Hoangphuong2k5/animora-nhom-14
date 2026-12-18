@@ -17,7 +17,7 @@ import {
 import { formatDateDdMmYyyy } from "@/utils/dateFormat";
 import {
   getIsoDateLocal,
-  STAFF_PROFILES,
+  type StaffScheduleProfile,
   TIME_POINT_OPTIONS,
   TIME_SLOTS,
 } from "./scheduleData";
@@ -26,6 +26,7 @@ interface AssignShiftDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   isEditing?: boolean;
+  staffProfiles?: StaffScheduleProfile[];
   conflictWarning: string | null;
   onClearConflict: () => void;
   targetStaff: string;
@@ -48,6 +49,7 @@ export function AssignShiftDialog({
   open,
   onOpenChange,
   isEditing = false,
+  staffProfiles,
   conflictWarning,
   onClearConflict,
   targetStaff,
@@ -64,7 +66,8 @@ export function AssignShiftDialog({
   onChangeTargetReason,
   onSubmit,
 }: AssignShiftDialogProps) {
-  const selectedStaff = STAFF_PROFILES.find((s) => s.id === targetStaff);
+  const resolvedStaffProfiles = staffProfiles ?? [];
+  const selectedStaff = resolvedStaffProfiles.find((s) => s.id === targetStaff);
   const isReceptionist = selectedStaff?.role === "receptionist";
   const minDateIso = getIsoDateLocal(new Date());
 
@@ -164,7 +167,7 @@ export function AssignShiftDialog({
               onValueChange={(val) => {
                 if (val !== null) {
                   onChangeTargetStaff(val);
-                  const chosen = STAFF_PROFILES.find((s) => s.id === val);
+                  const chosen = resolvedStaffProfiles.find((s) => s.id === val);
                   if (chosen?.role === "receptionist") {
                     onChangeTargetKind("blocked");
                   }
@@ -172,14 +175,14 @@ export function AssignShiftDialog({
                 }
               }}
               items={Object.fromEntries(
-                STAFF_PROFILES.map((st) => [st.id, `${st.name} · ${st.roleLabel}`])
+                resolvedStaffProfiles.map((st) => [st.id, `${st.name} · ${st.roleLabel}`])
               )}
             >
               <SelectTrigger className="w-full h-10! rounded-xl bg-[#FBF6F7] dark:bg-muted border-[#EAD6DA] dark:border-border text-xs font-medium px-3">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {STAFF_PROFILES.map((st) => (
+                {resolvedStaffProfiles.map((st) => (
                   <SelectItem key={st.id} value={st.id}>
                     {st.name} · {st.roleLabel}
                   </SelectItem>

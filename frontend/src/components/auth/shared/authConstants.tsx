@@ -1,33 +1,6 @@
 import React from 'react';
-import { CONTACT_INFO } from '@/constants/contact.constant';
 
-export const DEMO_OTP_CODE = '123456';
 export const ANIMORA_LOGO_SRC = '/assets/images/animora_pet_logo_1793179870995.jpg';
-
-export interface GmailQuickAccount {
-  fullName: string;
-  email: string;
-  phone: string;
-  badgeVi: string;
-  badgeEn: string;
-}
-
-export const GMAIL_QUICK_ACCOUNTS: GmailQuickAccount[] = [
-  {
-    fullName: CONTACT_INFO.personName,
-    email: CONTACT_INFO.email,
-    phone: '0337203332',
-    badgeVi: 'Tài khoản Gmail chính chủ',
-    badgeEn: 'Primary Gmail Account',
-  },
-  {
-    fullName: 'Nguyễn Minh Anh',
-    email: 'minhanh.animora@gmail.com',
-    phone: '0901234567',
-    badgeVi: 'Thành viên Thân thiết',
-    badgeEn: 'Loyalty Member',
-  },
-];
 
 export interface PetAuthSlide {
   id: string;

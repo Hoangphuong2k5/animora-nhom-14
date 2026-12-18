@@ -25,7 +25,7 @@ router.get('/payos/:orderCode', paymentController.getPayosStatus);
 
 router.patch(
   '/:id/confirm-cash',
-  authorizeRoles('admin', 'manager', 'staff', 'expert', 'doctor', 'care_staff', 'lt', 'ql'),
+  authorizeRoles('manager', 'staff', 'expert', 'doctor', 'care_staff', 'lt', 'ql'),
   validate({ params: bookingIdParamSchema, body: confirmCashPaymentSchema }),
   paymentController.confirmCashPayment
 );

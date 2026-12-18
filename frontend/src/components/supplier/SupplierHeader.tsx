@@ -13,38 +13,38 @@ import { devLogoutAction } from "@/actions/auth.action";
 import { ROUTES } from "@/constants/config.constant";
 import { PortalHeader, PortalUserMenu } from "@/components/shared/portal";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import {
-  SUPPLIER_SYNC_EVENT,
-  SupplierProfile,
-  loadSupplierProfiles,
-  useActiveSupplierFilter,
-} from "@/data/supplierPortalData";
+  fetchSupplierProfileApi,
+  type SupplierProfileRow,
+} from "@/services/animora/supplierApi";
 
 export default function SupplierHeader() {
   const router = useRouter();
-  const [activeSupplier, setActiveSupplier] = useActiveSupplierFilter();
-  const [profiles, setProfiles] = useState<SupplierProfile[]>([]);
+  const [profile, setProfile] = useState<SupplierProfileRow | null>(null);
 
   useEffect(() => {
-    const sync = () => setProfiles(loadSupplierProfiles());
-    sync();
-    window.addEventListener(SUPPLIER_SYNC_EVENT, sync);
-    return () => window.removeEventListener(SUPPLIER_SYNC_EVENT, sync);
+    let active = true;
+    const loadProfile = async () => {
+      try {
+        const data = await fetchSupplierProfileApi();
+        if (active) setProfile(data);
+      } catch {
+        // Header degrades gracefully if session is not yet hydrated
+      }
+    };
+    void loadProfile();
+    const onRefresh = () => {
+      void loadProfile();
+    };
+    window.addEventListener("animora_supplier_profile_updated", onRefresh);
+    return () => {
+      active = false;
+      window.removeEventListener("animora_supplier_profile_updated", onRefresh);
+    };
   }, []);
-
-  const currentProfile =
-    profiles.find((p) => p.name === activeSupplier) || profiles[0];
 
   const handleLogout = async () => {
     try {
       await devLogoutAction();
-      localStorage.removeItem("animora_current_user");
       window.dispatchEvent(new Event("animora_user_sync"));
       toast.success("Đã đăng xuất khỏi Cổng Nhà Cung Cấp!");
       router.push(ROUTES.LOGIN);
@@ -54,6 +54,9 @@ export default function SupplierHeader() {
     }
   };
 
+  const displayName = profile?.supplier_name || "Đối tác Nhà cung cấp Animora";
+  const displayEmail = profile?.email || "supplier@animora.vn";
+
   return (
     <PortalHeader
       searchSlot={
@@ -61,37 +64,22 @@ export default function SupplierHeader() {
           <span className="text-xs font-semibold text-zinc-500 dark:text-muted-foreground whitespace-nowrap hidden sm:inline">
             Đối tác NCC:
           </span>
-          <Select
-            value={activeSupplier}
-            onValueChange={(val) => {
-              if (val) setActiveSupplier(val);
-            }}
-          >
-            <SelectTrigger className="w-full sm:w-80 h-9! rounded-xl bg-zinc-50 dark:bg-muted/60 border-zinc-200 dark:border-border text-xs font-semibold px-3">
-              <SelectValue>{currentProfile?.name || activeSupplier}</SelectValue>
-            </SelectTrigger>
-            <SelectContent
-              align="start"
-              className="w-auto min-w-[290px] rounded-2xl"
-            >
-              {profiles.map((p) => (
-                <SelectItem key={p.id} value={p.name} className="text-xs">
-                  {p.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-zinc-50 dark:bg-muted/60 border border-zinc-200 dark:border-border text-xs font-bold text-zinc-800 dark:text-foreground truncate">
+            <Building2 className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400 shrink-0" />
+            <span className="truncate">{displayName}</span>
+            {profile?.supplier_code && (
+              <span className="px-1.5 py-0.5 rounded bg-teal-500/15 text-teal-700 dark:text-teal-300 font-mono text-[10px] shrink-0">
+                {profile.supplier_code}
+              </span>
+            )}
+          </div>
         </div>
       }
       showThemeToggle={true}
       userSlot={
         <PortalUserMenu
-          name={
-            activeSupplier === "all"
-              ? currentProfile?.name || "Nhà cung cấp Animora"
-              : activeSupplier
-          }
-          subtitle={currentProfile?.email || "supplier@animora.vn"}
+          name={displayName}
+          subtitle={displayEmail}
           initials="SUP"
           avatarFallbackClassName="bg-linear-to-br from-teal-600 to-teal-700 text-white font-bold text-[11px]"
           avatarRingClassName="ring-teal-500/15 dark:ring-teal-400/25"

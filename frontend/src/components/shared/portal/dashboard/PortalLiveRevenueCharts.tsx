@@ -6,8 +6,8 @@ import { ArrowRight, BarChart3, PieChart, TrendingUp } from "lucide-react";
 import type {
   FinanceChartBucket,
   FinanceKpiSummary,
-} from "@/utils/financePolicy";
-import type { DashboardDonutSlice } from "@/utils/dashboardPolicy";
+} from "@/policies/financePolicy";
+import type { DashboardDonutSlice } from "@/policies/dashboardPolicy";
 
 interface PortalLiveRevenueChartsProps {
   periodLabel: string;
@@ -85,7 +85,7 @@ export function PortalLiveRevenueCharts({
               </h2>
             </div>
             <p className="text-xs text-zinc-500 dark:text-muted-foreground mt-0.5">
-              Dữ liệu sống SSOT khớp Tài chính (T2–T7 · bỏ COD chưa giao &amp; lịch chưa thu)
+              Đồng bộ trực tiếp với Báo cáo Tài chính (T2–T7 · chỉ tính đơn đã thu tiền)
             </p>
           </div>
           <Link

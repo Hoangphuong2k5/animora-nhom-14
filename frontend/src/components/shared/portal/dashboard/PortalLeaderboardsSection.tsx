@@ -3,12 +3,7 @@
 import React from "react";
 import Link from "next/link";
 import { ArrowRight, Award, Star } from "lucide-react";
-import {
-  TOP_SERVICES_DATA,
-  TOP_STAFFS_DATA,
-  type TopService,
-  type TopStaff,
-} from "./dashboardData";
+import type { TopService, TopStaff } from "./dashboardData";
 
 interface PortalLeaderboardsSectionProps {
   staffLinkHref: string;
@@ -19,8 +14,8 @@ interface PortalLeaderboardsSectionProps {
 /** Shared Top Services and Top Staff leaderboard cards for Admin & Manager dashboards. */
 export function PortalLeaderboardsSection({
   staffLinkHref,
-  topServices = TOP_SERVICES_DATA,
-  topStaffs = TOP_STAFFS_DATA,
+  topServices = [],
+  topStaffs = [],
 }: PortalLeaderboardsSectionProps) {
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

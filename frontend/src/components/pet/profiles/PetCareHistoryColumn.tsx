@@ -2,6 +2,7 @@ import React from 'react';
 import {
   AlertTriangle,
   CalendarCheck,
+  CheckCircle2,
   Clock,
   Download,
   FileText,
@@ -24,7 +25,7 @@ import {
   sortAndGroupCareRecords,
 } from '@/data/petProfilesData';
 import type { MedicalRecord, Prescription } from '@/types/expert.type';
-import { MEDICINE_CATALOG } from '@/data/medicineCatalog';
+import { useLivePrescriptionCatalog } from '@/hooks/expert/useLivePrescriptionCatalog';
 
 interface PetCareHistoryColumnProps {
   lang: Language;
@@ -78,6 +79,10 @@ export const PetCareHistoryColumn = ({
   onRefillPrescription,
   onBookRevisit,
 }: PetCareHistoryColumnProps) => {
+  const liveMedicineCatalog = useLivePrescriptionCatalog();
+  const hasVisibleMedicalRecords =
+    medicalRecords.length > 0 &&
+    (careFilter === 'all' || careFilter === 'checkup');
   return (
     <div className="lg:col-span-7 w-full flex flex-col justify-between space-y-6">
       {/* 1. Lịch sử tiêm chủng, khám bệnh & chăm sóc (Chỉ xem) */}
@@ -142,7 +147,7 @@ export const PetCareHistoryColumn = ({
           </TabsList>
         </Tabs>
 
-        {petRecordsCount === 0 ? (
+        {petRecordsCount === 0 && medicalRecords.length === 0 ? (
           <div
             data-testid="pet-care-empty-zero"
             className="p-8 rounded-2xl border text-center space-y-3"
@@ -179,7 +184,7 @@ export const PetCareHistoryColumn = ({
               </button>
             )}
           </div>
-        ) : filteredRecordsCount === 0 ? (
+        ) : filteredRecordsCount === 0 && hasVisibleMedicalRecords ? null : filteredRecordsCount === 0 ? (
           <div
             className="p-6 rounded-2xl border text-center space-y-2"
             style={{
@@ -341,6 +346,138 @@ export const PetCareHistoryColumn = ({
         )}
       </div>
 
+      {/* 1b. Bệnh án & Chẩn đoán Lâm sàng từ Bác sĩ Thú y */}
+      {medicalRecords.length > 0 && (careFilter === 'all' || careFilter === 'checkup') && (
+        <div className="space-y-3 pt-4 border-t" style={{ borderColor: 'var(--border)' }}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h5
+              className="font-heading text-[20px] font-bold flex items-center gap-2"
+              style={{ color: 'var(--text)' }}
+            >
+              <Stethoscope className="w-5 h-5" style={{ color: 'var(--primary)' }} />
+              <span>
+                {lang === 'vi'
+                  ? 'Kết quả khám & Chẩn đoán của Bác sĩ'
+                  : 'Veterinary Diagnoses & Clinical Visits'}
+              </span>
+            </h5>
+            <span className="text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
+              {medicalRecords.length} {lang === 'vi' ? 'lần khám' : 'visits'}
+            </span>
+          </div>
+
+          <div className="space-y-3">
+            {medicalRecords.map((rec) => {
+              const isSevere = rec.severity === 'severe';
+              return (
+                <div
+                  key={rec.id}
+                  data-testid={`pet-medical-record-${rec.id}`}
+                  className="p-4 rounded-2xl border space-y-2.5"
+                  style={{
+                    backgroundColor: 'var(--bg)',
+                    borderColor: 'var(--border)',
+                  }}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span
+                        className="font-extrabold text-[15px]"
+                        style={{ color: 'var(--text)' }}
+                      >
+                        {rec.diagnosis}
+                      </span>
+                      {rec.recordCode && (
+                        <span
+                          className="font-mono text-[11px] font-bold px-2 py-0.5 rounded-md"
+                          style={{
+                            backgroundColor: 'var(--surface-2)',
+                            color: 'var(--text-muted)',
+                          }}
+                        >
+                          {rec.recordCode}
+                        </span>
+                      )}
+                      <span
+                        className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                          isSevere
+                            ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300'
+                            : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
+                        }`}
+                      >
+                        {isSevere
+                          ? lang === 'vi'
+                            ? 'Cần theo dõi sát'
+                            : 'Severe'
+                          : lang === 'vi'
+                            ? 'Nhẹ / Ổn định'
+                            : 'Mild'}
+                      </span>
+                    </div>
+                    <span className="text-xs font-semibold tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                      {formatDisplayDate(rec.date, lang)}
+                    </span>
+                  </div>
+
+                  <div
+                    className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    {rec.doctorName && (
+                      <span>
+                        {lang === 'vi' ? 'Bác sĩ: ' : 'Doctor: '}
+                        <strong style={{ color: 'var(--text)' }}>{rec.doctorName}</strong>
+                      </span>
+                    )}
+                    {rec.weightKg > 0 && (
+                      <span>
+                        {lang === 'vi' ? 'Cân khám: ' : 'Weight: '}
+                        <strong style={{ color: 'var(--text)' }}>{rec.weightKg} kg</strong>
+                      </span>
+                    )}
+                    {rec.temperatureC > 0 && (
+                      <span>
+                        {lang === 'vi' ? 'Thân nhiệt: ' : 'Temp: '}
+                        <strong style={{ color: 'var(--text)' }}>{rec.temperatureC}°C</strong>
+                      </span>
+                    )}
+                    {rec.revisitDate && (
+                      <span className="font-bold" style={{ color: 'var(--primary)' }}>
+                        {lang === 'vi' ? 'Hẹn tái khám: ' : 'Follow-up: '}
+                        {formatDisplayDate(rec.revisitDate, lang)}
+                      </span>
+                    )}
+                  </div>
+
+                  {rec.symptoms && (
+                    <p className="text-xs leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+                      <strong style={{ color: 'var(--text)' }}>
+                        {lang === 'vi' ? 'Triệu chứng: ' : 'Symptoms: '}
+                      </strong>
+                      {rec.symptoms}
+                    </p>
+                  )}
+
+                  {(rec.doctorAdvice || rec.planTreatment || rec.note) && (
+                    <div
+                      className="p-3 rounded-xl border text-xs leading-relaxed"
+                      style={{
+                        backgroundColor: 'var(--surface-2)',
+                        borderColor: 'var(--border)',
+                        color: 'var(--text)',
+                      }}
+                    >
+                      <strong>{lang === 'vi' ? 'Lời dặn & Phác đồ điều trị: ' : 'Treatment & Advice: '}</strong>
+                      {rec.doctorAdvice || rec.planTreatment || rec.note}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* 2. Đơn thuốc từ Bác sĩ & Mua lại thuốc theo đơn từ Shop */}
       <div className="space-y-3 pt-4 border-t" style={{ borderColor: 'var(--border)' }}>
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -379,9 +516,22 @@ export const PetCareHistoryColumn = ({
               const remaining = Math.max(0, rx.refillsAllowed - rx.refillsUsed);
               const isSevere = rx.severity === 'severe';
               const isExhausted = !isSevere && remaining === 0;
+              const isPaidAtCounter =
+                String(rx.counterPaymentStatus || '').toUpperCase() === 'PAID_AT_COUNTER';
               const linkedRecord = medicalRecords.find(
                 (m) => m.id === rx.medicalRecordId || m.prescriptionId === rx.id
               );
+              const rxGrandTotal =
+                rx.totalAmount ??
+                rx.lines.reduce((sum, l) => {
+                  const med = liveMedicineCatalog.find((m) => m.id === l.medicineId);
+                  const qty = Math.max(1, Number(l.quantity ?? 1));
+                  const price =
+                    typeof l.unitPrice === 'number' && l.unitPrice > 0
+                      ? l.unitPrice
+                      : Number(med?.price ?? 0);
+                  return sum + Number(l.lineTotal ?? price * qty);
+                }, 0);
 
               return (
                 <div
@@ -396,10 +546,29 @@ export const PetCareHistoryColumn = ({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span
-                        className="font-extrabold text-sm"
+                        className="font-mono font-extrabold text-sm"
                         style={{ color: 'var(--primary)' }}
                       >
                         {rx.code}
+                      </span>
+                      <span
+                        className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                          isPaidAtCounter
+                            ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
+                            : 'bg-sky-100 text-sky-800 dark:bg-sky-950/50 dark:text-sky-300'
+                        }`}
+                      >
+                        {isPaidAtCounter ? (
+                          <>
+                            <CheckCircle2 className="w-3 h-3" />
+                            {lang === 'vi' ? 'Đã thanh toán & nhận tại quầy' : 'Paid at counter'}
+                          </>
+                        ) : (
+                          <>
+                            <Clock className="w-3 h-3" />
+                            {lang === 'vi' ? 'Chờ thanh toán tại quầy' : 'Pending counter payment'}
+                          </>
+                        )}
                       </span>
                       <span
                         className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
@@ -417,17 +586,33 @@ export const PetCareHistoryColumn = ({
                           : `Mild • ${remaining}/${rx.refillsAllowed} refills left`}
                       </span>
                     </div>
-                    <span className="text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
-                      {formatDisplayDate(rx.issuedAt, lang)}
-                    </span>
+                    <div className="text-right">
+                      <span className="text-xs font-medium block" style={{ color: 'var(--text-muted)' }}>
+                        {formatDisplayDate(rx.issuedAt, lang)}
+                      </span>
+                      {rxGrandTotal > 0 && (
+                        <span className="font-mono text-xs font-extrabold" style={{ color: 'var(--primary)' }}>
+                          {lang === 'vi' ? 'Tổng đơn: ' : 'Total: '}
+                          {rxGrandTotal.toLocaleString('vi-VN')}đ
+                        </span>
+                      )}
+                    </div>
                   </div>
 
-                  <div className="text-sm font-bold" style={{ color: 'var(--text)' }}>
-                    {lang === 'vi' ? 'Chẩn đoán: ' : 'Diagnosis: '}
-                    {rx.diagnosis}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-sm font-bold" style={{ color: 'var(--text)' }}>
+                      {lang === 'vi' ? 'Chẩn đoán: ' : 'Diagnosis: '}
+                      {rx.diagnosis}
+                    </div>
+                    {rx.doctorName && (
+                      <span className="text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
+                        {lang === 'vi' ? 'BS kê đơn: ' : 'Prescribed by: '}
+                        <strong style={{ color: 'var(--text)' }}>{rx.doctorName}</strong>
+                      </span>
+                    )}
                   </div>
 
-                  {linkedRecord && (
+                  {linkedRecord && linkedRecord.symptoms && (
                     <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
                       {lang === 'vi' ? 'Triệu chứng ghi nhận: ' : 'Symptoms: '}
                       {linkedRecord.symptoms}
@@ -436,28 +621,57 @@ export const PetCareHistoryColumn = ({
 
                   <div className="space-y-1.5">
                     {rx.lines.map((line, i) => {
-                      const med = MEDICINE_CATALOG.find((m) => m.id === line.medicineId);
+                      const med = liveMedicineCatalog.find(
+                        (m) => m.id === line.medicineId
+                      );
+                      const displayName = line.medicineName || med?.name || line.medicineId;
+                      const unitLabel = line.unit || med?.unit || (lang === 'vi' ? 'đơn vị' : 'unit');
+                      const unitPrice =
+                        typeof line.unitPrice === 'number' && line.unitPrice > 0
+                          ? line.unitPrice
+                          : med?.price;
+                      const qty = line.quantity && line.quantity > 0 ? line.quantity : 1;
+                      const lineTotal =
+                        typeof line.lineTotal === 'number' && line.lineTotal > 0
+                          ? line.lineTotal
+                          : typeof unitPrice === 'number'
+                            ? unitPrice * qty
+                            : undefined;
                       return (
                         <div
-                          key={i}
+                          key={line.prescriptionItemId || i}
                           className="p-2.5 rounded-xl border flex items-start justify-between gap-2 text-xs"
                           style={{
                             backgroundColor: 'var(--surface-2)',
                             borderColor: 'var(--border)',
                           }}
                         >
-                          <div>
+                          <div className="space-y-0.5">
                             <div className="font-bold" style={{ color: 'var(--text)' }}>
-                              {med?.name || line.medicineId}
+                              {displayName}{' '}
+                              <span className="font-extrabold" style={{ color: 'var(--primary)' }}>
+                                × {qty} {unitLabel}
+                              </span>
                             </div>
                             <div style={{ color: 'var(--text-muted)' }}>
-                              {line.dosage} • {line.days} {lang === 'vi' ? 'ngày' : 'days'} — {line.instruction}
+                              <strong>{lang === 'vi' ? 'Liều dùng: ' : 'Dosage: '}</strong>
+                              {line.dosage} • {line.days} {lang === 'vi' ? 'ngày' : 'days'}
+                            </div>
+                            <div className="text-[11px] font-medium" style={{ color: 'var(--primary)' }}>
+                              {line.instruction}
                             </div>
                           </div>
-                          {med && (
-                            <span className="font-extrabold shrink-0" style={{ color: 'var(--primary)' }}>
-                              {med.price.toLocaleString('vi-VN')}đ
-                            </span>
+                          {typeof lineTotal === 'number' && lineTotal > 0 && (
+                            <div className="text-right shrink-0">
+                              <span className="font-mono font-extrabold block" style={{ color: 'var(--primary)' }}>
+                                {lineTotal.toLocaleString('vi-VN')}đ
+                              </span>
+                              {typeof unitPrice === 'number' && unitPrice > 0 && (
+                                <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                                  {unitPrice.toLocaleString('vi-VN')}đ/{unitLabel}
+                                </span>
+                              )}
+                            </div>
                           )}
                         </div>
                       );

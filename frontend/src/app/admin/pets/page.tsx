@@ -19,5 +19,5 @@ export type {
 };
 
 export default function Page() {
-  return <AdminPetsPage />;
+  return <AdminPetsPage mode="readonly" />;
 }

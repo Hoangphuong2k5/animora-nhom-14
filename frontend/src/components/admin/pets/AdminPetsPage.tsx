@@ -4,7 +4,7 @@ import React, { Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import { Dog, Eye, ShieldCheck } from "lucide-react";
 import { useAdminPets } from "@/hooks/admin/useAdminPets";
-import type { PetDirectoryMode } from "@/utils/petDirectoryPolicy";
+import type { PetDirectoryMode } from "@/policies/petDirectoryPolicy";
 import { PetsKpiStrip } from "./PetsKpiStrip";
 import { PetsFilterBar } from "./PetsFilterBar";
 import { PetsTable } from "./PetsTable";

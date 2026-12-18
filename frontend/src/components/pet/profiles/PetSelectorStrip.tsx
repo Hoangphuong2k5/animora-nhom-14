@@ -7,6 +7,7 @@ import {
   hasPetDueSoonOrOverdue,
   translateSpecies,
 } from '@/data/petProfilesData';
+import { DEFAULT_SPECIES_PHOTOS } from './petFormShared';
 
 interface PetSelectorStripProps {
   lang: Language;
@@ -146,6 +147,7 @@ export const PetSelectorStrip = ({
                 referrerPolicy="no-referrer"
                 onError={(e) => {
                   e.currentTarget.src =
+                    DEFAULT_SPECIES_PHOTOS[pet.species] ||
                     '/assets/images/about_fluffy_cat_1793177483392.jpg';
                 }}
               />

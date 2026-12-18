@@ -76,7 +76,7 @@ export function AnimoraNavAuth({
                 {initial}
               </AvatarFallback>
             </Avatar>
-            <span className="whitespace-nowrap font-bold max-w-36 truncate">
+            <span className="whitespace-nowrap font-bold max-w-28 xl:max-w-36 truncate">
               {currentUser.fullName}
             </span>
             <ChevronDown className="w-3.5 h-3.5 opacity-75 shrink-0" />

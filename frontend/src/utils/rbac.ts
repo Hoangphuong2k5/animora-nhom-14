@@ -3,6 +3,7 @@ import {
   EXPERT_TYPES,
   ROLE_PROTECTED_ROUTES,
   ROLES,
+  type ExpertType,
   type ExpertTypeRouteRule,
   type Role,
   type RoutePermissionRule,
@@ -10,36 +11,89 @@ import {
 import type { User } from "@/types/auth.type";
 
 const BE_ROLE_MAP: Record<string, Role> = {
-  // Chuẩn SQL Server dbo.Roles (PascalCase đã lowercase)
+  // 7 SQL Server Role Codes (Animora.sql dbo.users.role_code)
+  kh: ROLES.USER,
+  bs: ROLES.EXPERT,
+  nvcs: ROLES.EXPERT,
+  lt: ROLES.RECEPTIONIST,
+  ql: ROLES.MANAGER,
+  ad: ROLES.ADMIN,
+  sup: ROLES.SUPPLIER,
+  // Chuẩn tên đầy đủ / PascalCase đã lowercase
   customer: ROLES.USER,
   doctor: ROLES.EXPERT,
+  vet: ROLES.EXPERT,
   carestaff: ROLES.EXPERT,
   care_staff: ROLES.EXPERT,
+  groomer: ROLES.EXPERT,
   receptionist: ROLES.RECEPTIONIST,
-  lt: ROLES.RECEPTIONIST,
+  manager: ROLES.MANAGER,
+  admin: ROLES.ADMIN,
+  supplier: ROLES.SUPPLIER,
   // Aliases tương thích ngược
   owner: ROLES.USER,
-  staff: ROLES.MANAGER,
+  staff: ROLES.EXPERT,
   warehouse: ROLES.MANAGER,
   support: ROLES.MANAGER,
 };
 
 /**
+ * Xác định loại chuyên viên (`vet` cho Bác sĩ `BS`, `groomer` cho NV Chăm sóc `NVCS`).
+ */
+export function resolveExpertType(
+  user: User | null | undefined
+): ExpertType | undefined {
+  if (!user) return undefined;
+  const direct = String(user.expertType ?? "").trim().toLowerCase();
+  if (
+    direct === EXPERT_TYPES.VET ||
+    direct === EXPERT_TYPES.GROOMER ||
+    direct === EXPERT_TYPES.TRAINER
+  ) {
+    return direct as ExpertType;
+  }
+
+  const staffRole = String(user.staff_role ?? "").trim().toLowerCase();
+  const roleCode = String(user.role_code ?? "").trim().toLowerCase();
+  const rawRole = String(user.role ?? "").trim().toLowerCase();
+  const candidate = staffRole || roleCode || rawRole;
+
+  if (candidate === "bs" || candidate === "doctor" || candidate === "vet") {
+    return EXPERT_TYPES.VET;
+  }
+  if (
+    candidate === "nvcs" ||
+    candidate === "care_staff" ||
+    candidate === "carestaff" ||
+    candidate === "groomer"
+  ) {
+    return EXPERT_TYPES.GROOMER;
+  }
+  return undefined;
+}
+
+/**
  * Xác định Role chuẩn của người dùng:
- * 1. Ánh xạ chuẩn Role từ Backend (Customer -> user, Doctor/CareStaff -> expert, Receptionist -> receptionist...).
- * 2. Hỗ trợ biến `NEXT_PUBLIC_ADMIN_EMAILS` cho API demo chưa trả trường `role`.
+ * 1. Ánh xạ chuẩn Role từ Backend (7 mã SQL KH/BS/NVCS/LT/QL/AD/SUP và aliases).
+ * 2. Hỗ trợ biến `NEXT_PUBLIC_ADMIN_EMAILS` cho API chưa trả trường `role`.
  * 3. Mặc định an toàn là `ROLES.USER` ("user").
  */
 export function resolveUserRole(user: User | null | undefined): Role {
   if (!user) return ROLES.USER;
 
-  const rawRole = String(user.role ?? "").trim().toLowerCase();
+  const candidates = [
+    String(user.role_code ?? "").trim().toLowerCase(),
+    String(user.role ?? "").trim().toLowerCase(),
+  ].filter(Boolean);
+
   const validRoles = Object.values(ROLES) as string[];
-  if (rawRole && validRoles.includes(rawRole)) {
-    return rawRole as Role;
-  }
-  if (rawRole && rawRole in BE_ROLE_MAP) {
-    return BE_ROLE_MAP[rawRole];
+  for (const rawRole of candidates) {
+    if (validRoles.includes(rawRole)) {
+      return rawRole as Role;
+    }
+    if (rawRole in BE_ROLE_MAP) {
+      return BE_ROLE_MAP[rawRole];
+    }
   }
 
   const adminEmailsRaw = process.env.NEXT_PUBLIC_ADMIN_EMAILS || "";

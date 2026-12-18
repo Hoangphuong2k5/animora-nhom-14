@@ -2,9 +2,9 @@
 
 import React, { Suspense } from "react";
 import { useSearchParams } from "next/navigation";
-import { ShieldCheck, Users } from "lucide-react";
+import { AlertTriangle, Loader2, RefreshCw, ShieldCheck, Users } from "lucide-react";
 import { useAdminCustomers } from "@/hooks/admin/useAdminCustomers";
-import type { CustomerWorkspaceMode } from "@/utils/customerPolicy";
+import type { CustomerWorkspaceMode } from "@/policies/customerPolicy";
 import { CustomerKpiStrip } from "./CustomerKpiStrip";
 import { CustomersFilterBar } from "./CustomersFilterBar";
 import { CustomersTable } from "./CustomersTable";
@@ -106,13 +106,38 @@ function AdminCustomersContent({
         onOpenAuditDrawer={() => cus.setIsAuditDrawerOpen(true)}
       />
 
+      {/* Error Banner with Retry */}
+      {cus.error && (
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-2xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs text-rose-700 dark:text-rose-200">
+          <div className="flex items-center gap-2 font-medium">
+            <AlertTriangle className="w-4 h-4 shrink-0 text-rose-500" />
+            <span>{cus.error}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void cus.reload()}
+            className="self-start sm:self-auto inline-flex items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 font-bold hover:bg-rose-500/25 transition-colors cursor-pointer"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>Thử lại</span>
+          </button>
+        </div>
+      )}
+
       {/* Paginated Customer Table (Max 5 rows/page) */}
-      <CustomersTable
-        mode={mode}
-        customers={cus.filteredCustomers}
-        onSelectCustomer={cus.setSelectedCustomer}
-        onRequestToggleLock={cus.requestToggleWebAccountLock}
-      />
+      {cus.loading && cus.customers.length === 0 ? (
+        <div className="flex items-center justify-center gap-2.5 rounded-2xl border border-zinc-200 dark:border-white/10 bg-white/70 dark:bg-zinc-900/40 py-14 text-sm text-zinc-500 dark:text-zinc-400">
+          <Loader2 className="w-5 h-5 animate-spin text-[#FF7F6B]" />
+          <span>Đang tải danh bạ khách hàng từ máy chủ...</span>
+        </div>
+      ) : (
+        <CustomersTable
+          mode={mode}
+          customers={cus.filteredCustomers}
+          onSelectCustomer={cus.setSelectedCustomer}
+          onRequestToggleLock={cus.requestToggleWebAccountLock}
+        />
+      )}
 
       {/* 4-Tab 360° Detail Drawer */}
       <CustomerDetailSheet

@@ -1,4 +1,5 @@
 import type { EmploymentType } from "@/types/expert.type";
+import { STAFF_PORTRAITS } from "@/utils/mediaFallbacks";
 
 export type CanonicalStaffRoleGroup = "vet" | "care" | "receptionist";
 
@@ -38,9 +39,8 @@ export const INITIAL_STAFF: StaffItem[] = [
   {
     id: "exp-vet-01",
     linkedExpertId: "exp-vet-01",
-    name: "BS. Lê Huy Hoàng",
-    avatar:
-      "https://images.unsplash.com/photo-1622253692010-333f2da6031d?w=150&auto=format&fit=crop&q=80",
+    name: "BS. Nguyễn Văn Tuấn Anh",
+    avatar: STAFF_PORTRAITS.bs01,
     roleGroup: "vet",
     roleType: "Bác sĩ thú y",
     employmentType: "full_time",
@@ -67,7 +67,7 @@ export const INITIAL_STAFF: StaffItem[] = [
         customerName: "Trần Anh Tuấn",
         rating: 5,
         comment:
-          "Bác sĩ Hoàng cực kỳ ân cần, giải thích kỹ nguyên nhân nấm tai của bé Corgi.",
+          "Bác sĩ cực kỳ ân cần, giải thích kỹ nguyên nhân nấm tai của bé Corgi.",
         date: "2026-11-18",
       },
     ],
@@ -75,9 +75,8 @@ export const INITIAL_STAFF: StaffItem[] = [
   {
     id: "exp-vet-02",
     linkedExpertId: "exp-vet-02",
-    name: "BS. Ngô Phước Toàn",
-    avatar:
-      "https://images.unsplash.com/photo-1559839734-2b71ea197ec2?w=150&auto=format&fit=crop&q=80",
+    name: "BS. Phan Thị Đình Thùy",
+    avatar: STAFF_PORTRAITS.bs02,
     roleGroup: "vet",
     roleType: "Bác sĩ thú y",
     employmentType: "full_time",
@@ -89,7 +88,7 @@ export const INITIAL_STAFF: StaffItem[] = [
     monthlyCases: 0,
     status: "active",
     phone: "0977 889 900",
-    email: "vet.toan@animora.vn",
+    email: "vet.thuy@animora.vn",
     certificates: [
       "Bác sĩ thú y chính quy – ĐH Nông Lâm TP.HCM (2020)",
       "Chứng chỉ kiểm soát dịch bệnh & tiêm chủng thú nhỏ",
@@ -111,9 +110,8 @@ export const INITIAL_STAFF: StaffItem[] = [
   {
     id: "exp-vet-03",
     linkedExpertId: "exp-vet-03",
-    name: "BS. Nguyễn Thúc Hoàng Phương",
-    avatar:
-      "https://images.unsplash.com/photo-1612349317150-e413f6a5b16d?w=150&auto=format&fit=crop&q=80",
+    name: "BS. Ngô Phước Toàn",
+    avatar: STAFF_PORTRAITS.bs03,
     roleGroup: "vet",
     roleType: "Bác sĩ thú y",
     employmentType: "full_time",
@@ -148,8 +146,7 @@ export const INITIAL_STAFF: StaffItem[] = [
     id: "exp-spa-01",
     linkedExpertId: "exp-spa-01",
     name: "Phan Thị Đình Thùy",
-    avatar:
-      "https://images.unsplash.com/photo-1594744803329-e58b31de8bf5?w=150&auto=format&fit=crop&q=80",
+    avatar: STAFF_PORTRAITS.nvcs01,
     roleGroup: "care",
     roleType: "NV Chăm sóc thú cưng",
     employmentType: "full_time",
@@ -183,8 +180,7 @@ export const INITIAL_STAFF: StaffItem[] = [
     id: "exp-spa-02",
     linkedExpertId: "exp-spa-02",
     name: "Nguyễn Văn Tuấn Anh",
-    avatar:
-      "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&auto=format&fit=crop&q=80",
+    avatar: STAFF_PORTRAITS.nvcs02,
     roleGroup: "care",
     roleType: "NV Chăm sóc thú cưng",
     employmentType: "full_time",
@@ -217,14 +213,13 @@ export const INITIAL_STAFF: StaffItem[] = [
   {
     id: "rec-01",
     receptionistStaffId: "rec-01",
-    name: "LT. Trần Ngọc Bảo Trâm",
-    avatar:
-      "https://images.unsplash.com/photo-1580489944761-15a19d654956?w=150&auto=format&fit=crop&q=80",
+    name: "LT. Phan Thị Đình Thùy",
+    avatar: STAFF_PORTRAITS.lt01,
     roleGroup: "receptionist",
     roleType: "Lễ tân",
     employmentType: "full_time",
     specialty:
-      "Tiếp nhận khách vãng lai, POS đặt lịch, Check-in/Dời 30p, Cân đo thực tế & Thu ngân ca",
+      "Tiếp nhận khách vãng lai, đặt lịch tại quầy, Check-in/Dời 30p, Cân đo thực tế & Thu ngân ca",
     experience: "3 năm kinh nghiệm",
     rating: 4.92,
     reviewCount: 51,

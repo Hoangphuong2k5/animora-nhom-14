@@ -1,53 +1,44 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { safeGetStorage, safeSetStorage } from "@/utils/cartLogic";
 import { formatDateDdMmYyyy } from "@/utils/dateFormat";
+import type { AggregatedShiftRequest } from "@/sync/clinicalSync";
 import {
-  ADMIN_BOOKINGS_STORAGE_KEY,
-  ADMIN_BOOKINGS_SYNC_EVENT,
-  AggregatedShiftRequest,
-  assignManagerShiftToExpert,
-  EXPERT_SYNC_EVENT,
-  readAllExpertShiftRequests,
-  removeManagerShiftFromExpert,
-  updateExpertShiftRequestDecision,
-} from "@/utils/clinicalSync";
-import {
-  readReceptionistLeaveRequests,
-  RECEPTIONIST_SYNC_EVENT,
-  type ReceptionistLeaveRequest,
-} from "@/data/receptionistOpsData";
-import {
-  buildDefaultBookings,
-  type ExtendedBooking,
-} from "@/components/shared/operations/bookings/bookingsTypesAndData";
-import {
-  buildDefaultCustomShifts,
+  buildStaffScheduleProfilesFromRows,
   type DailyCoverageAlert,
   formatMinutesToTime,
   getDayIndexFromIso,
   getIsoDateLocal,
   isPastDateIso,
-  type ManagerCustomShift,
-  matchStaffProfile,
+  mapDbStaffRoleToScheduleRole,
   parseTimeToMinutes,
   resolveMatrixBlockForTime,
   type ShiftSlot,
-  STAFF_PROFILES,
+  STAFF_COLOR_PALETTE,
+  type StaffScheduleProfile,
   type StaffScheduleRole,
   TIME_SLOTS,
   validateCustomShiftRange,
   WORK_END_MIN,
 } from "@/components/admin/schedule/scheduleData";
-
-const CUSTOM_SHIFTS_STORAGE_KEY = "animora_schedule_shifts_v3";
+import {
+  createManagerExtraShiftApi,
+  deleteManagerExtraShiftApi,
+  fetchManagerBookingsApi,
+  fetchManagerExtraShiftsApi,
+  fetchManagerLeavesApi,
+  fetchManagerStaffApi,
+  reviewManagerLeaveApi,
+  type ExtraShiftRow,
+  type ManagerBookingRow,
+  type ManagerLeaveRow,
+  type SubordinateStaffRow,
+} from "@/services/animora/managerApi";
+import type { BookingStatus } from "@/types";
 
 function normalizeDateToIso(raw?: string): string | null {
   if (!raw) return null;
   const trimmed = raw.trim();
   if (/^\d{4}-\d{2}-\d{2}/.test(trimmed)) return trimmed.slice(0, 10);
-  const dmy = trimmed.match(/^(\d{2})[-/](\d{2})[-/](\d{4})$/);
-  if (dmy) return `${dmy[3]}-${dmy[2]}-${dmy[1]}`;
   return null;
 }
 
@@ -58,18 +49,31 @@ function normalizeStartTime(raw?: string): string {
   return `${match[1].padStart(2, "0")}:${match[2]}`;
 }
 
-function estimateBookingEndTime(startTime: string, serviceName?: string): string {
-  const startMin = parseTimeToMinutes(startTime);
-  if (startMin < 0) return "10:00";
-  const lower = (serviceName || "").toLowerCase();
-  const duration =
-    lower.includes("spa") ||
-    lower.includes("grooming") ||
-    lower.includes("tắm") ||
-    lower.includes("cắt tỉa")
-      ? 90
-      : 60;
-  return formatMinutesToTime(Math.min(WORK_END_MIN, startMin + duration));
+function mapSqlBookingStatus(st: string): BookingStatus {
+  switch (String(st || "").toUpperCase()) {
+    case "PENDING_PAYMENT":
+    case "HOLDING":
+      return "Giữ chỗ";
+    case "EXPIRED":
+    case "HOLD_EXPIRED":
+      return "Hết hạn giữ chỗ";
+    case "CONFIRMED":
+      return "Đã xác nhận";
+    case "CHECKED_IN":
+      return "Đã đến";
+    case "IN_PROGRESS":
+      return "Đang làm";
+    case "COMPLETED":
+      return "Hoàn thành";
+    case "CANCELLED":
+      return "Đã hủy";
+    case "NO_SHOW":
+      return "Không đến";
+    case "NEEDS_REASSIGNMENT":
+      return "Cần điều phối";
+    default:
+      return "Mới";
+  }
 }
 
 function pickDefaultEditableDate(refDate?: Date): string {
@@ -82,16 +86,15 @@ function pickDefaultEditableDate(refDate?: Date): string {
 }
 
 /**
- * Quản lý Lịch làm việc & Xếp ca chuẩn v1.5:
- * - Gắn ngày thực (YYYY-MM-DD), tổng hợp 3 nguồn: Bookings thật + Nghỉ phép/Đột xuất + Ca bổ sung/Khóa slot.
- * - Cảnh báo độ phủ trực (Trống quầy Lễ tân & Thiếu BS trực khám).
- * - Chặn xung đột 2 chiều theo khoảng [start, end) và đồng bộ ngược sang cổng BS/NVCS.
+ * Live SQL-backed Schedule & Extra-Shift Manager Hook (`/api/v1/manager/*`).
  */
 export function useAdminSchedule() {
-  const [customShifts, setCustomShifts] = useState<ManagerCustomShift[]>([]);
-  const [bookings, setBookings] = useState<ExtendedBooking[]>([]);
-  const [staffRequests, setStaffRequests] = useState<AggregatedShiftRequest[]>([]);
-  const [receptionistLeaves, setReceptionistLeaves] = useState<ReceptionistLeaveRequest[]>([]);
+  const [bookings, setBookings] = useState<ManagerBookingRow[]>([]);
+  const [leaves, setLeaves] = useState<ManagerLeaveRow[]>([]);
+  const [extraShifts, setExtraShifts] = useState<ExtraShiftRow[]>([]);
+  const [staffRows, setStaffRows] = useState<SubordinateStaffRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   const [filterRole, setFilterRole] = useState<"all" | StaffScheduleRole>("all");
   const [filterStaff, setFilterStaff] = useState<string>("all");
@@ -103,7 +106,7 @@ export function useAdminSchedule() {
   const [targetDate, setTargetDate] = useState<string>(() => pickDefaultEditableDate());
   const [targetStartTime, setTargetStartTime] = useState<string>("08:00");
   const [targetEndTime, setTargetEndTime] = useState<string>("10:00");
-  const [targetStaff, setTargetStaff] = useState<string>(STAFF_PROFILES[0].id);
+  const [targetStaff, setTargetStaff] = useState<string>("");
   const [targetKind, setTargetKind] = useState<"supplemental" | "blocked">("supplemental");
   const [targetReason, setTargetReason] = useState<string>("");
   const [conflictWarning, setConflictWarning] = useState<string | null>(null);
@@ -113,218 +116,279 @@ export function useAdminSchedule() {
   >("all");
   const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
 
-  const syncAllStores = useCallback(() => {
-    setStaffRequests(readAllExpertShiftRequests());
-    setReceptionistLeaves(readReceptionistLeaveRequests());
-
-    const savedBookings = safeGetStorage<ExtendedBooking[]>(
-      ADMIN_BOOKINGS_STORAGE_KEY,
-      []
-    );
-    if (Array.isArray(savedBookings) && savedBookings.length > 0) {
-      setBookings(savedBookings);
-    } else {
-      setBookings(buildDefaultBookings());
-    }
-
-    const savedCustom = safeGetStorage<ManagerCustomShift[]>(
-      CUSTOM_SHIFTS_STORAGE_KEY,
-      []
-    );
-    if (Array.isArray(savedCustom) && savedCustom.length > 0) {
-      setCustomShifts(savedCustom);
-    } else {
-      const seeded = buildDefaultCustomShifts();
-      safeSetStorage(CUSTOM_SHIFTS_STORAGE_KEY, seeded);
-      setCustomShifts(seeded);
+  const syncAllStores = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [bRows, lRows, eRows, sRows] = await Promise.all([
+        fetchManagerBookingsApi(),
+        fetchManagerLeavesApi(),
+        fetchManagerExtraShiftsApi(),
+        fetchManagerStaffApi(),
+      ]);
+      setBookings(bRows);
+      setLeaves(lRows);
+      setExtraShifts(eRows);
+      setStaffRows(sRows);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Không thể tải lịch làm việc từ máy chủ."
+      );
+    } finally {
+      setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    queueMicrotask(syncAllStores);
-    window.addEventListener(EXPERT_SYNC_EVENT, syncAllStores);
-    window.addEventListener(ADMIN_BOOKINGS_SYNC_EVENT, syncAllStores);
-    window.addEventListener(RECEPTIONIST_SYNC_EVENT, syncAllStores);
-    window.addEventListener("storage", syncAllStores);
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) void syncAllStores();
+    });
     return () => {
-      window.removeEventListener(EXPERT_SYNC_EVENT, syncAllStores);
-      window.removeEventListener(ADMIN_BOOKINGS_SYNC_EVENT, syncAllStores);
-      window.removeEventListener(RECEPTIONIST_SYNC_EVENT, syncAllStores);
-      window.removeEventListener("storage", syncAllStores);
+      cancelled = true;
     };
   }, [syncAllStores]);
 
-  // Tổng hợp 3 nguồn thành danh sách ShiftSlot thống nhất theo ngày thực YYYY-MM-DD
+  const staffRequests = useMemo<AggregatedShiftRequest[]>(() => {
+    return leaves
+      .filter((l) => l.staff_role !== "LT")
+      .map((l) => {
+        const st = String(l.leave_status || "").toUpperCase();
+        return {
+          expertId: String(l.staff_user_id),
+          profile: {
+            id: String(l.staff_user_id),
+            fullName: l.staff_name,
+            email: l.staff_email || "",
+            phone: "",
+            avatar: "",
+            expertType: l.staff_role === "BS" ? "vet" : "groomer",
+            employmentType: "full_time",
+            bio: "",
+            yearsOfExperience: 3,
+            specialties: [],
+            certificates: [],
+            joinedAt: "2026-01-01",
+          },
+          request: {
+            id: String(l.leave_request_id),
+            expertId: String(l.staff_user_id),
+            kind: "leave",
+            date: String(l.leave_date || "").slice(0, 10),
+            reason: l.reason_detail || l.leave_reason_group,
+            leaveType:
+              String(l.leave_category || "").toUpperCase() === "EMERGENCY"
+                ? "emergency"
+                : "rotational",
+            status:
+              st === "APPROVED"
+                ? "approved"
+                : st === "REJECTED" || st === "CANCELLED"
+                  ? "rejected"
+                  : "pending",
+            exceedsMonthlyLeaveLimit: Boolean(l.is_over_quota_unpaid),
+            adminNote: l.review_note || undefined,
+            createdAt: l.created_at || new Date().toISOString(),
+          },
+        };
+      });
+  }, [leaves]);
+
+  const staffProfiles = useMemo<StaffScheduleProfile[]>(() => {
+    const base = buildStaffScheduleProfilesFromRows(staffRows);
+    const byId = new Map<string, StaffScheduleProfile>(base.map((p) => [p.id, p]));
+    const ensureProfile = (
+      userId?: number | null,
+      name?: string | null,
+      rawRole?: string | null
+    ) => {
+      if (!userId) return;
+      const id = String(userId);
+      if (byId.has(id)) return;
+      const { role, roleLabel } = mapDbStaffRoleToScheduleRole(rawRole);
+      const palette = STAFF_COLOR_PALETTE[byId.size % STAFF_COLOR_PALETTE.length];
+      byId.set(id, {
+        id,
+        linkedExpertId: role !== "receptionist" ? id : undefined,
+        receptionistStaffId: role === "receptionist" ? id : undefined,
+        role,
+        roleLabel,
+        name: name?.trim() || `Nhân sự #${id}`,
+        color: palette.color,
+        bgLight: palette.bgLight,
+      });
+    };
+
+    for (const l of leaves) {
+      ensureProfile(l.staff_user_id, l.staff_name, l.staff_role);
+    }
+    for (const b of bookings) {
+      ensureProfile(b.staff_user_id, b.staff_name, b.staff_role);
+    }
+    for (const es of extraShifts) {
+      ensureProfile(es.staff_user_id, es.staff_name, es.staff_role);
+    }
+
+    return Array.from(byId.values());
+  }, [bookings, extraShifts, leaves, staffRows]);
+
+  const effectiveTargetStaff =
+    targetStaff && staffProfiles.some((p) => p.id === targetStaff)
+      ? targetStaff
+      : staffProfiles[0]?.id || "";
+
+  const resolveScheduleStaff = useCallback(
+    (input: {
+      staffUserId?: number | null;
+      staffName?: string | null;
+      staffRole?: string | null;
+    }): StaffScheduleProfile => {
+      if (input.staffUserId) {
+        const byId = staffProfiles.find((p) => p.id === String(input.staffUserId));
+        if (byId) return byId;
+      }
+      if (input.staffName) {
+        const norm = input.staffName.trim().toLowerCase();
+        const byName = staffProfiles.find((p) => p.name.trim().toLowerCase() === norm);
+        if (byName) return byName;
+      }
+      const { role, roleLabel } = mapDbStaffRoleToScheduleRole(input.staffRole);
+      const fallbackId = input.staffUserId
+        ? String(input.staffUserId)
+        : input.staffName?.trim() || "unassigned";
+      const palette = STAFF_COLOR_PALETTE[0];
+      return {
+        id: fallbackId,
+        role,
+        roleLabel,
+        name: input.staffName?.trim() || "Chưa phân công",
+        color: palette.color,
+        bgLight: palette.bgLight,
+      };
+    },
+    [staffProfiles]
+  );
+
   const shifts = useMemo<ShiftSlot[]>(() => {
     const items: ShiftSlot[] = [];
+    const leaveLookup = new Map<string, { isEmergency: boolean; reason: string }>();
 
-    // Map nhân sự nghỉ theo ngày (date|staffId -> leaveType) để đánh dấu ảnh hưởng
-    const leaveLookup = new Map<
-      string,
-      { isEmergency: boolean; reason: string; leaveType?: ShiftSlot["leaveType"] }
-    >();
-
-    // 1. Nguồn Nghỉ phép BS & NVCS đã duyệt / Nghỉ đột xuất (clinicalSync)
-    for (const entry of staffRequests) {
-      if (entry.request.kind !== "leave" || entry.request.status !== "approved") {
-        continue;
-      }
-      const dateIso = normalizeDateToIso(entry.request.date);
+    for (const l of leaves) {
+      if (String(l.leave_status || "").toUpperCase() !== "APPROVED") continue;
+      const dateIso = normalizeDateToIso(l.leave_date);
       if (!dateIso) continue;
-      const staff = matchStaffProfile({
-        doctorId: entry.expertId,
-        staffName: entry.profile?.fullName,
+      const staff = resolveScheduleStaff({
+        staffUserId: l.staff_user_id,
+        staffName: l.staff_name,
+        staffRole: l.staff_role,
       });
-      if (!staff) continue;
-
-      const isEmergency = entry.request.leaveType === "emergency";
+      const isEmergency = String(l.leave_category || "").toUpperCase() === "EMERGENCY";
       leaveLookup.set(`${dateIso}|${staff.id}`, {
         isEmergency,
-        reason: entry.request.reason,
-        leaveType: entry.request.leaveType,
+        reason: l.reason_detail,
       });
-
       items.push({
-        id: `leave-${entry.request.id}`,
+        id: `leave-${l.leave_request_id}`,
         date: dateIso,
         dayIndex: getDayIndexFromIso(dateIso),
         timeSlot: TIME_SLOTS[0],
         startTime: "08:00",
         endTime: "17:00",
         staffId: staff.id,
-        staffName: staff.name,
+        staffName: l.staff_name || staff.name,
         staffRole: staff.role,
         staffColor: staff.color,
         type: isEmergency ? "emergency_leave" : "leave",
         source: "leave",
-        leaveType: entry.request.leaveType ?? "rotational",
-        reason: entry.request.reason,
-        updatedAt: entry.request.createdAt,
+        leaveType: isEmergency ? "emergency" : "rotational",
+        reason: l.reason_detail,
+        impactedBookingCount: Number(l.affected_appointments_count ?? 0),
+        updatedAt: l.created_at,
       });
     }
 
-    // 2. Nguồn Nghỉ phép Lễ tân đã duyệt (receptionistOpsData)
-    for (const recLeave of receptionistLeaves) {
-      if (recLeave.status !== "approved") continue;
-      const dateIso = normalizeDateToIso(recLeave.date);
-      if (!dateIso) continue;
-      const staff = matchStaffProfile({
-        receptionistStaffId: recLeave.staffId,
-        staffName: recLeave.staffName,
-      });
-      if (!staff) continue;
-
-      leaveLookup.set(`${dateIso}|${staff.id}`, {
-        isEmergency: false,
-        reason: recLeave.reason,
-        leaveType: recLeave.leaveType,
-      });
-
-      items.push({
-        id: `rec-leave-${recLeave.id}`,
-        date: dateIso,
-        dayIndex: getDayIndexFromIso(dateIso),
-        timeSlot: TIME_SLOTS[0],
-        startTime: "08:00",
-        endTime: "17:00",
-        staffId: staff.id,
-        staffName: staff.name,
-        staffRole: staff.role,
-        staffColor: staff.color,
-        type: "leave",
-        source: "leave",
-        leaveType: recLeave.leaveType,
-        reason: recLeave.reason,
-        updatedAt: recLeave.createdAt,
-      });
-    }
-
-    // 3. Nguồn Bookings thật từ animora_bookings_v2 (loại bỏ Đã hủy / Không đến - EC-10)
-    const impactedCountByDateStaff = new Map<string, number>();
     for (const b of bookings) {
-      if (b.status === "Đã hủy" || b.status === "Không đến") continue;
-      const dateIso = normalizeDateToIso(b.date);
-      if (!dateIso) continue;
-      const staff = matchStaffProfile({
-        doctorId: b.doctorId,
-        staffName: b.staffName || b.doctorName,
-      });
-      if (!staff) continue;
-
-      const rawStart = b.startTime || b.timeSlot?.split("-")[0]?.trim();
-      const rawEnd = b.endTime || b.timeSlot?.split("-")[1]?.trim();
-      const startTime = normalizeStartTime(rawStart);
-      const endTime = rawEnd
-        ? normalizeStartTime(rawEnd)
-        : b.durationMinutes
-        ? formatMinutesToTime(
-            Math.min(WORK_END_MIN, parseTimeToMinutes(startTime) + b.durationMinutes)
-          )
-        : estimateBookingEndTime(startTime, b.service);
-      const leaveInfo = leaveLookup.get(`${dateIso}|${staff.id}`);
-      const isImpacted =
-        Boolean(b.needsEmergencyReassign) ||
-        (Boolean(leaveInfo) && b.status !== "Hoàn thành");
-
-      if (isImpacted) {
-        const key = `${dateIso}|${staff.id}`;
-        impactedCountByDateStaff.set(key, (impactedCountByDateStaff.get(key) ?? 0) + 1);
+      const stUpper = String(b.appointment_status || "").toUpperCase();
+      if (stUpper === "CANCELLED" || stUpper === "EXPIRED" || stUpper === "NO_SHOW") {
+        continue;
       }
+      const dateIso = normalizeDateToIso(b.scheduled_date);
+      if (!dateIso) continue;
+      const staff = resolveScheduleStaff({
+        staffUserId: b.staff_user_id,
+        staffName: b.staff_name,
+        staffRole: b.staff_role,
+      });
+      const startTime = normalizeStartTime(b.start_time);
+      const endTime = b.end_time
+        ? normalizeStartTime(b.end_time)
+        : formatMinutesToTime(
+            Math.min(
+              WORK_END_MIN,
+              parseTimeToMinutes(startTime) + Number(b.total_duration_minutes ?? 45)
+            )
+          );
+      const hasLeave = leaveLookup.has(`${dateIso}|${staff.id}`);
 
       items.push({
-        id: `bk-${b.id}`,
+        id: `bk-${b.appointment_id}`,
         date: dateIso,
         dayIndex: getDayIndexFromIso(dateIso),
         timeSlot: resolveMatrixBlockForTime(startTime),
         startTime,
         endTime,
         staffId: staff.id,
-        staffName: staff.name,
+        staffName: b.staff_name || staff.name,
         staffRole: staff.role,
         staffColor: staff.color,
         type: "booked",
         source: "booking",
-        bookingId: b.id,
-        bookingCode: b.code || b.id,
-        bookingStatus: b.status,
-        customerName: b.fullName,
-        petName: b.petName,
-        service: b.service,
-        needsEmergencyReassign: isImpacted,
-        reason: b.emergencyNote,
+        bookingId: String(b.appointment_id),
+        bookingCode: b.appointment_code || `DL-${b.appointment_id}`,
+        bookingStatus: mapSqlBookingStatus(b.appointment_status),
+        customerName: b.customer_name,
+        petName: b.pet_name,
+        service: b.service_name || "Dịch vụ Animora",
+        needsEmergencyReassign:
+          stUpper === "NEEDS_REASSIGNMENT" ||
+          Boolean(b.pending_reassignment_id) ||
+          (hasLeave && stUpper !== "COMPLETED"),
       });
     }
 
-    // Cập nhật số booking bị ảnh hưởng ngược lên bản ghi nghỉ phép tương ứng
-    for (const item of items) {
-      if (item.source === "leave") {
-        item.impactedBookingCount =
-          impactedCountByDateStaff.get(`${item.date}|${item.staffId}`) ?? 0;
-      }
-    }
+    for (const es of extraShifts) {
+      const dateIso = normalizeDateToIso(es.work_date);
+      if (!dateIso) continue;
+      const staff = resolveScheduleStaff({
+        staffUserId: es.staff_user_id,
+        staffName: es.staff_name,
+        staffRole: es.staff_role,
+      });
+      const startTime = normalizeStartTime(es.start_time);
+      const endTime = normalizeStartTime(es.end_time);
+      const hasLeave = leaveLookup.has(`${dateIso}|${staff.id}`);
+      const isTempLock =
+        String(es.shift_kind || "EXTRA_SHIFT").trim().toUpperCase() === "TEMP_LOCK";
 
-    // 4. Nguồn Ca bổ sung & Khóa slot tạm do QL tạo tay (EC-02: vô hiệu hóa nếu cùng ngày có nghỉ đột xuất/nghỉ phép)
-    for (const cs of customShifts) {
-      const staff = STAFF_PROFILES.find((s) => s.id === cs.staffId);
-      if (!staff) continue;
-      const hasLeave = leaveLookup.has(`${cs.date}|${cs.staffId}`);
       items.push({
-        id: cs.id,
-        date: cs.date,
-        dayIndex: getDayIndexFromIso(cs.date),
-        timeSlot: resolveMatrixBlockForTime(cs.startTime),
-        startTime: cs.startTime,
-        endTime: cs.endTime,
+        id: String(es.extra_shift_id),
+        date: dateIso,
+        dayIndex: getDayIndexFromIso(dateIso),
+        timeSlot: resolveMatrixBlockForTime(startTime),
+        startTime,
+        endTime,
         staffId: staff.id,
-        staffName: staff.name,
+        staffName: es.staff_name || staff.name,
         staffRole: staff.role,
         staffColor: staff.color,
-        type: cs.kind === "supplemental" ? "supplemental" : "blocked",
+        type: isTempLock ? "blocked" : "supplemental",
         source: "manager_custom",
         disabledByLeave: hasLeave,
-        reason: cs.reason,
-        createdBy: cs.createdBy,
-        updatedAt: cs.updatedAt,
+        reason: es.reason,
+        createdBy: "Manager",
+        updatedAt: es.created_at,
       });
     }
 
@@ -332,9 +396,8 @@ export function useAdminSchedule() {
       if (a.date !== b.date) return a.date.localeCompare(b.date);
       return a.startTime.localeCompare(b.startTime);
     });
-  }, [bookings, customShifts, receptionistLeaves, staffRequests]);
+  }, [bookings, extraShifts, leaves, resolveScheduleStaff]);
 
-  /** Tính cảnh báo độ phủ cho 1 ngày cụ thể YYYY-MM-DD (BR-SCH-04, BR-SCH-05). */
   const getCoverageAlertForDate = useCallback(
     (dateIso: string): DailyCoverageAlert => {
       const dayIdx = getDayIndexFromIso(dateIso);
@@ -348,25 +411,17 @@ export function useAdminSchedule() {
           impactedBookingsCount: 0,
         };
       }
-
-      const dayLeaves = shifts.filter(
-        (s) => s.date === dateIso && s.source === "leave"
-      );
-      const vetProfiles = STAFF_PROFILES.filter((s) => s.role === "vet");
-      const recProfiles = STAFF_PROFILES.filter((s) => s.role === "receptionist");
-
+      const dayLeaves = shifts.filter((s) => s.date === dateIso && s.source === "leave");
+      const vetProfiles = staffProfiles.filter((s) => s.role === "vet");
+      const recProfiles = staffProfiles.filter((s) => s.role === "receptionist");
       const absentVets = vetProfiles
         .filter((v) => dayLeaves.some((l) => l.staffId === v.id))
         .map((v) => v.name);
       const absentReceptionists = recProfiles
         .filter((r) => dayLeaves.some((l) => l.staffId === r.id))
         .map((r) => r.name);
-
       const impactedBookingsCount = shifts.filter(
-        (s) =>
-          s.date === dateIso &&
-          s.type === "booked" &&
-          Boolean(s.needsEmergencyReassign)
+        (s) => s.date === dateIso && s.type === "booked" && Boolean(s.needsEmergencyReassign)
       ).length;
 
       return {
@@ -379,10 +434,9 @@ export function useAdminSchedule() {
         impactedBookingsCount,
       };
     },
-    [shifts]
+    [shifts, staffProfiles]
   );
 
-  /** Tính 4 chỉ số KPI gọn cho khoảng ngày đang xem (Tuần hoặc Tháng). */
   const getPeriodKpis = useCallback(
     (dateIsos: string[]) => {
       const dateSet = new Set(dateIsos);
@@ -397,11 +451,7 @@ export function useAdminSchedule() {
       let coverageAlertCount = 0;
       for (const iso of dateIsos) {
         const alert = getCoverageAlertForDate(iso);
-        if (
-          alert.missingVet ||
-          alert.emptyReception ||
-          alert.impactedBookingsCount > 0
-        ) {
+        if (alert.missingVet || alert.emptyReception || alert.impactedBookingsCount > 0) {
           alertDates.push(iso);
           coverageAlertCount +=
             (alert.missingVet ? 1 : 0) +
@@ -409,7 +459,6 @@ export function useAdminSchedule() {
             (alert.impactedBookingsCount > 0 ? 1 : 0);
         }
       }
-
       return {
         totalBookings,
         supplementalCount,
@@ -421,17 +470,22 @@ export function useAdminSchedule() {
     [getCoverageAlertForDate, shifts]
   );
 
-  const openCreateModal = useCallback((presetDateIso?: string) => {
-    setEditingShiftId(null);
-    setTargetDate(presetDateIso || pickDefaultEditableDate());
-    setTargetStartTime("08:00");
-    setTargetEndTime("10:00");
-    setTargetStaff(STAFF_PROFILES[0].id);
-    setTargetKind("supplemental");
-    setTargetReason("");
-    setConflictWarning(null);
-    setIsAddModalOpen(true);
-  }, []);
+  const openCreateModal = useCallback(
+    (presetDateIso?: string) => {
+      const defaultStaff =
+        staffProfiles.find((p) => p.role !== "receptionist") || staffProfiles[0];
+      setEditingShiftId(null);
+      setTargetDate(presetDateIso || pickDefaultEditableDate());
+      setTargetStartTime("08:00");
+      setTargetEndTime("10:00");
+      setTargetStaff(defaultStaff?.id || "");
+      setTargetKind(defaultStaff?.role === "receptionist" ? "blocked" : "supplemental");
+      setTargetReason("");
+      setConflictWarning(null);
+      setIsAddModalOpen(true);
+    },
+    [staffProfiles]
+  );
 
   const openEditModal = useCallback((shift: ShiftSlot) => {
     if (shift.source !== "manager_custom") return;
@@ -451,146 +505,149 @@ export function useAdminSchedule() {
   }, []);
 
   const handleReviewStaffRequest = (
-    expertId: string,
+    _expertId: string,
     reqId: string,
     staffName: string,
     decision: "approved" | "rejected"
   ) => {
+    void _expertId;
     const note = reviewNotes[reqId];
-    updateExpertShiftRequestDecision(expertId, reqId, decision, note);
-    setStaffRequests(readAllExpertShiftRequests());
-    toast.success(
-      decision === "approved"
-        ? `Đã duyệt yêu cầu và đồng bộ sang lịch làm việc của ${staffName}!`
-        : `Đã từ chối yêu cầu và phản hồi tới ${staffName}.`
-    );
+    void (async () => {
+      try {
+        await reviewManagerLeaveApi(reqId, {
+          leaveStatus: decision === "approved" ? "APPROVED" : "REJECTED",
+          reviewNote: note?.trim() || undefined,
+        });
+        toast.success(
+          decision === "approved"
+            ? `Đã duyệt yêu cầu nghỉ phép của ${staffName}!`
+            : `Đã từ chối yêu cầu nghỉ phép của ${staffName}.`
+        );
+        await syncAllStores();
+      } catch (err) {
+        toast.error(
+          err instanceof Error ? err.message : "Không thể xử lý đơn nghỉ phép."
+        );
+      }
+    })();
   };
 
   const handleSubmitShift = (e: React.FormEvent) => {
     e.preventDefault();
-    const error = validateCustomShiftRange({
+    const validationErr = validateCustomShiftRange({
       date: targetDate,
       startTime: targetStartTime,
       endTime: targetEndTime,
-      staffId: targetStaff,
+      staffId: effectiveTargetStaff,
       kind: targetKind,
       existingItems: shifts,
       ignoreId: editingShiftId ?? undefined,
+      staffProfiles,
     });
-
-    if (error) {
-      setConflictWarning(error);
-      toast.error(error);
+    if (validationErr) {
+      setConflictWarning(validationErr);
+      toast.error(validationErr);
       return;
     }
 
-    const staffObj = STAFF_PROFILES.find((s) => s.id === targetStaff)!;
-    const nowIso = new Date().toISOString();
-    const recordId = editingShiftId ?? `cshift-${Date.now()}`;
-    const cleanReason =
+    const matchedSqlStaff = staffRows.find(
+      (s) => String(s.user_id) === effectiveTargetStaff
+    );
+
+    if (!matchedSqlStaff) {
+      toast.error("Không tìm thấy nhân sự tương ứng trên máy chủ.");
+      return;
+    }
+
+    const resolvedReason =
       targetReason.trim() ||
       (targetKind === "supplemental"
         ? "Ca bổ sung khi cao điểm"
         : "Khóa slot tạm (họp / bảo trì)");
-
-    const nextRecord: ManagerCustomShift = {
-      id: recordId,
-      date: targetDate,
-      startTime: targetStartTime,
-      endTime: targetEndTime,
-      staffId: targetStaff,
-      kind: targetKind,
-      reason: cleanReason,
-      createdBy: "Manager",
-      updatedAt: nowIso,
-    };
-
-    // Nếu sửa đổi nhân sự, gỡ ca cũ khỏi chuyên viên trước đó
-    const previousRecord = editingShiftId
-      ? customShifts.find((c) => c.id === editingShiftId)
+    const prevEditingId = editingShiftId;
+    const prevExtraShift = prevEditingId
+      ? extraShifts.find((es) => String(es.extra_shift_id) === prevEditingId)
       : undefined;
-    if (previousRecord && previousRecord.staffId !== targetStaff) {
-      const prevStaff = STAFF_PROFILES.find((s) => s.id === previousRecord.staffId);
-      if (prevStaff?.linkedExpertId) {
-        removeManagerShiftFromExpert(prevStaff.linkedExpertId, recordId);
-      }
-    }
 
-    setCustomShifts((prev) => {
-      const updated = editingShiftId
-        ? prev.map((c) => (c.id === editingShiftId ? nextRecord : c))
-        : [...prev, nextRecord];
-      safeSetStorage(CUSTOM_SHIFTS_STORAGE_KEY, updated);
-      return updated;
-    });
+    const resolvedShiftKind: "EXTRA_SHIFT" | "TEMP_LOCK" =
+      targetKind === "blocked" ? "TEMP_LOCK" : "EXTRA_SHIFT";
+    const kindLabel = targetKind === "blocked" ? "khóa slot tạm" : "ca bổ sung";
 
-    // Đồng bộ đúng ngày YYYY-MM-DD sang cổng Chuyên viên (BS / NVCS)
-    if (staffObj.linkedExpertId) {
-      const shiftCode =
-        parseTimeToMinutes(targetStartTime) < 12 * 60 ? "morning" : "afternoon";
-      if (targetKind === "supplemental") {
-        assignManagerShiftToExpert(
-          staffObj.linkedExpertId,
-          targetDate,
-          shiftCode,
-          "fixed",
-          recordId
+    void (async () => {
+      let deletedPrevious = false;
+      try {
+        if (prevEditingId) {
+          await deleteManagerExtraShiftApi(prevEditingId);
+          deletedPrevious = true;
+        }
+        await createManagerExtraShiftApi({
+          staffUserId: matchedSqlStaff.user_id,
+          workDate: targetDate,
+          startTime: targetStartTime,
+          endTime: targetEndTime,
+          shiftKind: resolvedShiftKind,
+          reason: resolvedReason,
+        });
+        setIsAddModalOpen(false);
+        setEditingShiftId(null);
+        setConflictWarning(null);
+        toast.success(
+          prevEditingId
+            ? `Đã cập nhật ${kindLabel} cho ${matchedSqlStaff.full_name} ngày ${formatDateDdMmYyyy(targetDate)}!`
+            : `Đã lưu ${kindLabel} cho ${matchedSqlStaff.full_name} ngày ${formatDateDdMmYyyy(targetDate)}!`
         );
-      } else {
-        // Khóa slot tạm không thêm ca nhận khách sang chuyên viên
-        removeManagerShiftFromExpert(staffObj.linkedExpertId, recordId);
+        await syncAllStores();
+      } catch (err) {
+        if (deletedPrevious && prevExtraShift) {
+          await createManagerExtraShiftApi({
+            staffUserId: prevExtraShift.staff_user_id,
+            workDate: String(prevExtraShift.work_date || "").slice(0, 10),
+            startTime: normalizeStartTime(prevExtraShift.start_time),
+            endTime: normalizeStartTime(prevExtraShift.end_time),
+            shiftKind: prevExtraShift.shift_kind || "EXTRA_SHIFT",
+            reason: prevExtraShift.reason || "Khôi phục ca bổ sung",
+          }).catch(() => undefined);
+          await syncAllStores();
+        }
+        const msg = err instanceof Error ? err.message : `Không thể lưu ${kindLabel}.`;
+        setConflictWarning(msg);
+        toast.error(msg);
       }
-    }
-
-    if (typeof window !== "undefined") {
-      window.dispatchEvent(new Event(EXPERT_SYNC_EVENT));
-    }
-
-    setIsAddModalOpen(false);
-    setEditingShiftId(null);
-    setConflictWarning(null);
-    toast.success(
-      editingShiftId
-        ? `Đã cập nhật ${targetKind === "supplemental" ? "Ca bổ sung" : "Khóa slot"} cho ${staffObj.name} (${formatDateDdMmYyyy(targetDate)})!`
-        : `Đã tạo ${targetKind === "supplemental" ? "Ca bổ sung" : "Khóa slot tạm"} cho ${staffObj.name} ngày ${formatDateDdMmYyyy(targetDate)} (${targetStartTime}–${targetEndTime})!`
-    );
+    })();
   };
 
   const handleDeleteShift = useCallback(
     (shift: ShiftSlot): boolean => {
       if (shift.source !== "manager_custom") {
-        toast.error("Chỉ có thể hủy Ca bổ sung hoặc Khóa slot tạm do Quản lý tạo.");
+        toast.error("Chỉ có thể hủy Ca bổ sung do Quản lý tạo.");
         return false;
       }
       if (isPastDateIso(shift.date)) {
         toast.error("Không thể hủy ca thuộc ngày đã qua.");
         return false;
       }
-      const staffObj = STAFF_PROFILES.find((s) => s.id === shift.staffId);
-
-      setCustomShifts((prev) => {
-        const updated = prev.filter((c) => c.id !== shift.id);
-        safeSetStorage(CUSTOM_SHIFTS_STORAGE_KEY, updated);
-        return updated;
-      });
-
-      if (staffObj?.linkedExpertId) {
-        removeManagerShiftFromExpert(staffObj.linkedExpertId, shift.id);
-      }
-      if (typeof window !== "undefined") {
-        window.dispatchEvent(new Event(EXPERT_SYNC_EVENT));
-      }
-
-      toast.success(
-        `Đã hủy ${shift.type === "supplemental" ? "Ca bổ sung" : "Khóa slot tạm"} của ${shift.staffName} ngày ${formatDateDdMmYyyy(shift.date)}.`
-      );
+      void (async () => {
+        try {
+          await deleteManagerExtraShiftApi(shift.id);
+          toast.success(
+            `Đã hủy ca bổ sung của ${shift.staffName} ngày ${formatDateDdMmYyyy(shift.date)}.`
+          );
+          await syncAllStores();
+        } catch (err) {
+          toast.error(err instanceof Error ? err.message : "Không thể xóa ca bổ sung.");
+        }
+      })();
       return true;
     },
-    []
+    [syncAllStores]
   );
 
   return {
     shifts,
+    staffProfiles,
+    loading,
+    error,
+    reload: syncAllStores,
     filterRole,
     setFilterRole,
     filterStaff,
@@ -606,7 +663,7 @@ export function useAdminSchedule() {
     setTargetStartTime,
     targetEndTime,
     setTargetEndTime,
-    targetStaff,
+    targetStaff: effectiveTargetStaff,
     setTargetStaff,
     targetKind,
     setTargetKind,

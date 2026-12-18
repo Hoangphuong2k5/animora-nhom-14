@@ -1,12 +1,5 @@
 import { api } from './apiClient';
 
-export interface CreateVnpayUrlPayload {
-  appointment_id?: number;
-  order_id?: number;
-  idempotency_key?: string;
-  bank_code?: string;
-}
-
 export interface BackendPaymentDTO {
   id: number;
   PaymentID: number;
@@ -25,38 +18,81 @@ export interface BackendPaymentDTO {
   created_at: string | null;
 }
 
-export interface CreateVnpayUrlResponse {
-  payment: BackendPaymentDTO;
-  payment_url: string;
+export interface CreatePayosLinkPayload {
+  appointment_id?: number;
+  shop_order_id?: number;
+  return_url?: string;
+  cancel_url?: string;
 }
 
-export interface VnpayCallbackVerificationResult {
-  RspCode: string;
-  Message: string;
-  isValid: boolean;
-  isSuccess: boolean;
-  isDuplicate?: boolean;
-  payment: BackendPaymentDTO | null;
+export interface CreatePayosLinkResponse {
+  appointment_id?: number;
+  appointment_code?: string;
+  shop_order_id?: number;
+  shop_order_code?: string;
+  order_code: number;
+  orderCode: number;
+  amount: number;
+  checkout_url: string;
+  checkoutUrl: string;
+  qr_code?: string;
+  qrCode?: string;
+  account_number?: string;
+  accountNumber?: string;
+  account_name?: string;
+  accountName?: string;
+  payment_link_id?: string;
+  status?: string;
 }
 
-export async function createVnpayPaymentUrlApi(
-  payload: CreateVnpayUrlPayload
-): Promise<CreateVnpayUrlResponse> {
-  return await api<CreateVnpayUrlResponse>('/payments/vnpay/create-url', {
+export interface PayosPaymentStatusResponse {
+  id?: string;
+  orderCode: number;
+  amount: number;
+  amountPaid?: number;
+  amountRemaining?: number;
+  status: 'PAID' | 'PENDING' | 'PROCESSING' | 'CANCELLED' | 'EXPIRED' | string;
+  createdAt?: string;
+  transactions?: Array<{
+    reference?: string;
+    amount?: number;
+    accountNumber?: string;
+    description?: string;
+    transactionDateTime?: string;
+  }>;
+}
+
+/**
+ * Tạo link thanh toán VietQR động qua PayOS (Backend: POST /api/v1/payments/payos/create-payment-link).
+ */
+export async function createPayosPaymentLinkApi(
+  payload: CreatePayosLinkPayload
+): Promise<CreatePayosLinkResponse> {
+  return await api<CreatePayosLinkResponse>('/payments/payos/create-payment-link', {
     method: 'POST',
     body: JSON.stringify(payload),
   });
 }
 
-export async function verifyVnpayReturnApi(
-  queryString: string
-): Promise<VnpayCallbackVerificationResult> {
-  const cleanQuery = queryString.startsWith('?') ? queryString : `?${queryString}`;
-  return await api<VnpayCallbackVerificationResult>(`/payments/vnpay/return${cleanQuery}`);
+/**
+ * Tra cứu trạng thái giao dịch PayOS trực tiếp từ Backend/PayOS (GET /api/v1/payments/payos/:orderCode).
+ */
+export async function getPayosPaymentStatusApi(
+  orderCode: string | number
+): Promise<PayosPaymentStatusResponse> {
+  return await api<PayosPaymentStatusResponse>(
+    `/payments/payos/${encodeURIComponent(String(orderCode))}`,
+    { method: 'GET' }
+  );
 }
 
-export async function fetchMyPaymentsApi(page = 1, limit = 20): Promise<BackendPaymentDTO[]> {
-  return await api<BackendPaymentDTO[]>(`/payments/my?page=${page}&limit=${limit}`);
+export async function fetchMyPaymentsApi(
+  page = 1,
+  limit = 20
+): Promise<BackendPaymentDTO[]> {
+  return await api<BackendPaymentDTO[]>(
+    `/payments/my?page=${page}&limit=${limit}`
+  );
 }
 
 export async function confirmCashPaymentApi(
@@ -68,4 +104,3 @@ export async function confirmCashPaymentApi(
     body: JSON.stringify({ note: note || '' }),
   });
 }
-

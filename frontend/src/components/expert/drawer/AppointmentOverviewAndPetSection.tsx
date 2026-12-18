@@ -18,6 +18,7 @@ import {
   ExpertServiceDef,
   MedicalRecord,
 } from "@/types/expert.type";
+import { formatDateTimeDdMmYyyy } from "@/utils/dateFormat";
 
 export interface CancellationFeeSummary {
   feeVnd: number;
@@ -36,6 +37,7 @@ interface AppointmentOverviewAndPetSectionProps {
   hasPendingCancelRequest: boolean;
   cancelFee: CancellationFeeSummary;
   latestVetRecord?: MedicalRecord;
+  onAcceptReschedule: (apptId: string) => void;
 }
 
 export function AppointmentOverviewAndPetSection({
@@ -49,6 +51,7 @@ export function AppointmentOverviewAndPetSection({
   hasPendingCancelRequest,
   cancelFee,
   latestVetRecord,
+  onAcceptReschedule,
 }: AppointmentOverviewAndPetSectionProps) {
   return (
     <>
@@ -79,7 +82,33 @@ export function AppointmentOverviewAndPetSection({
         </div>
       )}
 
-      {/* 2. Cancelled Appointment Banner (ONLY shown when status === 'cancelled') */}
+      {/* 2. Reschedule Request Notice (Only when customer requested reschedule) */}
+      {currentAppt.rescheduleRequest && (
+        <div className="p-3.5 rounded-2xl border border-amber-200 dark:border-amber-900/40 bg-amber-50/90 dark:bg-amber-950/20 space-y-2">
+          <div className="flex items-center gap-2 text-xs font-bold text-amber-800 dark:text-amber-300">
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+            <span>Khách yêu cầu dời lịch hẹn</span>
+          </div>
+          <div className="text-xs text-amber-900 dark:text-amber-200">
+            Khách đề xuất chuyển sang:{" "}
+            <strong className="underline">
+              {currentAppt.rescheduleRequest.requestedStartAt.replace("T", " ")}
+            </strong>
+          </div>
+          <div className="text-[11px] text-amber-700 dark:text-amber-400 italic">
+            &ldquo;{currentAppt.rescheduleRequest.reason}&rdquo;
+          </div>
+          <button
+            type="button"
+            onClick={() => onAcceptReschedule(currentAppt.id)}
+            className="mt-1 w-full py-1.5 rounded-xl text-xs font-bold bg-amber-600 text-white hover:bg-amber-700 transition-colors cursor-pointer"
+          >
+            Đồng ý đổi sang giờ này
+          </button>
+        </div>
+      )}
+
+      {/* 3. Cancelled Appointment Banner (ONLY shown when status === 'cancelled') */}
       {isCancelled && (
         <div className="p-3.5 rounded-2xl border border-rose-200 dark:border-rose-900/40 bg-rose-50/80 dark:bg-rose-950/20 space-y-1.5 text-xs text-rose-900 dark:text-rose-200">
           <div className="flex items-center gap-2 font-bold text-rose-700 dark:text-rose-400">
@@ -257,7 +286,7 @@ export function AppointmentOverviewAndPetSection({
             </div>
             <div className="text-zinc-500 flex items-center gap-1 text-[11px]">
               <Phone className="w-3 h-3 text-zinc-400" />
-              <span>{owner.phone}</span>
+              <span>{owner.phone || "Chưa cập nhật SĐT"}</span>
             </div>
           </div>
         )}
@@ -270,33 +299,162 @@ export function AppointmentOverviewAndPetSection({
               </span>
               <span
                 className={`px-1.5 py-0.5 rounded-md text-[9px] font-extrabold uppercase flex items-center gap-0.5 ${
-                  isPaid
+                  isPaid && !(currentAppt.serviceBalanceDue && currentAppt.serviceBalanceDue > 0)
                     ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-400"
                     : "bg-amber-100 text-amber-700 dark:bg-amber-950/50 dark:text-amber-400"
                 }`}
               >
                 <CreditCard className="w-2.5 h-2.5" />
-                {isPaid ? "Đã trả" : "Chờ thu"}
+                {currentAppt.paymentTiming === "prepaid" &&
+                (currentAppt.serviceBalanceDue ?? 0) > 0
+                  ? `Thiếu +${(currentAppt.serviceBalanceDue ?? 0).toLocaleString("vi-VN")}đ`
+                  : isPaid
+                    ? "Đã trả"
+                    : "Chờ thu"}
               </span>
             </div>
-            <div
-              className="font-bold text-zinc-900 dark:text-foreground truncate"
-              title={service.name.vi}
-            >
-              {service.name.vi}
-            </div>
-            <div className="text-[#6B1F2E] dark:text-[#FF7F6B] font-extrabold">
-              {(currentAppt.adjustedPrice ?? service.price).toLocaleString("vi-VN")}đ
-              {currentAppt.adjustedPrice !== undefined &&
-                currentAppt.adjustedPrice !== service.price && (
-                  <span className="ml-1.5 text-[10px] font-semibold text-zinc-400 line-through">
-                    {service.price.toLocaleString("vi-VN")}đ
-                  </span>
-                )}
-            </div>
+            {(() => {
+              const displayedServiceLabel =
+                (currentAppt.mergedAppointmentItemIds?.length ?? 0) > 1
+                  ? currentAppt.serviceName || service.name.vi
+                  : service.name.vi || currentAppt.serviceName || "Dịch vụ Animora";
+              return (
+                <div
+                  className="font-bold text-zinc-900 dark:text-foreground truncate"
+                  title={displayedServiceLabel}
+                >
+                  {displayedServiceLabel}
+                </div>
+              );
+            })()}
+            {(() => {
+              const bookingItems = currentAppt.bookingItems || [];
+              const isMultiService = bookingItems.length > 1;
+              const displayedPrice = isMultiService
+                ? currentAppt.lineFinalAmount ??
+                  currentAppt.adjustedPrice ??
+                  currentAppt.finalTotalAmount ??
+                  service.price
+                : currentAppt.finalTotalAmount ??
+                  currentAppt.lineFinalAmount ??
+                  currentAppt.adjustedPrice ??
+                  service.price;
+              const showBreakdown = Boolean(
+                currentAppt.basePrice &&
+                  (currentAppt.preferredStaffSurcharge ||
+                    (!isMultiService &&
+                      (currentAppt.voucherDiscountAmount ||
+                        currentAppt.weightAdjustmentDelta)))
+              );
+              return (
+                <>
+                  <div className="text-[#6B1F2E] dark:text-[#FF7F6B] font-extrabold tabular-nums">
+                    {displayedPrice.toLocaleString("vi-VN")}đ
+                  </div>
+                  {showBreakdown && currentAppt.basePrice && (
+                    <div className="text-[10px] text-zinc-500 dark:text-zinc-400 leading-snug space-y-0.5">
+                      <span>
+                        Gốc {currentAppt.basePrice.toLocaleString("vi-VN")}đ
+                        {currentAppt.preferredStaffSurcharge
+                          ? ` + Đích danh ${currentAppt.preferredStaffSurcharge.toLocaleString("vi-VN")}đ`
+                          : ""}
+                        {!isMultiService && currentAppt.voucherDiscountAmount
+                          ? ` − Voucher ${currentAppt.voucherDiscountAmount.toLocaleString("vi-VN")}đ`
+                          : ""}
+                        {!isMultiService && currentAppt.weightAdjustmentDelta
+                          ? ` (Cân lại ${currentAppt.weightAdjustmentDelta > 0 ? "+" : "−"}${Math.abs(currentAppt.weightAdjustmentDelta).toLocaleString("vi-VN")}đ)`
+                          : ""}
+                      </span>
+                    </div>
+                  )}
+                </>
+              );
+            })()}
           </div>
         )}
       </div>
+
+      {/* Multi-service combo summary when booking has 2+ sequential services */}
+      {currentAppt.bookingItems && currentAppt.bookingItems.length > 1 && (
+        <div className="p-3 rounded-2xl border border-zinc-200/80 dark:border-border bg-zinc-50/70 dark:bg-muted/30 space-y-2 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-extrabold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+              Trọn lịch hẹn ({currentAppt.bookingItems.length} dịch vụ)
+            </span>
+            {currentAppt.finalTotalAmount !== undefined && (
+              <span className="font-extrabold text-[#6B1F2E] dark:text-[#FF7F6B] tabular-nums">
+                Tổng đơn: {currentAppt.finalTotalAmount.toLocaleString("vi-VN")}đ
+              </span>
+            )}
+          </div>
+          <div className="space-y-1.5">
+            {currentAppt.bookingItems.map((item) => {
+              const activeClusterIds =
+                currentAppt.mergedAppointmentItemIds &&
+                currentAppt.mergedAppointmentItemIds.length > 0
+                  ? currentAppt.mergedAppointmentItemIds
+                  : currentAppt.appointmentItemId !== undefined
+                    ? [currentAppt.appointmentItemId]
+                    : [];
+              const isCurrentItem = activeClusterIds.includes(
+                item.appointmentItemId
+              );
+              const isItemCancelled =
+                String(item.itemStatus || "").toUpperCase() === "CANCELLED";
+              return (
+                <div
+                  key={item.appointmentItemId}
+                  className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl border text-[11px] ${
+                    isCurrentItem
+                      ? "bg-[#6B1F2E]/5 dark:bg-[#FF7F6B]/10 border-[#6B1F2E]/25 dark:border-[#FF7F6B]/30"
+                      : "bg-white/80 dark:bg-card/60 border-zinc-200/70 dark:border-border/70"
+                  } ${isItemCancelled ? "line-through opacity-60" : ""}`}
+                >
+                  <div className="min-w-0 flex items-center gap-1.5 flex-wrap">
+                    <span className="font-extrabold text-[#6B1F2E] dark:text-[#FF7F6B]">
+                      #{item.sequenceOrder}
+                    </span>
+                    {item.startTime && item.endTime && (
+                      <span className="font-mono text-[10px] text-zinc-500">
+                        {item.startTime}–{item.endTime}
+                      </span>
+                    )}
+                    <span className="font-bold text-zinc-900 dark:text-foreground truncate">
+                      {item.serviceName}
+                    </span>
+                    {isCurrentItem && (
+                      <span className="px-1.5 py-0.5 rounded-md text-[9px] font-extrabold bg-[#6B1F2E] text-white">
+                        Ca này
+                      </span>
+                    )}
+                  </div>
+                  <span className="font-bold tabular-nums text-zinc-800 dark:text-foreground shrink-0">
+                    {isItemCancelled
+                      ? "Đã hủy (0đ)"
+                      : `${item.lineFinalAmount.toLocaleString("vi-VN")}đ`}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+          {(currentAppt.voucherDiscountAmount || currentAppt.weightAdjustmentDelta) && (
+            <div className="text-[10px] text-zinc-500 dark:text-zinc-400 flex flex-wrap gap-x-2">
+              {currentAppt.weightAdjustmentDelta ? (
+                <span>
+                  Điều chỉnh cân thực tế:{" "}
+                  {currentAppt.weightAdjustmentDelta > 0 ? "+" : "−"}
+                  {Math.abs(currentAppt.weightAdjustmentDelta).toLocaleString("vi-VN")}đ
+                </span>
+              ) : null}
+              {currentAppt.voucherDiscountAmount ? (
+                <span>
+                  Giảm voucher: −{currentAppt.voucherDiscountAmount.toLocaleString("vi-VN")}đ
+                </span>
+              ) : null}
+            </div>
+          )}
+        </div>
+      )}
     </>
   );
 }
@@ -331,8 +489,8 @@ export function AppointmentTimelineAndPolicySection({
               <span className="font-semibold text-zinc-800 dark:text-foreground/90 text-[11px] leading-snug">
                 {h.note.vi}
               </span>
-              <span className="text-[10px] text-zinc-400 shrink-0">
-                {h.at.replace("T", " ").slice(0, 16)}
+              <span className="text-[10px] text-zinc-400 shrink-0 tabular-nums">
+                {formatDateTimeDdMmYyyy(h.at) || h.at.replace("T", " ").slice(0, 16)}
               </span>
             </div>
           ))}

@@ -8,12 +8,22 @@ import {
   createServiceSchema,
   updateServiceSchema,
   updateServiceStatusSchema,
+  bulkAdjustServicePricesSchema,
 } from '../../validators/service.validator.js';
 import { ROLES } from '../../utils/constants.js';
 
 // [SVC-01] Xem danh sách và chi tiết dịch vụ (Public cho khách hàng & hệ thống)
 router.get('/', serviceController.getServices);
 router.get('/:id', serviceController.getServiceById);
+
+// [SVC-01] Admin điều chỉnh giá hàng loạt theo % (1 transaction duy nhất, bảo toàn ma trận 4 loài × hạng cân)
+router.post(
+  '/bulk-price-adjust',
+  verifyToken,
+  authorizeRoles(ROLES.ADMIN),
+  validate(bulkAdjustServicePricesSchema),
+  serviceController.bulkAdjustPrices,
+);
 
 // [SVC-01] Admin quản lý danh mục dịch vụ
 router.post(

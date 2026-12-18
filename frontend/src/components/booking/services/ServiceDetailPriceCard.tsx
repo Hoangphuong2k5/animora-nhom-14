@@ -1,7 +1,7 @@
 'use client';
 
-import React from 'react';
-import { Check, Info, Scale } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Info, PawPrint, Scale } from 'lucide-react';
 import {
   Table,
   TableBody,
@@ -16,32 +16,89 @@ import {
   formatServicePrice,
   resolveServicePaymentTiming,
 } from '@/data/servicesData';
+import type {
+  LiveServiceEntity,
+  SpeciesCode,
+} from '@/services/animora/serviceApi';
+
+const SPECIES_TABS: Array<{ code: SpeciesCode; labelVi: string; labelEn: string }> = [
+  { code: 'DOG', labelVi: 'Chó', labelEn: 'Dog' },
+  { code: 'CAT', labelVi: 'Mèo', labelEn: 'Cat' },
+  { code: 'RABBIT', labelVi: 'Thỏ', labelEn: 'Rabbit' },
+  { code: 'RODENT', labelVi: 'Chuột cảnh', labelEn: 'Rodent' },
+];
 
 interface ServiceDetailPriceCardProps {
   lang: Language;
-  activeService: ServiceEntity;
+  activeService: ServiceEntity & Partial<Pick<LiveServiceEntity, 'speciesPrices'>>;
+  selectedSpecies?: SpeciesCode;
+  onSelectSpecies?: (species: SpeciesCode) => void;
   selectedWeightIdx: number;
   onSelectWeightIdx: (idx: number) => void;
 }
 
 /**
- * Bảng giá theo cân nặng có tương tác chọn nhanh mức cân nặng của bé.
- * Đồng bộ giá ước tính trực tiếp sang Sidebar Đặt lịch & Mobile Bottom Bar.
+ * Bảng giá minh bạch theo 4 loài (Chó, Mèo, Thỏ, Chuột cảnh) & 13 hạng cân sinh học từ SQL Server (`dbo.service_prices`).
  */
 export const ServiceDetailPriceCard = ({
   lang,
   activeService,
+  selectedSpecies: controlledSpecies,
+  onSelectSpecies,
   selectedWeightIdx,
   onSelectWeightIdx,
 }: ServiceDetailPriceCardProps) => {
   const isVi = lang === 'vi';
   const paymentTiming = resolveServicePaymentTiming(activeService);
 
+  const availableSpecies = useMemo(() => {
+    const raw = activeService.speciesPrices;
+    if (!Array.isArray(raw) || raw.length === 0) return [];
+    const present = new Set(raw.map((p) => p.species_code));
+    return SPECIES_TABS.filter((tab) => present.has(tab.code));
+  }, [activeService.speciesPrices]);
+
+  const [localSpecies, setLocalSpecies] = useState<SpeciesCode>('DOG');
+  const currentSpecies = controlledSpecies ?? localSpecies;
+  const handleSelectSpecies = (code: SpeciesCode) => {
+    setLocalSpecies(code);
+    onSelectSpecies?.(code);
+    onSelectWeightIdx(0);
+  };
+  const activeSpeciesCode: SpeciesCode =
+    availableSpecies.some((s) => s.code === currentSpecies)
+      ? currentSpecies
+      : availableSpecies[0]?.code ?? 'DOG';
+
+  const displayedRows = useMemo(() => {
+    const raw = activeService.speciesPrices;
+    if (Array.isArray(raw) && raw.length > 0) {
+      const rows = raw
+        .filter((p) => p.species_code === activeSpeciesCode)
+        .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
+      if (rows.length > 0) {
+        return rows.map((r) => ({
+          labelVi: r.tier_name || `${r.species_name || activeSpeciesCode} (Đồng giá)`,
+          labelEn: r.tier_name || `${activeSpeciesCode} (Flat rate)`,
+          price: Number(r.price),
+        }));
+      }
+    }
+    return activeService.priceTable.map((row) => ({
+      labelVi: row.weightRangeVi,
+      labelEn: row.weightRangeEn,
+      price: row.price,
+    }));
+  }, [activeService.speciesPrices, activeService.priceTable, activeSpeciesCode]);
+
+  const safeSelectedIdx =
+    selectedWeightIdx < displayedRows.length ? selectedWeightIdx : 0;
+
   return (
     <section
       id="pricing"
       data-testid="service-detail-pricing"
-      className="rounded-[24px] border p-6 sm:p-8 space-y-5 scroll-mt-28"
+      className="rounded-[24px] border p-6 sm:p-8 space-y-5 scroll-mt-36"
       style={{
         backgroundColor: 'var(--surface)',
         borderColor: 'var(--border)',
@@ -61,7 +118,9 @@ export const ServiceDetailPriceCard = ({
             className="font-heading text-2xl sm:text-3xl font-bold"
             style={{ color: 'var(--primary)' }}
           >
-            {isVi ? 'Ước tính chi phí theo cân nặng' : 'Price by Pet Weight'}
+            {isVi
+              ? 'Ước tính chi phí theo loài & cân nặng'
+              : 'Price by Species & Weight'}
           </h2>
         </div>
 
@@ -78,52 +137,50 @@ export const ServiceDetailPriceCard = ({
               ? 'Thanh toán trả trước (giữ chỗ)'
               : 'Prepaid booking'
             : isVi
-            ? 'Thanh toán trả sau tại quầy'
-            : 'Pay at clinic (Postpaid)'}
+              ? 'Thanh toán trả sau tại quầy'
+              : 'Pay at clinic (Postpaid)'}
         </span>
       </div>
 
-      {/* Interactive Quick Weight Chips */}
-      {activeService.priceTable.length > 1 && (
-        <div className="space-y-2">
-          <p className="text-xs font-bold" style={{ color: 'var(--text-muted)' }}>
-            {isVi
-              ? 'Chọn nhanh cân nặng của bé để xem giá ước tính ở khung Đặt lịch:'
-              : 'Tap your pet’s weight range to preview the estimated price:'}
-          </p>
-          <div
-            role="radiogroup"
-            aria-label={isVi ? 'Chọn mức cân nặng' : 'Select weight range'}
-            className="flex flex-wrap gap-2"
+      {availableSpecies.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span
+            className="text-xs font-bold inline-flex items-center gap-1.5 mr-1"
+            style={{ color: 'var(--text-muted)' }}
           >
-            {activeService.priceTable.map((row, idx) => {
-              const active = idx === selectedWeightIdx;
-              const label = isVi ? row.weightRangeVi : row.weightRangeEn;
-              return (
-                <button
-                  key={idx}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  data-testid={`weight-tier-chip-${idx}`}
-                  onClick={() => onSelectWeightIdx(idx)}
-                  className="min-h-[42px] px-3.5 py-2 rounded-full text-xs font-extrabold border inline-flex items-center gap-1.5 transition-all cursor-pointer"
-                  style={{
-                    backgroundColor: active ? 'var(--primary)' : 'var(--bg)',
-                    borderColor: active ? 'var(--primary)' : 'var(--border)',
-                    color: active ? 'var(--on-primary)' : 'var(--text)',
-                  }}
-                >
-                  {active && <Check className="w-3.5 h-3.5 shrink-0" />}
-                  <span>{label}</span>
-                </button>
-              );
-            })}
-          </div>
+            <PawPrint className="w-3.5 h-3.5" />
+            <span>{isVi ? 'Chọn loài:' : 'Species:'}</span>
+          </span>
+          {availableSpecies.map((sp) => {
+            const active = sp.code === activeSpeciesCode;
+            return (
+              <button
+                key={sp.code}
+                type="button"
+                data-testid={`pricing-species-${sp.code.toLowerCase()}`}
+                onClick={() => handleSelectSpecies(sp.code)}
+                className="min-h-[36px] px-3.5 py-1.5 rounded-full text-xs font-extrabold border transition-all cursor-pointer"
+                style={{
+                  backgroundColor: active ? 'var(--primary)' : 'var(--bg)',
+                  borderColor: active ? 'var(--primary)' : 'var(--border)',
+                  color: active ? 'var(--on-primary)' : 'var(--text)',
+                }}
+              >
+                {isVi ? sp.labelVi : sp.labelEn}
+              </button>
+            );
+          })}
         </div>
       )}
 
-      {/* Pricing Table */}
+      {displayedRows.length > 1 && (
+        <p className="text-xs font-bold" style={{ color: 'var(--text-muted)' }}>
+          {isVi
+            ? 'Nhấn vào dòng hạng cân của bé bên dưới để xem giá ước tính đồng bộ ngay trên phiếu tóm tắt:'
+            : 'Click your pet’s weight tier row below to update the estimated total:'}
+        </p>
+      )}
+
       <div
         className="overflow-hidden rounded-2xl border"
         style={{ borderColor: 'var(--border)' }}
@@ -141,7 +198,7 @@ export const ServiceDetailPriceCard = ({
                 className="py-3.5 px-5 h-auto text-sm font-extrabold"
                 style={{ color: 'var(--primary)' }}
               >
-                {isVi ? 'Mức cân nặng của bé' : 'Pet Weight Range'}
+                {isVi ? 'Hạng cân áp dụng' : 'Pet Weight Tier'}
               </TableHead>
               <TableHead
                 className="py-3.5 px-5 h-auto text-sm font-extrabold text-right"
@@ -152,11 +209,11 @@ export const ServiceDetailPriceCard = ({
             </TableRow>
           </TableHeader>
           <TableBody>
-            {activeService.priceTable.map((row, idx) => {
-              const isSelected = idx === selectedWeightIdx;
+            {displayedRows.map((row, idx) => {
+              const isSelected = idx === safeSelectedIdx;
               return (
                 <TableRow
-                  key={idx}
+                  key={`${activeSpeciesCode}-row-${idx}`}
                   onClick={() => onSelectWeightIdx(idx)}
                   className="border-t cursor-pointer transition-colors"
                   style={{
@@ -171,9 +228,7 @@ export const ServiceDetailPriceCard = ({
                     style={{ color: 'var(--text)' }}
                   >
                     <div className="flex items-center gap-2">
-                      <span>
-                        {isVi ? row.weightRangeVi : row.weightRangeEn}
-                      </span>
+                      <span>{isVi ? row.labelVi : row.labelEn}</span>
                       {isSelected && (
                         <span
                           className="px-2 py-0.5 rounded-full text-[10.5px] font-extrabold"
@@ -220,4 +275,3 @@ export const ServiceDetailPriceCard = ({
     </section>
   );
 };
-

@@ -10,18 +10,22 @@ import {
   Sunset,
 } from 'lucide-react';
 import { Booking, Language, Pet } from '@/types';
-import { ServiceEntity } from '@/data/servicesData';
+import { formatServicePrice, ServiceEntity } from '@/data/servicesData';
 import { getActivePets } from '@/data/petProfilesData';
 import { useSyncedActiveServices } from '@/hooks/booking/useSyncedActiveServices';
 import {
+  BOOKING_PET_TYPES,
   calculateServiceEndTime,
+  estimateServicePrice,
   findNextAvailableDate,
   formatEstimatedPriceText,
   formatIsoDateForDisplay,
+  getWeightRangesForSpecies,
   TimeSlotAvailability,
 } from '@/data/serviceBookingData';
 import { ServiceBookingDraft } from '@/hooks/booking/useServiceBookingWizard';
 import type { WizardMultiServicePlan } from '@/hooks/booking/bookingWizardPricing';
+import type { LiveDoctorDirectoryItem } from '@/services/animora/doctorApi';
 import { ServiceIcon } from '../shared/ServiceIcon';
 import { EmptyPetBookingCard } from './EmptyPetBookingCard';
 import { MultiServiceCartSection } from './MultiServiceCartSection';
@@ -37,12 +41,17 @@ interface QuickDateItem {
 
 interface Step1ServiceAndScheduleProps {
   lang: Language;
+  isGuest?: boolean;
   formState: ServiceBookingDraft;
   selectedService: ServiceEntity;
+  selectedSavedPet?: Pet | null;
+  resolvedPetSpecies?: string;
+  petWeightKg?: number;
   multiServicePlan?: WizardMultiServicePlan;
   onToggleExtraService?: (slug: string) => void;
   pets: Pet[];
   bookings: Booking[];
+  liveDoctors?: LiveDoctorDirectoryItem[];
   todayIso: string;
   maxDateIso: string;
   viDateText: string;
@@ -99,12 +108,17 @@ const SectionLabel = ({
 
 export const Step1ServiceAndSchedule = ({
   lang,
+  isGuest = false,
   formState,
   selectedService,
+  selectedSavedPet,
+  resolvedPetSpecies,
+  petWeightKg,
   multiServicePlan,
   onToggleExtraService,
   pets,
   bookings,
+  liveDoctors,
   todayIso,
   maxDateIso,
   viDateText,
@@ -126,6 +140,25 @@ export const Step1ServiceAndSchedule = ({
   const isVi = lang === 'vi';
   const activeServices = useSyncedActiveServices();
   const activePets = getActivePets(pets);
+
+  const pricingPet =
+    selectedSavedPet ??
+    activePets.find((p) => p.id === formState.selectedSavedPetId) ??
+    null;
+  const pricingSpecies =
+    pricingPet?.species || resolvedPetSpecies || formState.petType;
+  const hasResolvedPet = Boolean(pricingPet) || Boolean(petWeightKg);
+  const petPricingBadge = pricingPet
+    ? isVi
+      ? `Giá cho ${pricingPet.name} (${pricingPet.species}${petWeightKg ? ` · ${petWeightKg}kg` : ''})`
+      : `Pricing for ${pricingPet.name} (${pricingPet.species}${petWeightKg ? ` · ${petWeightKg}kg` : ''})`
+    : hasResolvedPet
+      ? isVi
+        ? `Giá tạm tính (${pricingSpecies}${petWeightKg ? ` · ${petWeightKg}kg` : ''})`
+        : `Estimated (${pricingSpecies}${petWeightKg ? ` · ${petWeightKg}kg` : ''})`
+      : isVi
+        ? 'Giá khởi điểm 4 loài · Chọn bé để xem giá chính xác'
+        : 'Starting price (4 species) · Select a pet for exact pricing';
 
   const durationMinutes =
     multiServicePlan?.totalDurationMinutes || selectedService.durationMinutes || 45;
@@ -188,7 +221,8 @@ export const Step1ServiceAndSchedule = ({
           <span
             className="text-[9.5px] font-semibold leading-none mt-0.5 tracking-tight"
             style={{
-              color: isSelected ? 'rgba(255,255,255,0.85)' : 'var(--text-muted)',
+              color: isSelected ? 'var(--on-primary)' : 'var(--text-muted)',
+              opacity: isSelected ? 0.85 : 1,
             }}
           >
             – {slotEndTime}
@@ -200,9 +234,14 @@ export const Step1ServiceAndSchedule = ({
 
   return (
     <div data-testid="booking-step-1" className="space-y-6">
-      <div className="sr-only">
-        <h2 ref={stepHeadingRef} tabIndex={-1}>
-          {isVi ? 'Bước 1: Dịch vụ & thời gian' : 'Step 1: Service & time'}
+      <div className="border-b pb-3.5" style={{ borderColor: 'var(--border)' }}>
+        <h2
+          ref={stepHeadingRef}
+          tabIndex={-1}
+          className="font-heading text-xl sm:text-2xl font-extrabold focus:outline-none"
+          style={{ color: 'var(--primary)' }}
+        >
+          {isVi ? 'Bước 1: Dịch vụ & khung giờ' : 'Step 1: Service & time slot'}
         </h2>
       </div>
 
@@ -210,18 +249,88 @@ export const Step1ServiceAndSchedule = ({
       <section className="space-y-2.5">
         <SectionLabel
           index={1}
-          title={isVi ? 'Chọn bé cưng' : 'Choose your pet'}
+          title={isGuest ? (isVi ? 'Loài & cân nặng bé cưng' : 'Pet species & weight') : (isVi ? 'Chọn bé cưng' : 'Choose your pet')}
           meta={
-            activePets.length === 0
+            isGuest
               ? isVi
-                ? 'Khách mới · Có thể điền nhanh ở Bước 2'
-                : 'New account · Quick fill in Step 2'
-              : isVi
-                ? `${activePets.length} bé trong hồ sơ`
-                : `${activePets.length} saved pets`
+                ? 'Chọn để xem đúng khung giá · Chưa cần đăng nhập'
+                : 'Select for accurate pricing · No sign-in required'
+              : activePets.length === 0
+                ? isVi
+                  ? 'Khách mới · Có thể điền nhanh ở Bước 2'
+                  : 'New account · Quick fill in Step 2'
+                : isVi
+                  ? `${activePets.length} bé trong hồ sơ`
+                  : `${activePets.length} saved pets`
           }
         />
-        {activePets.length === 0 ? (
+        {isGuest ? (
+          <div
+            data-testid="guest-pet-selector"
+            className="rounded-2xl border p-4 space-y-3"
+            style={{
+              backgroundColor: 'var(--bg)',
+              borderColor: 'var(--border)',
+            }}
+          >
+            <div className="flex flex-wrap gap-2">
+              {BOOKING_PET_TYPES.map((pt) => {
+                const active = formState.petType === pt.id;
+                return (
+                  <button
+                    key={pt.id}
+                    type="button"
+                    data-testid={`guest-pet-type-${pt.id}`}
+                    onClick={() => {
+                      onUpdateField('petType', pt.id);
+                      const validWeights = getWeightRangesForSpecies(pt.id);
+                      if (
+                        validWeights.length > 0 &&
+                        !validWeights.some((w) => w.id === formState.weightRange)
+                      ) {
+                        onUpdateField('weightRange', validWeights[0].id);
+                      }
+                    }}
+                    className="min-h-[40px] px-3.5 py-1.5 rounded-full border text-xs sm:text-sm font-bold transition-all cursor-pointer"
+                    style={{
+                      backgroundColor: active ? 'var(--primary)' : 'var(--surface)',
+                      color: active ? 'var(--on-primary)' : 'var(--text)',
+                      borderColor: active ? 'var(--primary)' : 'var(--border)',
+                    }}
+                  >
+                    {isVi ? pt.labelVi : pt.labelEn}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span
+                className="text-xs font-bold mr-1"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                {isVi ? 'Cân nặng ước tính:' : 'Est. weight:'}
+              </span>
+              {getWeightRangesForSpecies(formState.petType).map((w) => {
+                const active = formState.weightRange === w.id;
+                return (
+                  <button
+                    key={w.id}
+                    type="button"
+                    onClick={() => onUpdateField('weightRange', w.id)}
+                    className="min-h-[34px] px-3 py-1 rounded-full border text-xs font-bold transition-all cursor-pointer"
+                    style={{
+                      backgroundColor: active ? 'var(--surface-2)' : 'var(--surface)',
+                      color: active ? 'var(--primary)' : 'var(--text-muted)',
+                      borderColor: active ? 'var(--primary)' : 'var(--border)',
+                    }}
+                  >
+                    {isVi ? w.labelVi : w.labelEn}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ) : activePets.length === 0 ? (
           <EmptyPetBookingCard
             lang={lang}
             onOpenAddPetModal={() =>
@@ -312,14 +421,23 @@ export const Step1ServiceAndSchedule = ({
           <SectionLabel
             index={2}
             title={isVi ? 'Chọn dịch vụ chăm sóc *' : 'Choose care service *'}
-            meta={isVi ? 'Có thể gộp nhiều dịch vụ cùng buổi' : 'Combinable in one session'}
+            meta={petPricingBadge}
           />
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           {activeServices.map((srv) => {
             const isSelected = formState.serviceSlug === srv.slug;
-            const priceText = formatEstimatedPriceText(srv, undefined, lang);
+            const priceText = hasResolvedPet
+              ? formatServicePrice(
+                  estimateServicePrice(
+                    srv,
+                    formState.weightRange,
+                    pricingSpecies,
+                    petWeightKg
+                  )
+                )
+              : formatEstimatedPriceText(srv, undefined, lang);
 
             return (
               <label
@@ -396,6 +514,10 @@ export const Step1ServiceAndSchedule = ({
             extraServiceSlugs={formState.extraServiceSlugs ?? []}
             activeServices={activeServices}
             plan={multiServicePlan}
+            petSpecies={pricingSpecies}
+            weightRange={formState.weightRange}
+            petWeightKg={petWeightKg}
+            hasResolvedPet={hasResolvedPet}
             onToggleExtraService={onToggleExtraService}
           />
         )}
@@ -447,17 +569,10 @@ export const Step1ServiceAndSchedule = ({
 
         {/* Date Picker + Quick Dates */}
         <div className="space-y-2">
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => {
-                const el = dateInputRef.current as
-                  | (HTMLInputElement & { showPicker?: () => void })
-                  | null;
-                el?.showPicker?.();
-                el?.focus();
-              }}
-              className="w-full h-[44px] px-3.5 rounded-xl border flex items-center justify-between gap-3 text-left transition-colors hover:border-(--primary) cursor-pointer"
+          <div className="relative rounded-xl focus-within:ring-2 focus-within:ring-[#FF7F6B] focus-within:ring-offset-1">
+            <div
+              aria-hidden="true"
+              className="w-full h-[44px] px-3.5 rounded-xl border flex items-center justify-between gap-3 text-left transition-colors pointer-events-none"
               style={{
                 backgroundColor: 'var(--bg)',
                 borderColor:
@@ -496,7 +611,7 @@ export const Step1ServiceAndSchedule = ({
               >
                 {isVi ? 'Đổi ngày' : 'Change'}
               </span>
-            </button>
+            </div>
 
             <input
               ref={dateInputRef}
@@ -507,6 +622,7 @@ export const Step1ServiceAndSchedule = ({
               min={todayIso}
               max={maxDateIso}
               value={formState.date}
+              aria-label={isVi ? 'Ngày đặt lịch' : 'Appointment date'}
               aria-required="true"
               onChange={(e) => {
                 onClearSlotTakenAlert();
@@ -525,6 +641,13 @@ export const Step1ServiceAndSchedule = ({
           <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 scrollbar-none">
             {quickDates.map((d) => {
               const isSelected = formState.date === d.iso;
+              const shortDateLabel = (() => {
+                const dt = new Date(`${d.iso}T00:00:00`);
+                if (Number.isNaN(dt.getTime())) return d.displayShort;
+                return isVi
+                  ? `${String(dt.getDate()).padStart(2, '0')}/${String(dt.getMonth() + 1).padStart(2, '0')}`
+                  : dt.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+              })();
               return (
                 <button
                   key={d.iso}
@@ -546,10 +669,12 @@ export const Step1ServiceAndSchedule = ({
                         : 'Fully booked'
                       : undefined
                   }
-                  className={`h-[32px] px-3 rounded-full border text-xs font-bold shrink-0 whitespace-nowrap transition-all ${
+                  className={`h-[34px] px-3 rounded-full border text-xs font-bold shrink-0 whitespace-nowrap transition-all ${
                     d.closed
                       ? 'opacity-40 cursor-not-allowed line-through'
-                      : 'cursor-pointer hover:border-(--primary)'
+                      : d.allFull && !isSelected
+                        ? 'opacity-70 cursor-pointer hover:border-(--primary)'
+                        : 'cursor-pointer hover:border-(--primary)'
                   }`}
                   style={{
                     backgroundColor: isSelected ? 'var(--primary)' : 'var(--bg)',
@@ -559,14 +684,22 @@ export const Step1ServiceAndSchedule = ({
                 >
                   {d.offset === 0
                     ? isVi
-                      ? `Hôm nay (${d.displayShort.slice(0, 5)})`
-                      : `Today (${d.displayShort})`
+                      ? `Hôm nay (${shortDateLabel})`
+                      : `Today (${shortDateLabel})`
                     : d.offset === 1
                     ? isVi
-                      ? `Ngày mai (${d.displayShort.slice(0, 5)})`
-                      : `Tomorrow (${d.displayShort})`
-                    : d.displayShort.slice(0, 5)}
-                  {d.closed ? (isVi ? ' · Nghỉ' : ' · Off') : ''}
+                      ? `Ngày mai (${shortDateLabel})`
+                      : `Tomorrow (${shortDateLabel})`
+                    : shortDateLabel}
+                  {d.closed
+                    ? isVi
+                      ? ' · Nghỉ'
+                      : ' · Off'
+                    : d.allFull
+                      ? isVi
+                        ? ' · Kín lịch'
+                        : ' · Full'
+                      : ''}
                 </button>
               );
             })}
@@ -725,12 +858,13 @@ export const Step1ServiceAndSchedule = ({
               ? 'Bác sĩ / Chuyên viên phụ trách'
               : 'Doctor / Specialist assignment'
           }
-          meta={isVi ? 'Mặc định 0₫ phụ phí' : 'Auto-assign free'}
+          meta={isVi ? 'Mặc định 0đ phụ phí' : 'Auto-assign free'}
         />
         <PreferredStaffSelector
           lang={lang}
           selectedService={selectedService}
           bookings={bookings}
+          liveDoctors={liveDoctors}
           doctorId={formState.doctorId}
           isPreferredStaff={Boolean(formState.isPreferredStaff)}
           onSelectAutoAssign={() => {

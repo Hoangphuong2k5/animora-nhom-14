@@ -451,4 +451,189 @@ describe('Admin Service Unit Tests (Animora v1.5 Specification)', () => {
       );
     });
   });
+
+  // ==========================================
+  // MODULE 4: SECURITY GUARDS, RESET PASSWORD & BATCH SETTINGS (ROLE AD SYNC)
+  // ==========================================
+  describe('Module 4: Security Guards, Reset Password & Batch Settings', () => {
+    beforeEach(() => {
+      mockRepo.countActiveAdmins = jest.fn().mockResolvedValue(2);
+      mockRepo.countActiveStaffAppointments = jest.fn().mockResolvedValue(0);
+      mockRepo.countOpenSupplierPos = jest.fn().mockResolvedValue(0);
+      mockRepo.updateUserPasswordAndRevokeSessions = jest.fn();
+      mockRepo.findFutureScheduleConflicts = jest.fn().mockResolvedValue([]);
+    });
+
+    test('TC-23: updateUser() chặn Admin tự thay đổi vai trò của chính mình (400)', async () => {
+      mockRepo.findUserById.mockResolvedValue({ user_id: 1, role_code: 'AD', full_name: 'Admin' });
+      await expect(
+        service.updateUser(1, { roleCode: 'QL', reason: 'Tự hạ quyền' }, 1)
+      ).rejects.toMatchObject({ statusCode: 400 });
+    });
+
+    test('TC-24: updateUser() chặn leo thang KH/SUP lên nội bộ và chặn nâng trực tiếp lên AD (403)', async () => {
+      mockRepo.findUserById.mockResolvedValueOnce({ user_id: 25, role_code: 'KH' });
+      await expect(
+        service.updateUser(25, { roleCode: 'BS', reason: 'Thử nâng quyền KH lên BS' }, 1)
+      ).rejects.toMatchObject({ statusCode: 403 });
+
+      mockRepo.findUserById.mockResolvedValueOnce({ user_id: 26, role_code: 'QL' });
+      await expect(
+        service.updateUser(26, { roleCode: 'AD', reason: 'Thử nâng quyền QL lên AD' }, 1)
+      ).rejects.toMatchObject({ statusCode: 403 });
+    });
+
+    test('TC-25: updateUser() chặn đổi vai trò BS đang có lịch hiệu lực hoặc SUP có PO mở (409)', async () => {
+      mockRepo.findUserById.mockResolvedValueOnce({ user_id: 37, role_code: 'BS' });
+      mockRepo.countActiveStaffAppointments.mockResolvedValueOnce(2);
+      await expect(
+        service.updateUser(37, { roleCode: 'NVCS', reason: 'Điều chuyển công tác' }, 1)
+      ).rejects.toMatchObject({ statusCode: 409 });
+
+      mockRepo.findUserById.mockResolvedValueOnce({ user_id: 45, role_code: 'SUP' });
+      mockRepo.countOpenSupplierPos.mockResolvedValueOnce(1);
+      await expect(
+        service.updateUser(45, { roleCode: 'KH', reason: 'Ngừng cung ứng' }, 1)
+      ).rejects.toMatchObject({ statusCode: 409 });
+    });
+
+    test('TC-26: updateUserStatus() chặn khóa Admin hoạt động cuối cùng và chặn khóa khách WALK_IN (400)', async () => {
+      mockRepo.findUserById.mockResolvedValueOnce({
+        user_id: 2,
+        role_code: 'AD',
+        account_status: 'ACTIVE',
+      });
+      mockRepo.countActiveAdmins.mockResolvedValueOnce(1);
+      await expect(
+        service.updateUserStatus(2, { accountStatus: 'LOCKED', reason: 'Khóa admin cuối cùng' }, 1)
+      ).rejects.toMatchObject({ statusCode: 400 });
+
+      mockRepo.findUserById.mockResolvedValueOnce({
+        user_id: 32,
+        role_code: 'KH',
+        account_status: 'WALK_IN',
+        is_walk_in: true,
+      });
+      await expect(
+        service.updateUserStatus(32, { accountStatus: 'LOCKED', reason: 'Khóa khách vãng lai' }, 1)
+      ).rejects.toMatchObject({ statusCode: 400 });
+    });
+
+    test('TC-27: resetUserPassword() hash bcrypt, thu hồi phiên và ghi Audit Log không chứa mật khẩu plaintext', async () => {
+      mockRepo.findUserById.mockResolvedValue({
+        user_id: 10,
+        email: 'nv@animora.vn',
+        full_name: 'Nhân viên A',
+        account_status: 'ACTIVE',
+        is_walk_in: false,
+      });
+      mockRepo.updateUserPasswordAndRevokeSessions.mockResolvedValue({
+        user_id: 10,
+        email: 'nv@animora.vn',
+        full_name: 'Nhân viên A',
+      });
+
+      const res = await service.resetUserPassword(
+        10,
+        { newPassword: 'SuperSecretNew#99', reason: 'Nhân viên quên mật khẩu và yêu cầu cấp lại' },
+        1
+      );
+
+      expect(res.password_reset).toBe(true);
+      expect(res.sessions_revoked).toBe(true);
+      const passedHash = mockRepo.updateUserPasswordAndRevokeSessions.mock.calls[0][1];
+      expect(passedHash).not.toBe('SuperSecretNew#99');
+      expect(passedHash.startsWith('$2')).toBe(true);
+
+      const auditCall = mockRepo.insertAuditLog.mock.calls[0][0];
+      expect(auditCall.actionType).toBe('RESET_PASSWORD');
+      expect(JSON.stringify(auditCall)).not.toContain('SuperSecretNew#99');
+    });
+
+    test('TC-28: updateSetting() & batchUpdateSettings() chặn khóa bí mật (403) và khóa cứng tiền mặt Online (400)', async () => {
+      await expect(
+        service.updateSetting('payos_api_key', { settingValue: 'leak' }, 1)
+      ).rejects.toMatchObject({ statusCode: 403 });
+
+      await expect(
+        service.updateSetting('payment.allow_online_cash_prepay', { settingValue: 'true' }, 1)
+      ).rejects.toMatchObject({ statusCode: 400 });
+
+      mockRepo.findAllSettings.mockResolvedValue([
+        { setting_key: 'payment.payos_qr_enabled', setting_value: 'true' },
+        { setting_key: 'payment.bank_transfer_enabled', setting_value: 'true' },
+      ]);
+      await expect(
+        service.batchUpdateSettings(
+          {
+            items: [
+              { settingKey: 'payment.payos_qr_enabled', settingValue: 'false' },
+              { settingKey: 'payment.bank_transfer_enabled', settingValue: 'false' },
+            ],
+            reason: 'Thử tắt đồng thời cả 2 kênh Online',
+          },
+          1
+        )
+      ).rejects.toMatchObject({ statusCode: 400 });
+    });
+
+    test('TC-29: batchUpdateSettings() cập nhật đồng bộ nhiều key trong 1 transaction kèm Audit Log', async () => {
+      mockRepo.findSettingByKey
+        .mockResolvedValueOnce({ setting_key: 'inventory.default_min_stock_rx', setting_value: '5' })
+        .mockResolvedValueOnce({ setting_key: 'clinic.hotline', setting_value: '0337 203 332' });
+      mockRepo.upsertSetting
+        .mockResolvedValueOnce({ setting_key: 'inventory.default_min_stock_rx', setting_value: '8' })
+        .mockResolvedValueOnce({ setting_key: 'clinic.hotline', setting_value: '0909 111 222' });
+
+      const res = await service.batchUpdateSettings(
+        {
+          items: [
+            { settingKey: 'inventory.default_min_stock_rx', settingValue: '8' },
+            { settingKey: 'clinic.hotline', settingValue: '0909 111 222' },
+          ],
+          reason: 'Cập nhật tồn sàn thuốc & hotline mới theo thông báo BGD',
+        },
+        1
+      );
+
+      expect(res.updatedCount).toBe(2);
+      expect(mockRepo.insertAuditLog).toHaveBeenCalledTimes(2);
+      expect(mockRepo.insertAuditLog).toHaveBeenCalledWith(
+        expect.objectContaining({
+          entityId: 'inventory.default_min_stock_rx',
+          reason: 'Cập nhật tồn sàn thuốc & hotline mới theo thông báo BGD',
+        }),
+        expect.anything()
+      );
+    });
+
+    test('TC-30: batchUpdateSettings() bỏ qua các key không thay đổi giá trị và không ghi Audit Log thừa', async () => {
+      mockRepo.findSettingByKey
+        .mockResolvedValueOnce({ setting_key: 'clinic.hotline', setting_value: '0337 203 332' })
+        .mockResolvedValueOnce({ setting_key: 'clinic.support_email', setting_value: 'support@animora.vn' });
+      mockRepo.upsertSetting.mockResolvedValueOnce({
+        setting_key: 'clinic.hotline',
+        setting_value: '0337 203 333',
+      });
+
+      const res = await service.batchUpdateSettings(
+        {
+          items: [
+            { settingKey: 'clinic.hotline', settingValue: '0337 203 333' },
+            { settingKey: 'clinic.support_email', settingValue: 'support@animora.vn' },
+          ],
+          reason: 'Điều chỉnh đường dây nóng CSKH phòng khám',
+        },
+        1
+      );
+
+      expect(res.updatedCount).toBe(1);
+      expect(mockRepo.upsertSetting).toHaveBeenCalledTimes(1);
+      expect(mockRepo.insertAuditLog).toHaveBeenCalledTimes(1);
+      expect(mockRepo.insertAuditLog).toHaveBeenCalledWith(
+        expect.objectContaining({ entityId: 'clinic.hotline' }),
+        expect.anything()
+      );
+    });
+  });
 });

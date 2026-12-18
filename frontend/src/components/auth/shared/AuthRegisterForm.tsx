@@ -81,7 +81,7 @@ export const AuthRegisterForm = ({
           className="w-3.5 h-3.5 shrink-0"
           style={{ color: 'var(--primary)' }}
         />
-        <p className="truncate sm:whitespace-normal">
+        <p className="leading-snug">
           <span className="font-bold" style={{ color: 'var(--text)' }}>
             {lang === 'vi' ? 'Đã khám tại quầy?' : 'Visited our clinic?'}
           </span>{' '}
@@ -107,7 +107,7 @@ export const AuthRegisterForm = ({
             data-testid="register-name-input"
             value={regName}
             onChange={(e) => setRegName(e.target.value)}
-            placeholder={lang === 'vi' ? 'Phan Thị Đình Thùy' : 'Alex Nguyen'}
+            placeholder={lang === 'vi' ? 'Nguyễn Văn A' : 'Alex Nguyen'}
             className="w-full bg-transparent text-[13px] leading-snug font-semibold text-[var(--text)] outline-none"
           />
         </div>
@@ -130,7 +130,7 @@ export const AuthRegisterForm = ({
               data-testid="register-email-input"
               value={regEmail}
               onChange={(e) => setRegEmail(e.target.value)}
-              placeholder="tenban@gmail.com"
+              placeholder="ban@example.com"
               className="w-full bg-transparent text-[13px] leading-snug font-semibold text-[var(--text)] outline-none"
             />
           </div>
@@ -151,7 +151,7 @@ export const AuthRegisterForm = ({
               data-testid="register-phone-input"
               value={regPhone}
               onChange={(e) => setRegPhone(e.target.value)}
-              placeholder="0337 203 332"
+              placeholder="0901 234 567"
               className="w-full bg-transparent text-[13px] leading-snug font-semibold text-[var(--text)] outline-none"
             />
           </div>

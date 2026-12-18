@@ -12,6 +12,8 @@ describe('Manager Service Unit Tests (Animora v1.5 Specification)', () => {
       findStaffProfileByUserId: jest.fn(),
       updateStaffSalary: jest.fn(),
       getSalaryAuditLogs: jest.fn(),
+      getAllSalaryAuditLogs: jest.fn(),
+      createExtraShift: jest.fn(),
       findLeaveRequests: jest.fn(),
       findLeaveRequestById: jest.fn(),
       countStaffApprovedLeavesInMonth: jest.fn(),
@@ -19,13 +21,19 @@ describe('Manager Service Unit Tests (Animora v1.5 Specification)', () => {
       approvePlannedLeave: jest.fn(),
       rejectPlannedLeave: jest.fn(),
       createEmergencyLeaveAggregate: jest.fn(),
+      findEmergencyReassignments: jest.fn(),
       resolveReassignment: jest.fn(),
       findHiddenPets: jest.fn(),
       restorePet: jest.fn(),
       findProposals: jest.fn(),
       reviewProposal: jest.fn(),
+      findSupplierOfferings: jest.fn(),
+      adoptSupplierProduct: jest.fn(),
+      createManagerProduct: jest.fn(),
       createPurchaseOrderAggregate: jest.fn(),
       sendPurchaseOrder: jest.fn(),
+      deleteDraftPurchaseOrder: jest.fn(),
+      cancelPurchaseOrder: jest.fn(),
       acceptSupplierAdjustment: jest.fn(),
       receivePurchaseOrder: jest.fn(),
       stockPurchaseOrder: jest.fn(),
@@ -216,9 +224,13 @@ describe('Manager Service Unit Tests (Animora v1.5 Specification)', () => {
         affectedCount: 3,
       });
 
+      const futureDate = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+      if (futureDate.getUTCDay() === 0) futureDate.setUTCDate(futureDate.getUTCDate() + 1);
+      const leaveDateStr = futureDate.toISOString().slice(0, 10);
+
       const res = await service.createEmergencyLeave({
         staffUserId: 10,
-        leaveDate: '2026-11-26', // Thứ 5
+        leaveDate: leaveDateStr,
         reasonDetail: 'Cấp cứu gia đình',
         currentUserId: 5,
       });
@@ -247,6 +259,46 @@ describe('Manager Service Unit Tests (Animora v1.5 Specification)', () => {
       expect(res.success).toBe(true);
       expect(res.waivedSurcharge).toBe(20000);
       expect(res.extraDiscount).toBe(30000);
+    });
+
+    test('TC-16b: createExtraShift() chặn cứng cấp ca tăng cường cho Lễ tân (LT)', async () => {
+      mockRepo.findStaffProfileByUserId.mockResolvedValue({
+        user_id: 14,
+        staff_role: 'LT',
+        is_active: true,
+      });
+
+      await expect(
+        service.createExtraShift({
+          staffUserId: 14,
+          workDate: '2026-12-10',
+          startTime: '17:00',
+          endTime: '20:00',
+          reason: 'Tăng cường giờ cao điểm',
+          currentUserId: 5,
+        })
+      ).rejects.toMatchObject({ statusCode: 400, errorCode: 'EXTRA_SHIFT_ROLE_FORBIDDEN' });
+    });
+
+    test('TC-16c: reviewPlannedLeave() trả 409 khi nhân sự đã dùng hết định mức 4 ngày nghỉ/tháng', async () => {
+      mockRepo.findLeaveRequestById.mockResolvedValue({ leave_request_id: 89, leave_status: 'PENDING' });
+      mockRepo.approvePlannedLeave.mockRejectedValue(new Error('MONTHLY_LEAVE_QUOTA_EXCEEDED'));
+
+      await expect(
+        service.reviewPlannedLeave({ leaveRequestId: 89, leaveStatus: 'APPROVED', currentUserId: 5 })
+      ).rejects.toMatchObject({ statusCode: 409 });
+    });
+
+    test('TC-16d: resolveReassignment() chặn idempotent 409 khi yêu cầu điều phối đã được xử lý', async () => {
+      mockRepo.resolveReassignment.mockRejectedValue(new Error('REASSIGNMENT_ALREADY_RESOLVED'));
+
+      await expect(
+        service.resolveReassignment({
+          reassignmentId: 50,
+          resolutionOption: 'CANCELLED_FULL_REFUND',
+          currentUserId: 5,
+        })
+      ).rejects.toMatchObject({ statusCode: 409 });
     });
   });
 
@@ -339,6 +391,120 @@ describe('Manager Service Unit Tests (Animora v1.5 Specification)', () => {
 
       expect(res.success).toBe(true);
       expect(res.status).toBe('STOCKED');
+    });
+
+    test('TC-24b: stockPurchaseOrder() chặn 400 khi số lượng kiểm đếm vượt quá số lượng đặt', async () => {
+      mockRepo.stockPurchaseOrder.mockRejectedValue(new Error('PO_OVER_RECEIVE'));
+
+      await expect(
+        service.stockPurchaseOrder({
+          poId: 1,
+          items: [{ productId: 10, receivedGoodQuantity: 60, receivedDefectiveQuantity: 5 }],
+          currentUserId: 5,
+        })
+      ).rejects.toMatchObject({ statusCode: 400 });
+    });
+
+    test('TC-24c: reviewProposal() chặn 409 khi duyệt ngừng kinh doanh SP đang có đơn mở/PO mở', async () => {
+      mockRepo.findProposalById = jest.fn().mockResolvedValue({
+        proposal_id: 90,
+        proposal_type: 'DISCONTINUE',
+        product_id: 12,
+        reason: 'Hết mùa bán',
+      });
+      mockRepo.hideProductForDiscontinueProposal = jest
+        .fn()
+        .mockRejectedValue(new Error('PRODUCT_HAS_ACTIVE_DEPENDENCIES'));
+
+      await expect(
+        service.reviewProposal({ proposalId: 90, proposalStatus: 'APPROVED', currentUserId: 5 })
+      ).rejects.toMatchObject({ statusCode: 409, errorCode: 'PRODUCT_HAS_ACTIVE_DEPENDENCIES' });
+      expect(mockRepo.reviewProposal).not.toHaveBeenCalled();
+    });
+
+    test('TC-24d: deleteDraftPurchaseOrder() và cancelPurchaseOrder() xử lý đúng trạng thái PO', async () => {
+      mockRepo.deleteDraftPurchaseOrder.mockResolvedValue(true);
+      const delRes = await service.deleteDraftPurchaseOrder({ poId: 12, currentUserId: 5 });
+      expect(delRes.deleted).toBe(true);
+
+      mockRepo.cancelPurchaseOrder.mockResolvedValue({ success: true, poId: 13, poCode: 'PO-13', poStatus: 'CANCELLED' });
+      const cancelRes = await service.cancelPurchaseOrder({
+        poId: 13,
+        reason: 'Đặt nhầm NCC',
+        currentUserId: 5,
+      });
+      expect(cancelRes.poStatus).toBe('CANCELLED');
+    });
+
+    test('TC-28: createManagerProduct() tạo mới sản phẩm thành công qua repository', async () => {
+      mockRepo.createManagerProduct.mockResolvedValue({
+        product_id: 99,
+        sku: 'SKU-PRD-123456',
+        product_name: 'Hạt hữu cơ Animora Puppy 1kg',
+        stock_quantity: 10,
+      });
+
+      const res = await service.createManagerProduct({
+        payload: { productName: 'Hạt hữu cơ Animora Puppy 1kg', unitPrice: 250000, stockQuantity: 10 },
+        currentUserId: 5,
+      });
+
+      expect(res.product_id).toBe(99);
+      expect(mockRepo.createManagerProduct).toHaveBeenCalledWith({
+        payload: { productName: 'Hạt hữu cơ Animora Puppy 1kg', unitPrice: 250000, stockQuantity: 10 },
+        qlUserId: 5,
+      });
+    });
+
+    test('TC-29: createManagerProduct() ném 400 nếu nhà cung cấp mặc định không tồn tại', async () => {
+      mockRepo.createManagerProduct.mockRejectedValue(new Error('SUPPLIER_NOT_FOUND'));
+
+      await expect(
+        service.createManagerProduct({
+          payload: { productName: 'SP test', unitPrice: 100000, defaultSupplierId: 999 },
+          currentUserId: 5,
+        })
+      ).rejects.toThrow('Nhà cung cấp mặc định không tồn tại trong hệ thống');
+    });
+
+    test('TC-30: adoptSupplierProduct() đưa SP từ danh mục NCC vào kho Animora thành công', async () => {
+      mockRepo.adoptSupplierProduct.mockResolvedValue({
+        product_id: 35,
+        product_name: 'Hạt Royal Canin Urinary S/O cho mèo (1.5kg)',
+        in_clinic_catalog: 1,
+        stock_quantity: 0,
+      });
+
+      const res = await service.adoptSupplierProduct({
+        payload: { productId: 35, unitPrice: 440000, minStockThreshold: 3 },
+        currentUserId: 5,
+      });
+
+      expect(res.product_id).toBe(35);
+      expect(res.in_clinic_catalog).toBe(1);
+      expect(res.stock_quantity).toBe(0);
+    });
+
+    test('TC-31: adoptSupplierProduct() chặn 409 nếu sản phẩm đã có trong kho hiện tại', async () => {
+      mockRepo.adoptSupplierProduct.mockRejectedValue(new Error('PRODUCT_ALREADY_IN_CATALOG'));
+
+      await expect(
+        service.adoptSupplierProduct({
+          payload: { productId: 1, unitPrice: 300000 },
+          currentUserId: 5,
+        })
+      ).rejects.toThrow('Sản phẩm này đã có trong kho hiện tại của Animora!');
+    });
+
+    test('TC-32: adoptSupplierProduct() chặn 400 nếu NCC đã tạm ngưng cung ứng', async () => {
+      mockRepo.adoptSupplierProduct.mockRejectedValue(new Error('SUPPLIER_PRODUCT_DISCONTINUED'));
+
+      await expect(
+        service.adoptSupplierProduct({
+          payload: { productId: 36, unitPrice: 300000 },
+          currentUserId: 5,
+        })
+      ).rejects.toThrow('Nhà cung cấp đã tạm ngưng cung ứng');
     });
   });
 

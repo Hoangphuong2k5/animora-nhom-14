@@ -100,37 +100,36 @@ export function PharmacyCatalogPanel({
   ];
 
   return (
-    <div className="p-5 rounded-3xl border border-[#EBCFC6]/80 dark:border-[#6E2E40] bg-white dark:bg-card/95 shadow-xs space-y-4">
+    <div className="p-4 sm:p-5 rounded-3xl border border-zinc-200/80 dark:border-border bg-white dark:bg-card shadow-xs space-y-3.5">
       {/* Header */}
-      <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#EBCFC6]/60 dark:border-[#6E2E40]/70">
-        <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-xl bg-[#6B1F2E]/10 dark:bg-[#FF7F6B]/20 text-[#6B1F2E] dark:text-[#FF7F6B] flex items-center justify-center shrink-0">
+      <div className="flex items-center justify-between gap-2 pb-3 border-b border-zinc-100 dark:border-border/70">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-8 h-8 rounded-xl bg-[#6B1F2E]/10 dark:bg-[#FF7F6B]/15 text-[#6B1F2E] dark:text-[#FF7F6B] flex items-center justify-center shrink-0">
             <Package className="w-4 h-4" />
           </div>
-          <div>
-            <h2 className="font-heading font-extrabold text-sm sm:text-base text-zinc-900 dark:text-[#FFF4E8]">
-              Kho Dược Phẩm Chung Animora
+          <div className="min-w-0">
+            <h2 className="font-heading font-extrabold text-sm text-zinc-900 dark:text-foreground truncate">
+              Kho Dược Phẩm Animora
             </h2>
-            <p className="text-[11px] text-zinc-500 dark:text-[#E5BFC4]/80">
-              Thuốc đồng bộ trực tiếp từ Kho chung — bấm chọn để đưa sang Tờ đơn thuốc bên phải.
+            <p className="text-[11px] text-zinc-500 dark:text-muted-foreground truncate">
+              Bấm chọn thuốc để thêm nhanh sang đơn bên phải
             </p>
           </div>
         </div>
-        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-[#FBE3E3]/70 dark:bg-[#4D1B2A] text-[#6B1F2E] dark:text-[#FF7F6B] border border-[#EBCFC6]/70 dark:border-[#6E2E40] shrink-0">
-          <Pill className="w-3 h-3" />
-          Kho Dược
+        <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-zinc-100 dark:bg-muted text-zinc-600 dark:text-muted-foreground shrink-0">
+          {filteredMedicines.length} món
         </span>
       </div>
 
       {/* Search Box */}
       <div className="relative">
-        <Search className="w-4 h-4 text-zinc-400 dark:text-[#E5BFC4]/60 absolute left-3 top-1/2 -translate-y-1/2" />
+        <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
         <input
           type="text"
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
-          placeholder="Tìm tên thuốc, biệt dược, hoạt chất..."
-          className="w-full pl-9 pr-3 py-2 rounded-xl border border-[#EBCFC6] dark:border-[#6E2E40] bg-[#FFF4E8]/50 dark:bg-[#2A0C14]/85 text-xs text-zinc-900 dark:text-[#FFF4E8] placeholder:text-zinc-400 dark:placeholder:text-[#E5BFC4]/50 outline-none focus:border-[#6B1F2E] dark:focus:border-[#FF7F6B]"
+          placeholder="Tìm tên thuốc, hoạt chất, dạng bào chế..."
+          className="w-full h-9.5 pl-9 pr-3 rounded-xl border border-zinc-200 dark:border-border bg-zinc-50/70 dark:bg-muted/40 text-xs text-zinc-900 dark:text-foreground placeholder:text-zinc-400 outline-none focus:border-[#6B1F2E] dark:focus:border-[#FF7F6B] focus:bg-white dark:focus:bg-card transition-colors"
         />
       </div>
 
@@ -141,10 +140,10 @@ export function PharmacyCatalogPanel({
             key={btn.id}
             type="button"
             onClick={() => setActiveFilter(btn.id)}
-            className={`px-2.5 py-1 rounded-xl text-[11px] font-bold transition-colors cursor-pointer ${
+            className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition-colors cursor-pointer ${
               activeFilter === btn.id
-                ? "bg-[#6B1F2E] text-white dark:bg-[#FF7F6B] dark:text-[#2A0C14] shadow-xs"
-                : "bg-[#FBE3E3]/60 dark:bg-[#4D1B2A] text-[#6B1F2E] dark:text-[#E5BFC4] hover:bg-[#FBE3E3] dark:hover:bg-[#5A2031]"
+                ? "bg-[#6B1F2E] text-white dark:bg-[#FF7F6B] dark:text-zinc-950 shadow-2xs"
+                : "bg-zinc-100 dark:bg-muted/60 text-zinc-600 dark:text-muted-foreground hover:bg-zinc-200/75 dark:hover:bg-muted hover:text-zinc-900 dark:hover:text-foreground"
             }`}
           >
             {btn.label}
@@ -153,9 +152,9 @@ export function PharmacyCatalogPanel({
       </div>
 
       {/* Medicine Shelf List */}
-      <div className="space-y-2.5 max-h-[600px] overflow-y-auto pr-1">
+      <div className="space-y-2 max-h-[540px] overflow-y-auto pr-1">
         {filteredMedicines.length === 0 ? (
-          <div className="py-10 text-center text-xs text-zinc-400 dark:text-[#E5BFC4]/60 border border-dashed border-[#EBCFC6] dark:border-[#6E2E40] rounded-2xl">
+          <div className="py-10 text-center text-xs text-zinc-400 border border-dashed border-zinc-200 dark:border-border rounded-2xl">
             Không tìm thấy dược phẩm phù hợp.
           </div>
         ) : (
@@ -168,30 +167,30 @@ export function PharmacyCatalogPanel({
             return (
               <div
                 key={med.id}
-                className={`p-3.5 rounded-2xl border transition-all space-y-2 ${
+                className={`p-3 rounded-2xl border transition-all space-y-2 ${
                   isInPrescription
-                    ? "border-[#6B1F2E] dark:border-[#FF7F6B] bg-[#6B1F2E]/5 dark:bg-[#FF7F6B]/10"
-                    : "border-[#EBCFC6]/80 dark:border-[#6E2E40] bg-[#FFF4E8]/35 dark:bg-[#2A0C14]/55 hover:border-[#6B1F2E]/40 dark:hover:border-[#FF7F6B]/45"
+                    ? "border-emerald-300 dark:border-emerald-800/70 bg-emerald-50/40 dark:bg-emerald-950/20"
+                    : "border-zinc-200/80 dark:border-border bg-zinc-50/40 dark:bg-muted/20 hover:border-zinc-300 dark:hover:border-border/90 hover:bg-white dark:hover:bg-card"
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="font-extrabold text-xs text-zinc-900 dark:text-[#FFF4E8] flex items-center gap-1.5">
+                    <div className="font-bold text-xs text-zinc-900 dark:text-foreground flex items-center gap-1.5">
                       <Pill className="w-3.5 h-3.5 text-[#6B1F2E] dark:text-[#FF7F6B] shrink-0" />
                       <span className="truncate">{med.name}</span>
                     </div>
-                    <div className="text-[11px] text-zinc-500 dark:text-[#E5BFC4]/75 mt-0.5">
-                      Hoạt chất: <strong>{med.activeIngredient}</strong> ({med.form})
+                    <div className="text-[11px] text-zinc-500 dark:text-muted-foreground mt-0.5 truncate">
+                      {med.activeIngredient} • {med.form}
                     </div>
                   </div>
 
-                  <span className="font-extrabold text-xs text-[#6B1F2E] dark:text-[#FF7F6B] shrink-0">
+                  <span className="font-extrabold text-xs text-[#6B1F2E] dark:text-[#FF7F6B] tabular-nums shrink-0">
                     {med.price.toLocaleString("vi-VN")}đ/{med.unit}
                   </span>
                 </div>
 
-                {/* Bottom row: Stock + Species tags + Add button */}
-                <div className="flex items-center justify-between gap-2 pt-1">
+                {/* Bottom row: Stock + Species + CTA */}
+                <div className="flex items-center justify-between gap-2 pt-0.5">
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <span
                       className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
@@ -201,19 +200,18 @@ export function PharmacyCatalogPanel({
                       }`}
                     >
                       {isOutOfStock
-                        ? "Hết tồn kho chung"
-                        : `Tồn kho chung: ${med.stock} ${med.unit}`}
+                        ? "Hết hàng"
+                        : `Còn ${med.stock} ${med.unit}`}
                     </span>
-                    <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-[#FBE3E3]/70 dark:bg-[#4D1B2A] text-[#6B1F2E] dark:text-[#E5BFC4]">
-                      Loài:{" "}
+                    <span className="text-[10px] text-zinc-500 dark:text-muted-foreground font-medium">
                       {med.speciesHint
                         .map((sp) => PET_SPECIES_LABELS[sp])
                         .join(", ")}
                     </span>
                     {isSpeciesMismatch && selectedPet && (
-                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[9px] font-extrabold bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300">
+                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[9.5px] font-bold bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300">
                         <AlertTriangle className="w-2.5 h-2.5" />
-                        Khác loài ({PET_SPECIES_LABELS[selectedPet.species]})
+                        Khác loài
                       </span>
                     )}
                   </div>
@@ -222,12 +220,12 @@ export function PharmacyCatalogPanel({
                     type="button"
                     disabled={isOutOfStock}
                     onClick={() => onAddMedicine(med.id)}
-                    className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-[11px] font-extrabold transition-colors shrink-0 ${
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-bold transition-colors shrink-0 ${
                       isOutOfStock
-                        ? "bg-zinc-200 dark:bg-[#3A1420] text-zinc-400 dark:text-[#E5BFC4]/40 cursor-not-allowed"
+                        ? "bg-zinc-200 dark:bg-muted text-zinc-400 cursor-not-allowed"
                         : isInPrescription
-                        ? "bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer"
-                        : "bg-[#6B1F2E] text-white hover:bg-[#521723] cursor-pointer"
+                          ? "bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer"
+                          : "bg-[#6B1F2E] text-white hover:bg-[#521723] cursor-pointer"
                     }`}
                   >
                     {isOutOfStock ? (
@@ -235,12 +233,12 @@ export function PharmacyCatalogPanel({
                     ) : isInPrescription ? (
                       <>
                         <Check className="w-3 h-3" />
-                        <span>Đã trong đơn</span>
+                        <span>Đã thêm</span>
                       </>
                     ) : (
                       <>
-                        <Plus className="w-3 h-3 text-[#FF7F6B]" />
-                        <span>Đưa vào đơn</span>
+                        <Plus className="w-3 h-3" />
+                        <span>Thêm</span>
                       </>
                     )}
                   </button>

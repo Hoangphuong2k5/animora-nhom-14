@@ -105,7 +105,7 @@ export default function ExpertReviewsPage() {
                 <TabsTrigger
                   key={f.val}
                   value={f.val}
-                  className="h-auto! px-4 py-1.5 rounded-full text-xs font-bold whitespace-nowrap cursor-pointer text-zinc-600 dark:text-muted-foreground hover:text-zinc-900 dark:hover:text-foreground data-active:bg-[#6B1F2E] data-active:text-white dark:data-active:bg-[#6B1F2E] dark:data-active:text-white data-active:shadow-sm transition-all"
+                  className="h-auto! px-4 py-1.5 rounded-full text-xs font-bold whitespace-nowrap cursor-pointer text-zinc-600 dark:text-muted-foreground hover:text-zinc-900 dark:hover:text-foreground data-active:bg-[#6B1F2E] data-active:text-white data-active:hover:text-white dark:data-active:bg-[#6B1F2E] dark:data-active:text-white dark:data-active:hover:text-white data-active:shadow-sm transition-all"
                 >
                   {f.label}
                 </TabsTrigger>

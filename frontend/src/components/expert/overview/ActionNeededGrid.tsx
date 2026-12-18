@@ -8,6 +8,8 @@ import { ROUTES } from "@/constants/config.constant";
 interface ActionNeededGridProps {
   isVet?: boolean;
   pendingCount: number;
+  pendingTab?: "upcoming" | "pending" | "all";
+  rescheduleCount: number;
   completedNoRecordCount: number;
   pendingShiftCount: number;
   exhaustedRxCount: number;
@@ -17,6 +19,8 @@ interface ActionNeededGridProps {
 export function ActionNeededGrid({
   isVet = true,
   pendingCount,
+  pendingTab = "upcoming",
+  rescheduleCount,
   completedNoRecordCount,
   pendingShiftCount,
   exhaustedRxCount,
@@ -25,6 +29,7 @@ export function ActionNeededGrid({
   const rxActionCount = exhaustedRxCount + revisitDueCount;
   const totalActions =
     pendingCount +
+    rescheduleCount +
     completedNoRecordCount +
     pendingShiftCount +
     (isVet ? rxActionCount : 0);
@@ -56,22 +61,26 @@ export function ActionNeededGrid({
 
       {/* Grid of Action Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-        {/* Card 1: Lịch hẹn mới */}
+        {/* Card 1: Lịch hẹn sắp tới / chờ tiếp nhận */}
         <Link
-          href={ROUTES.EXPERT_APPOINTMENTS}
+          href={
+            pendingCount > 0 && pendingTab !== "all"
+              ? `${ROUTES.EXPERT_APPOINTMENTS}?tab=${pendingTab}`
+              : ROUTES.EXPERT_APPOINTMENTS
+          }
           className="p-3.5 rounded-2xl bg-white dark:bg-card border border-amber-200/80 dark:border-amber-900/50 hover:border-amber-400 dark:hover:border-amber-500 shadow-2xs hover:shadow-sm transition-all flex items-center justify-between group cursor-pointer"
         >
           <div className="min-w-0 pr-2">
             <div className="font-bold text-xs text-zinc-900 dark:text-foreground flex items-center gap-1.5 truncate">
-              <span>Lịch hẹn ({pendingCount})</span>
+              <span>Lịch hẹn sắp tới ({pendingCount})</span>
               {pendingCount > 0 && (
                 <span className="w-2 h-2 rounded-full bg-amber-500 animate-ping shrink-0" />
               )}
             </div>
             <div className="text-[11px] text-zinc-500 dark:text-muted-foreground truncate mt-0.5">
               {pendingCount > 0
-                ? "Lịch mới cần tiếp nhận ca"
-                : "Không có ca mới chờ nhận"}
+                ? "Ca sắp tới / chờ tiếp nhận thực hiện"
+                : "Không có ca sắp tới chờ thực hiện"}
             </div>
           </div>
           <ArrowRight className="w-4 h-4 text-amber-500 group-hover:translate-x-1 transition-transform shrink-0" />
@@ -97,7 +106,11 @@ export function ActionNeededGrid({
           </Link>
         ) : (
           <Link
-            href={ROUTES.EXPERT_APPOINTMENTS}
+            href={
+              completedNoRecordCount > 0
+                ? `${ROUTES.EXPERT_APPOINTMENTS}?tab=in_progress`
+                : ROUTES.EXPERT_APPOINTMENTS
+            }
             className="p-3.5 rounded-2xl bg-white dark:bg-card border border-amber-200/80 dark:border-amber-900/50 hover:border-amber-400 dark:hover:border-amber-500 shadow-2xs hover:shadow-sm transition-all flex items-center justify-between group cursor-pointer"
           >
             <div className="min-w-0 pr-2">
@@ -114,25 +127,25 @@ export function ActionNeededGrid({
           </Link>
         )}
 
-        {/* Card 3: Đơn xin nghỉ phép chờ duyệt (chuẩn v1.5 — đổi lịch do KH/Lễ tân xử lý tự động) */}
+        {/* Card 3: Yêu cầu đổi lịch */}
         <Link
-          href={ROUTES.EXPERT_SCHEDULE}
+          href={ROUTES.EXPERT_APPOINTMENTS}
           className="p-3.5 rounded-2xl bg-white dark:bg-card border border-amber-200/80 dark:border-amber-900/50 hover:border-amber-400 dark:hover:border-amber-500 shadow-2xs hover:shadow-sm transition-all flex items-center justify-between group cursor-pointer"
         >
           <div className="min-w-0 pr-2">
             <div className="font-bold text-xs text-zinc-900 dark:text-foreground truncate">
-              Đơn xin nghỉ phép ({pendingShiftCount})
+              Đổi lịch hẹn ({rescheduleCount})
             </div>
             <div className="text-[11px] text-zinc-500 dark:text-muted-foreground truncate mt-0.5">
-              {pendingShiftCount > 0
-                ? "Đơn xin nghỉ phép chờ QL duyệt"
-                : "Lịch làm việc đã đồng bộ"}
+              {rescheduleCount > 0
+                ? "Khách xin dời khung giờ"
+                : "Không có yêu cầu đổi lịch"}
             </div>
           </div>
           <ArrowRight className="w-4 h-4 text-amber-500 group-hover:translate-x-1 transition-transform shrink-0" />
         </Link>
 
-        {/* Card 4: Tái khám & Kê đơn (Doctor) hoặc Khách hàng & Thú cưng (Staff) */}
+        {/* Card 4: Tái khám & Kê đơn (Doctor) hoặc Yêu cầu ca trực (Staff) */}
         {isVet ? (
           <Link
             href={ROUTES.EXPERT_PRESCRIPTIONS}
@@ -152,15 +165,17 @@ export function ActionNeededGrid({
           </Link>
         ) : (
           <Link
-            href={ROUTES.EXPERT_CLIENTS}
+            href={ROUTES.EXPERT_SCHEDULE}
             className="p-3.5 rounded-2xl bg-white dark:bg-card border border-amber-200/80 dark:border-amber-900/50 hover:border-amber-400 dark:hover:border-amber-500 shadow-2xs hover:shadow-sm transition-all flex items-center justify-between group cursor-pointer"
           >
             <div className="min-w-0 pr-2">
               <div className="font-bold text-xs text-zinc-900 dark:text-foreground truncate">
-                Khách & Thú cưng
+                Đơn xin nghỉ phép ({pendingShiftCount})
               </div>
               <div className="text-[11px] text-zinc-500 dark:text-muted-foreground truncate mt-0.5">
-                Xem lưu ý bệnh án trước ca Spa
+                {pendingShiftCount > 0
+                  ? "Đơn xin nghỉ phép chờ duyệt"
+                  : "Lịch làm việc đã đồng bộ"}
               </div>
             </div>
             <ArrowRight className="w-4 h-4 text-amber-500 group-hover:translate-x-1 transition-transform shrink-0" />

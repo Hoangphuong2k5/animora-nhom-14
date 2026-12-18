@@ -27,7 +27,7 @@ const nunito = Nunito({
 export const metadata: Metadata = {
   title: "Animora - Hệ Sinh Thái Chăm Sóc Thú Cưng Tận Tâm",
   description:
-    "Dịch vụ spa, khách sạn, khám sức khỏe, nhận nuôi và cửa hàng vật phẩm cao cấp dành cho chó mèo.",
+    "Dịch vụ thú y, spa thảo mộc, sổ sức khỏe điện tử và cửa hàng vật phẩm cao cấp dành cho chó, mèo, thỏ và chuột cảnh.",
   icons: {
     icon: [
       { url: "/icon.png", type: "image/png" },
@@ -78,29 +78,32 @@ export default function RootLayout({
     window.location.pathname.startsWith('/admin') ||
     window.location.pathname.startsWith('/manager') ||
     window.location.pathname.startsWith('/expert') ||
+    window.location.pathname.startsWith('/supplier') ||
+    window.location.pathname.startsWith('/receptionist') ||
     window.location.pathname.startsWith('/staff') ||
-    window.location.pathname.startsWith('/doctor');
+    window.location.pathname.startsWith('/doctor') ||
+    window.location.pathname.startsWith('/vet');
   if (!isPortal) {
     var e = localStorage.getItem('animora_effects_enabled');
     var p = localStorage.getItem('animora_performance_mode');
-    if (e === 'false' || p === 'true') {
+    if (e !== 'true' || p === 'true') {
       document.documentElement.setAttribute('data-effects', 'disabled');
     }
   }
 } catch (e) {}`}
         </script>
       </head>
-      <body className="min-h-full flex flex-col relative overflow-x-hidden selection:bg-[var(--coral)] selection:text-white">
+      <body className="min-h-full flex flex-col relative overflow-x-clip selection:bg-[var(--coral)] selection:text-white">
         <AppProviders>
-          <div className="isolate min-h-screen flex flex-col relative overflow-x-hidden">
+          <div className="isolate min-h-screen flex flex-col relative overflow-x-clip">
             <Suspense fallback={null}>
               <ColorBleedBackground lang="vi" />
-              <main className="flex-1 relative z-10">{children}</main>
               <ClientVisualEffects />
+              <div className="flex-1 relative z-10 flex flex-col">{children}</div>
             </Suspense>
-            <DevRoleSwitcher />
           </div>
           <Toaster richColors position="top-right" duration={2500} />
+          <DevRoleSwitcher />
         </AppProviders>
       </body>
     </html>

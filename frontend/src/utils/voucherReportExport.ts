@@ -4,7 +4,7 @@ import {
   VOUCHER_SCOPE_LABELS,
   getEffectiveVoucherStatus,
   getLocalDateIso,
-} from '@/utils/voucherSync';
+} from '@/sync/voucherSync';
 import { formatDateDdMmYyyy } from '@/utils/dateFormat';
 
 const STATUS_LABEL_VI: Record<string, string> = {

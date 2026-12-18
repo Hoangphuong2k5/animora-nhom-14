@@ -1,6 +1,6 @@
 import { StatusCodes, getReasonPhrase } from 'http-status-codes';
 import { env } from '../config/environment.js';
-import { getTraceId } from '../utils/traceContext.js';
+import { getClientIp, getTraceId, stripQueryPath } from '../utils/traceContext.js';
 import logger from '../utils/logger.js';
 
 /**
@@ -17,34 +17,6 @@ const mapSqlServerError = (err) => {
   const rawMessage = String(err?.message || '');
 
   if (sqlNumber === 2601 || sqlNumber === 2627) {
-    if (rawMessage.includes('UX_AdoptionApplications_LivePerCustomer')) {
-      return {
-        statusCode: StatusCodes.CONFLICT,
-        errorCode: 'DUPLICATE_ADOPTION_APPLICATION',
-        message: 'Bạn đã có hồ sơ nhận nuôi đang hoạt động cho thú cưng này',
-      };
-    }
-    if (rawMessage.includes('UX_AdoptionApplications_OneApprovedPerListing')) {
-      return {
-        statusCode: StatusCodes.CONFLICT,
-        errorCode: 'LISTING_ALREADY_APPROVED',
-        message: 'Tin nhận nuôi này đã có hồ sơ khác được phê duyệt',
-      };
-    }
-    if (rawMessage.includes('UX_AdoptionListings_OpenPet')) {
-      return {
-        statusCode: StatusCodes.CONFLICT,
-        errorCode: 'ADOPTION_LISTING_ALREADY_OPEN',
-        message: 'Thú cưng này đã có tin nhận nuôi đang mở',
-      };
-    }
-    if (rawMessage.includes('UX_AdoptionHandoverAppointments_Application')) {
-      return {
-        statusCode: StatusCodes.CONFLICT,
-        errorCode: 'DUPLICATE_HANDOVER_SCHEDULE',
-        message: 'Hồ sơ nhận nuôi này đã có lịch bàn giao đang hoạt động',
-      };
-    }
     if (
       rawMessage.includes('UX_Payments_OneSuccessfulPerAppointment') ||
       rawMessage.includes('UX_Payments_OneSuccessfulPerOrder')
@@ -69,28 +41,6 @@ const mapSqlServerError = (err) => {
       statusCode: StatusCodes.CONFLICT,
       errorCode: 'DUPLICATE_RESOURCE',
       message: 'Dữ liệu bị trùng lặp hoặc vi phạm ràng buộc duy nhất',
-    };
-  }
-
-  if (sqlNumber >= 51001 && sqlNumber <= 51009) {
-    if (sqlNumber === 51005) {
-      return {
-        statusCode: StatusCodes.NOT_FOUND,
-        errorCode: 'ADOPTION_APPLICATION_NOT_FOUND',
-        message: rawMessage || 'Không tìm thấy hồ sơ nhận nuôi',
-      };
-    }
-    if (sqlNumber === 51004 || sqlNumber === 51006) {
-      return {
-        statusCode: StatusCodes.BAD_REQUEST,
-        errorCode: 'INVALID_HANDOVER_REQUEST',
-        message: rawMessage || 'Thông tin đặt lịch bàn giao không hợp lệ',
-      };
-    }
-    return {
-      statusCode: StatusCodes.CONFLICT,
-      errorCode: 'ADOPTION_SCHEDULE_CONFLICT',
-      message: rawMessage || 'Lịch bàn giao nhận nuôi bị trùng thời gian',
     };
   }
 
@@ -130,7 +80,11 @@ export const errorMiddleware = (err, req, res, next) => {
   let statusCode = err.statusCode || StatusCodes.INTERNAL_SERVER_ERROR;
   const isDev = env.NODE_ENV === 'development';
 
-  if (err instanceof SyntaxError && err.status === 400 && 'body' in err) {
+  if (err?.type === 'entity.too.large' || err?.status === 413) {
+    statusCode = StatusCodes.REQUEST_TOO_LONG;
+    err.message = 'Tệp tải lên vượt quá dung lượng tối đa cho phép (5MB).';
+    err.errorCode = 'PAYLOAD_TOO_LARGE';
+  } else if (err instanceof SyntaxError && err.status === 400 && 'body' in err) {
     statusCode = StatusCodes.BAD_REQUEST;
     err.message = 'Dữ liệu JSON gửi lên sai định dạng cú pháp';
     err.errorCode = 'INVALID_JSON';
@@ -157,20 +111,26 @@ export const errorMiddleware = (err, req, res, next) => {
 
   if (!isDev) delete responseError.stack;
 
+  const safePath = stripQueryPath(req?.originalUrl || req?.url);
+  const clientIp = typeof getClientIp === 'function' ? getClientIp() : null;
+
   if (statusCode >= 500) {
     logger.error('Unhandled request error', {
       errorName: err.name,
       message: err.message,
       stack: err.stack,
-      method: req.method,
-      path: req.originalUrl,
+      method: req?.method,
+      path: safePath,
+      ip: clientIp,
     });
   } else {
     logger.warn('Request rejected', {
       statusCode,
       errorCode: responseError.errorCode,
       message: responseError.message,
-      path: req.originalUrl,
+      method: req?.method,
+      path: safePath,
+      ip: clientIp,
     });
   }
 

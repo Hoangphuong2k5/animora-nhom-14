@@ -31,8 +31,8 @@ export const useFooterEffectsAndWordmark = ({
     }, 2200);
   };
 
-  // Effects enabled state: khởi tạo true giống SSR rồi khôi phục từ localStorage sau mount
-  const [effectsEnabled, setEffectsEnabled] = useState<boolean>(true);
+  // Effects enabled state: mặc định tắt (opt-in) để giữ giao diện phòng khám tinh gọn & chuyên nghiệp
+  const [effectsEnabled, setEffectsEnabled] = useState<boolean>(false);
   const [isPerfHydrated, setIsPerfHydrated] = useState<boolean>(false);
 
   useEffect(() => {
@@ -42,15 +42,17 @@ export const useFooterEffectsAndWordmark = ({
       try {
         const savedEffects = localStorage.getItem('animora_effects_enabled');
         const savedPerf = localStorage.getItem('animora_performance_mode');
-        if (savedEffects === 'false' || savedPerf === 'true') {
-          setEffectsEnabled(false);
-          document.documentElement.setAttribute('data-effects', 'disabled');
-        } else {
+        const shouldEnable = savedEffects === 'true' && savedPerf !== 'true';
+        if (shouldEnable) {
           setEffectsEnabled(true);
           document.documentElement.removeAttribute('data-effects');
+        } else {
+          setEffectsEnabled(false);
+          document.documentElement.setAttribute('data-effects', 'disabled');
         }
       } catch {
-        // ignore
+        setEffectsEnabled(false);
+        document.documentElement.setAttribute('data-effects', 'disabled');
       }
       setIsPerfHydrated(true);
     });

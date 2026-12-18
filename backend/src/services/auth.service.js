@@ -1,12 +1,15 @@
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import dayjs from 'dayjs';
+import { AppDataSource } from '../config/data-source.js';
 import { env } from '../config/environment.js';
 import { JwtProvider } from '../providers/jwt.provider.js';
 import { GoogleProvider } from '../providers/google.provider.js';
 import mailerProvider from '../providers/mailer.provider.js';
 import authRepository from '../repositories/auth.repository.js';
 import ApiError from '../utils/ApiError.js';
+import logger from '../utils/logger.js';
+import { getClientIp } from '../utils/traceContext.js';
 import {
   ROLES,
   ROLE_TITLES,
@@ -15,6 +18,20 @@ import {
   toDbRoleCode,
   toDbAccountStatus,
 } from '../utils/constants.js';
+
+const recordAuthAuditSafe = async (payload) => {
+  if (typeof authRepository.insertAuditLog !== 'function') return;
+  try {
+    await authRepository.insertAuditLog(payload);
+  } catch (err) {
+    if (env.NODE_ENV !== 'test') {
+      logger.warn('Auth security audit log failed', {
+        actionType: payload?.actionType,
+        message: err?.message,
+      });
+    }
+  }
+};
 
 /**
  * Sinh cặp Access Token và Refresh Token cho người dùng
@@ -78,6 +95,8 @@ const formatUserResponse = (user) => {
     status: user.status || user.account_status || 'ACTIVE',
     account_status: user.status || user.account_status || 'ACTIVE',
     is_email_verified: Boolean(user.is_email_verified),
+    is_oauth: Boolean(user.is_oauth),
+    has_password: Boolean(user.has_password ?? password_hash ?? PasswordHash),
     redirect_url: DEFAULT_REDIRECTS[roleCode] || '/customer',
   };
 
@@ -147,31 +166,47 @@ const register = async ({ email, password, fullName, full_name, phone, phone_num
     }
   }
 
-  // Kiểm tra trùng số điện thoại
+  // Kiểm tra trùng số điện thoại (nếu là khách vãng lai WALK_IN -> tự động hợp nhất & nâng cấp lên TK Web)
+  let walkInToUpgrade = null;
   if (normalizedPhone) {
     const existingPhone = await authRepository.findByPhone(normalizedPhone);
     if (existingPhone) {
-      throw new ApiError(
-        409,
-        'Số điện thoại này đã được sử dụng cho một tài khoản khác!',
-        'PHONE_ALREADY_EXISTS'
-      );
+      const isWalkInRecord =
+        Boolean(existingPhone.is_walk_in) ||
+        String(existingPhone.account_status || existingPhone.status || '').toUpperCase() === 'WALK_IN';
+      if (isWalkInRecord) {
+        walkInToUpgrade = existingPhone;
+      } else {
+        throw new ApiError(
+          409,
+          'Số điện thoại này đã được sử dụng cho một tài khoản khác!',
+          'PHONE_ALREADY_EXISTS'
+        );
+      }
     }
   }
 
   const passwordHash = await bcrypt.hash(password, 10);
 
-  const createdUser = await authRepository.createUser({
-    email: normalizedEmail,
-    password_hash: passwordHash,
-    fullName: finalFullName,
-    full_name: finalFullName,
-    phone: normalizedPhone,
-    phone_number: normalizedPhone,
-    role: ROLES.KH,
-    role_code: ROLES.KH,
-    status: USER_STATUS.ACTIVE,
-  });
+  const createdUser = walkInToUpgrade
+    ? await authRepository.upgradeWalkInUserOnRegister({
+        userId: walkInToUpgrade.id ?? walkInToUpgrade.user_id,
+        customerId: walkInToUpgrade.customer_id ?? null,
+        email: normalizedEmail,
+        passwordHash,
+        fullName: finalFullName,
+      })
+    : await authRepository.createUser({
+        email: normalizedEmail,
+        password_hash: passwordHash,
+        fullName: finalFullName,
+        full_name: finalFullName,
+        phone: normalizedPhone,
+        phone_number: normalizedPhone,
+        role: ROLES.KH,
+        role_code: ROLES.KH,
+        status: USER_STATUS.ACTIVE,
+      });
 
   const tokens = await generateTokens(createdUser);
 
@@ -181,10 +216,33 @@ const register = async ({ email, password, fullName, full_name, phone, phone_num
     await authRepository.createSession({
       user_id: createdUser.id ?? createdUser.user_id,
       refresh_token_hash: refreshTokenHash,
+      ip_address: getClientIp() || '127.0.0.1',
       expires_at: dayjs().add(14, 'day').toDate(),
     });
   } catch (sessErr) {
-    console.warn('[SESSION_WARNING] Không tạo được user_session:', sessErr.message);
+    if (env.NODE_ENV !== 'test') {
+      console.warn('[SESSION_WARNING] Không tạo được user_session:', sessErr.message);
+    }
+  }
+
+  if (!walkInToUpgrade) {
+    const newUserId = createdUser.id ?? createdUser.user_id;
+    await recordAuthAuditSafe({
+      actorUserId: newUserId,
+      actorRole: ROLES.KH,
+      auditGroup: 'PROFILE',
+      actionType: 'AUTH_REGISTER',
+      entityName: 'dbo.users',
+      entityId: String(newUserId),
+      oldValues: null,
+      newValues: {
+        email: normalizedEmail,
+        phone_number: normalizedPhone,
+        role_code: ROLES.KH,
+      },
+      reason: 'Khách hàng tự đăng ký tài khoản Web mới',
+      ipAddress: getClientIp(),
+    });
   }
 
   return {
@@ -217,6 +275,22 @@ const login = async ({ email, phone, identifier, password }, reqInfo = {}) => {
     throw new ApiError(401, 'Email/Số điện thoại hoặc mật khẩu không chính xác', 'INVALID_CREDENTIALS');
   }
 
+  // Tự mở khóa nếu là khóa tạm thời do nhập sai mật khẩu đã quá hạn locked_until
+  // (Khóa thủ công bởi Admin có locked_until = NULL vẫn giữ nguyên trạng thái LOCKED)
+  const rawStatus = (user.status || user.account_status || '').toUpperCase();
+  if (rawStatus === USER_STATUS.LOCKED && user.locked_until) {
+    const lockedUntilMs = new Date(user.locked_until).getTime();
+    if (!Number.isNaN(lockedUntilMs) && lockedUntilMs <= Date.now()) {
+      if (typeof authRepository.unlockExpiredTemporaryLock === 'function') {
+        await authRepository.unlockExpiredTemporaryLock(user.id ?? user.user_id).catch(() => {});
+      }
+      user.status = USER_STATUS.ACTIVE;
+      user.account_status = USER_STATUS.ACTIVE;
+      user.failed_login_attempts = 0;
+      user.locked_until = null;
+    }
+  }
+
   // Kiểm tra trạng thái tài khoản
   assertAccountActive(user);
 
@@ -227,8 +301,33 @@ const login = async ({ email, phone, identifier, password }, reqInfo = {}) => {
 
   const isMatch = await bcrypt.compare(password, hash);
   if (!isMatch) {
+    let attemptResult = null;
     if (typeof authRepository.incrementFailedAttempts === 'function') {
-      await authRepository.incrementFailedAttempts(user.id ?? user.user_id, user.failed_login_attempts).catch(() => {});
+      attemptResult = await authRepository
+        .incrementFailedAttempts(user.id ?? user.user_id, user.failed_login_attempts)
+        .catch(() => null);
+    }
+    if (attemptResult?.account_status === 'LOCKED') {
+      const targetUserId = user.id ?? user.user_id;
+      await recordAuthAuditSafe({
+        actorUserId: null,
+        actorRole: 'SYSTEM',
+        auditGroup: 'HR_ADMIN',
+        actionType: 'AUTH_LOGIN_LOCKED',
+        entityName: 'dbo.users',
+        entityId: String(targetUserId),
+        oldValues: {
+          account_status: user.status || user.account_status || 'ACTIVE',
+          failed_login_attempts: Number(user.failed_login_attempts || 0),
+        },
+        newValues: {
+          account_status: 'LOCKED',
+          failed_login_attempts: Number(attemptResult.failed_login_attempts || 5),
+          locked_until: attemptResult.locked_until || null,
+        },
+        reason: 'Khóa tài khoản tạm thời 30 phút do nhập sai mật khẩu quá 5 lần liên tiếp',
+        ipAddress: reqInfo.ip || getClientIp(),
+      });
     }
     throw new ApiError(401, 'Email/Số điện thoại hoặc mật khẩu không chính xác', 'INVALID_CREDENTIALS');
   }
@@ -247,11 +346,13 @@ const login = async ({ email, phone, identifier, password }, reqInfo = {}) => {
       user_id: user.id ?? user.user_id,
       refresh_token_hash: refreshTokenHash,
       device_info: reqInfo.deviceInfo || 'Web Browser',
-      ip_address: reqInfo.ip || '127.0.0.1',
+      ip_address: reqInfo.ip || getClientIp() || '127.0.0.1',
       expires_at: dayjs().add(14, 'day').toDate(),
     });
   } catch (sessErr) {
-    console.warn('[SESSION_WARNING] Không tạo được user_session:', sessErr.message);
+    if (env.NODE_ENV !== 'test') {
+      console.warn('[SESSION_WARNING] Không tạo được user_session:', sessErr.message);
+    }
   }
 
   return {
@@ -301,6 +402,26 @@ const changePassword = async (userId, payload) => {
   const newPasswordHash = await bcrypt.hash(newPassword, 10);
   await authRepository.updatePassword(userId, newPasswordHash);
 
+  if (AppDataSource.isInitialized && typeof authRepository.revokeSessionByUserId === 'function') {
+    await authRepository.revokeSessionByUserId(userId, 'PASSWORD_CHANGED').catch(() => {});
+  }
+
+  await recordAuthAuditSafe({
+    actorUserId: Number(userId),
+    actorRole: toDbRoleCode(user.role || user.role_code || ROLES.KH),
+    auditGroup: 'PROFILE',
+    actionType: 'AUTH_PASSWORD_CHANGED',
+    entityName: 'dbo.users',
+    entityId: String(userId),
+    oldValues: null,
+    newValues: {
+      changed_via: 'SELF_SERVICE',
+      sessions_revoked: true,
+    },
+    reason: 'Người dùng tự đổi mật khẩu và thu hồi toàn bộ phiên đăng nhập cũ',
+    ipAddress: getClientIp(),
+  });
+
   return true;
 };
 
@@ -322,23 +443,23 @@ const forgotPassword = async ({ email }) => {
   const expiresAt = dayjs().add(15, 'minute').toDate();
   const userId = user.id ?? user.user_id;
 
-  try {
-    await AppDataSource.query(
-      `INSERT INTO dbo.otp_verifications (user_id, target_contact, otp_code_hash, purpose, expires_at)
-       VALUES (@0, @1, @2, 'RESET_PASSWORD', @3)`,
-      [userId, user.email, tokenHash, expiresAt]
-    );
-  } catch {}
+  await authRepository.createPasswordResetToken({
+    user_id: userId,
+    target_contact: user.email,
+    otp_code_hash: tokenHash,
+    expires_at: expiresAt,
+  });
 
   const clientBaseUrl = env.CLIENT_URL || 'http://localhost:3000';
   const resetUrl = `${clientBaseUrl}/reset-password?token=${rawToken}`;
 
-  console.log(`\n================== [KHÔI PHỤC MẬT KHẨU ANIMORA] ==================`);
-  console.log(`- Tài khoản: ${user.email} (ID: ${userId})`);
-  console.log(`- Mã Reset Token: ${rawToken}`);
-  console.log(`- Link khôi phục: ${resetUrl}`);
-  console.log(`- Hết hạn vào lúc: ${expiresAt.toISOString()}`);
-  console.log(`===================================================================\n`);
+  if (env.NODE_ENV === 'development') {
+    console.log(`\n================== [KHÔI PHỤC MẬT KHẨU ANIMORA - DEV] ==================`);
+    console.log(`- Tài khoản: ${user.email} (ID: ${userId})`);
+    console.log(`- Link khôi phục: ${resetUrl}`);
+    console.log(`- Hết hạn vào lúc: ${expiresAt.toISOString()}`);
+    console.log(`=========================================================================\n`);
+  }
 
   const emailHtml = `
     <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 8px;">
@@ -362,14 +483,14 @@ const forgotPassword = async ({ email }) => {
       html: emailHtml,
     });
   } catch (err) {
-    console.warn('[MAIL_WARNING] Fallback log reset link:', resetUrl);
+    if (env.NODE_ENV === 'development') {
+      console.warn('[MAIL_WARNING] Gửi email khôi phục thất bại (dev):', err?.message || err);
+    }
   }
 
+  // Bảo mật P0: tuyệt đối không trả raw resetToken / resetUrl trong HTTP response
   return {
-    message: 'Yêu cầu đặt lại mật khẩu đã được xử lý. Vui lòng kiểm tra email của bạn.',
-    resetToken: rawToken,
-    resetUrl,
-    expiresAt,
+    message: 'Nếu email của bạn tồn tại trong hệ thống, hướng dẫn đặt lại mật khẩu đã được gửi.',
   };
 };
 
@@ -381,14 +502,7 @@ const resetPassword = async (payload) => {
   const newPassword = payload.newPassword || payload.new_password;
   const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
 
-  const rows = await AppDataSource.query(
-    `SELECT TOP 1 * FROM dbo.otp_verifications 
-     WHERE otp_code_hash = @0 AND purpose = 'RESET_PASSWORD' AND is_used = 0 AND expires_at > SYSDATETIME()
-     ORDER BY created_at DESC`,
-    [tokenHash]
-  );
-
-  const tokenRecord = rows?.[0];
+  const tokenRecord = await authRepository.findValidResetToken(tokenHash);
   if (!tokenRecord) {
     throw new ApiError(
       400,
@@ -399,7 +513,27 @@ const resetPassword = async (payload) => {
 
   const newPasswordHash = await bcrypt.hash(newPassword, 10);
   await authRepository.updatePassword(tokenRecord.user_id, newPasswordHash);
-  await AppDataSource.query(`UPDATE dbo.otp_verifications SET is_used = 1 WHERE otp_id = @0`, [tokenRecord.otp_id]);
+  await authRepository.markTokenUsed(tokenRecord.otp_id ?? tokenRecord.id);
+
+  if (AppDataSource.isInitialized && typeof authRepository.revokeSessionByUserId === 'function') {
+    await authRepository.revokeSessionByUserId(tokenRecord.user_id, 'PASSWORD_RESET').catch(() => {});
+  }
+
+  await recordAuthAuditSafe({
+    actorUserId: Number(tokenRecord.user_id),
+    actorRole: toDbRoleCode(tokenRecord.role_code || ROLES.KH),
+    auditGroup: 'PROFILE',
+    actionType: 'AUTH_PASSWORD_RESET',
+    entityName: 'dbo.users',
+    entityId: String(tokenRecord.user_id),
+    oldValues: null,
+    newValues: {
+      reset_via: 'EMAIL_TOKEN',
+      sessions_revoked: true,
+    },
+    reason: 'Đặt lại mật khẩu thành công qua liên kết khôi phục email và thu hồi phiên cũ',
+    ipAddress: getClientIp(),
+  });
 
   return true;
 };
@@ -435,10 +569,42 @@ const refreshToken = async (clientRefreshToken) => {
       user_id: refreshTokenDecoded.id,
       user_code: refreshTokenDecoded.user_code,
       email: refreshTokenDecoded.email,
+      phone: refreshTokenDecoded.phone || null,
       role: refreshTokenDecoded.role,
       role_code: refreshTokenDecoded.role_code || refreshTokenDecoded.role,
       role_name: refreshTokenDecoded.role_name,
     };
+
+    if (AppDataSource.isInitialized) {
+      const oldHash = crypto.createHash('sha256').update(clientRefreshToken).digest('hex');
+      const activeSession = await authRepository.findActiveSessionByTokenHash(oldHash);
+      if (!activeSession) {
+        throw new ApiError(401, 'Phiên đăng nhập đã hết hạn hoặc bị thu hồi, vui lòng đăng nhập lại!', 'SESSION_REVOKED');
+      }
+
+      // Kiểm tra lại trạng thái tài khoản và vai trò mới nhất từ SQL Server
+      const freshUser = await authRepository.findById(refreshTokenDecoded.id);
+      if (!freshUser) {
+        await authRepository.revokeSession(oldHash, 'USER_NOT_FOUND').catch(() => {});
+        throw new ApiError(401, 'Tài khoản không còn tồn tại trong hệ thống, vui lòng đăng nhập lại!', 'USER_NOT_FOUND');
+      }
+      try {
+        assertAccountActive(freshUser);
+      } catch (statusErr) {
+        await authRepository.revokeSessionByUserId(freshUser.id ?? freshUser.user_id, 'ACCOUNT_LOCKED').catch(() => {});
+        throw statusErr;
+      }
+
+      const rotatedTokens = await generateTokens(freshUser);
+      const newHash = crypto.createHash('sha256').update(rotatedTokens.refreshToken).digest('hex');
+      await authRepository.rotateSession(
+        activeSession.session_id,
+        newHash,
+        dayjs().add(14, 'day').toDate()
+      );
+
+      return rotatedTokens;
+    }
 
     const accessToken = await JwtProvider.generateToken(
       userInfo,
@@ -448,6 +614,7 @@ const refreshToken = async (clientRefreshToken) => {
 
     return { accessToken };
   } catch (error) {
+    if (error instanceof ApiError) throw error;
     throw new ApiError(401, 'Refresh Token không hợp lệ hoặc đã hết hạn, vui lòng đăng nhập lại!', 'INVALID_REFRESH_TOKEN');
   }
 };
@@ -455,9 +622,9 @@ const refreshToken = async (clientRefreshToken) => {
 /**
  * [ACC-02-GOOGLE] Đăng nhập / Đăng ký bằng Google OAuth
  */
-const googleLogin = async ({ idToken }) => {
+const googleLogin = async ({ idToken }, reqInfo = {}) => {
   const googleUser = await GoogleProvider.verifyGoogleToken(idToken);
-  const { email, fullName, avatar } = googleUser;
+  const { email, fullName, avatar, googleId } = googleUser;
 
   let user = await authRepository.findByEmail(email);
 
@@ -481,7 +648,34 @@ const googleLogin = async ({ idToken }) => {
     assertAccountActive(user);
   }
 
+  const userId = user.id ?? user.user_id;
+
+  if (googleId && AppDataSource.isInitialized) {
+    try {
+      await authRepository.linkOAuthAccount({
+        userId,
+        provider: 'GOOGLE',
+        providerUserId: googleId,
+        providerEmail: email,
+      });
+      user.is_oauth = true;
+    } catch {}
+  }
+
   const tokens = await generateTokens(user);
+
+  if (AppDataSource.isInitialized) {
+    try {
+      const refreshTokenHash = crypto.createHash('sha256').update(tokens.refreshToken).digest('hex');
+      await authRepository.createSession({
+        user_id: userId,
+        refresh_token_hash: refreshTokenHash,
+        device_info: reqInfo.deviceInfo || 'Google OAuth Web',
+        ip_address: reqInfo.ip || getClientIp() || '127.0.0.1',
+        expires_at: dayjs().add(14, 'day').toDate(),
+      });
+    } catch {}
+  }
 
   return {
     user: formatUserResponse(user),

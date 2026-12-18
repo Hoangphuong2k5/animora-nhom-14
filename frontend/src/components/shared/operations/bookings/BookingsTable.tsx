@@ -26,7 +26,7 @@ import { getWeightRangeLabel } from "@/data/serviceBookingData";
 import {
   evaluateCheckinGraceState,
   evaluateOnlineHoldCountdown,
-} from "@/utils/bookingPolicy";
+} from "@/policies/bookingPolicy";
 import type { BookingStatus } from "@/types";
 import {
   type ExtendedBooking,
@@ -102,36 +102,36 @@ export function BookingsTable({
                   <TableHead
                     key={col.key}
                     onClick={() => onToggleSort(col.key)}
-                    className="py-3 px-1.5 text-zinc-500 dark:text-muted-foreground uppercase tracking-wider font-semibold text-[11px] cursor-pointer select-none hover:text-zinc-900 dark:hover:text-foreground whitespace-nowrap"
+                    className="py-2.5 px-1 text-zinc-500 dark:text-muted-foreground uppercase tracking-wide font-semibold text-[10.5px] cursor-pointer select-none hover:text-zinc-900 dark:hover:text-foreground whitespace-nowrap"
                   >
-                    <div className="flex items-center gap-1">
+                    <div className="flex items-center gap-0.5">
                       <span>{col.label}</span>
                       {renderSortIcon(col.key)}
                     </div>
                   </TableHead>
                 ))}
-                <TableHead className="py-3 px-1.5 text-zinc-500 dark:text-muted-foreground uppercase tracking-wider font-semibold text-[11px] whitespace-nowrap">
+                <TableHead className="py-2.5 px-1 text-zinc-500 dark:text-muted-foreground uppercase tracking-wide font-semibold text-[10.5px] whitespace-nowrap">
                   Dịch vụ
                 </TableHead>
-                <TableHead className="py-3 px-1.5 text-zinc-500 dark:text-muted-foreground uppercase tracking-wider font-semibold text-[11px] whitespace-nowrap">
+                <TableHead className="py-2.5 px-1 text-zinc-500 dark:text-muted-foreground uppercase tracking-wide font-semibold text-[10.5px] whitespace-nowrap">
                   Chuyên viên
                 </TableHead>
                 <TableHead
                   onClick={() => onToggleSort("time")}
-                  className="py-3 px-1.5 text-zinc-500 dark:text-muted-foreground uppercase tracking-wider font-semibold text-[11px] cursor-pointer select-none hover:text-zinc-900 dark:hover:text-foreground whitespace-nowrap"
+                  className="py-2.5 px-1 text-zinc-500 dark:text-muted-foreground uppercase tracking-wide font-semibold text-[10.5px] cursor-pointer select-none hover:text-zinc-900 dark:hover:text-foreground whitespace-nowrap"
                 >
-                  <div className="flex items-center gap-1">
+                  <div className="flex items-center gap-0.5">
                     <span>Giờ hẹn</span>
                     {renderSortIcon("time")}
                   </div>
                 </TableHead>
-                <TableHead className="py-3 px-1.5 text-center text-zinc-500 dark:text-muted-foreground uppercase tracking-wider font-semibold text-[11px] whitespace-nowrap">
+                <TableHead className="py-2.5 px-1 text-center text-zinc-500 dark:text-muted-foreground uppercase tracking-wide font-semibold text-[10.5px] whitespace-nowrap">
                   Thanh toán
                 </TableHead>
-                <TableHead className="py-3 px-1.5 text-center text-zinc-500 dark:text-muted-foreground uppercase tracking-wider font-semibold text-[11px] whitespace-nowrap">
+                <TableHead className="py-2.5 px-1 text-center text-zinc-500 dark:text-muted-foreground uppercase tracking-wide font-semibold text-[10.5px] whitespace-nowrap">
                   Trạng thái
                 </TableHead>
-                <TableHead className="py-3 px-1.5 text-right text-zinc-500 dark:text-muted-foreground uppercase tracking-wider font-semibold text-[11px] whitespace-nowrap">
+                <TableHead className="py-2.5 px-1 text-right text-zinc-500 dark:text-muted-foreground uppercase tracking-wide font-semibold text-[10.5px] whitespace-nowrap">
                   {readOnly ? "Chi tiết" : "Thao tác"}
                 </TableHead>
               </TableRow>
@@ -164,54 +164,60 @@ export function BookingsTable({
                         : "hover:bg-zinc-50 dark:hover:bg-muted/40"
                     }`}
                   >
-                    <TableCell className="py-3.5 px-1.5 whitespace-nowrap">
-                      <div className="font-extrabold text-[#6B1F2E] dark:text-[#FF7F6B]">
+                    <TableCell className="py-3 px-1">
+                      <div
+                        className="font-extrabold text-[#6B1F2E] dark:text-[#FF7F6B] max-w-[112px] truncate"
+                        title={b.code || `BK-${b.id?.slice(0, 5) || idx + 101}`}
+                      >
                         {b.code || `BK-${b.id?.slice(0, 5) || idx + 101}`}
                       </div>
                       <div className="mt-0.5 flex items-center gap-1">
                         <span
-                          className={`text-[9px] font-bold px-1.5 py-0.2 rounded ${
+                          className={`text-[9px] font-bold px-1.5 py-0.2 rounded whitespace-nowrap ${
                             isOnline
                               ? "bg-sky-500/12 text-sky-700 dark:text-sky-300"
                               : "bg-amber-500/12 text-amber-700 dark:text-amber-300"
                           }`}
                         >
-                          {isOnline ? "Online" : "Quầy LT"}
+                          {isOnline ? "Online" : "Quầy"}
                         </span>
                         {b.bookingMode === "walk_in_now" && (
-                          <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-emerald-500/12 text-emerald-700 dark:text-emerald-300">
+                          <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 whitespace-nowrap">
                             Làm ngay
                           </span>
                         )}
                       </div>
                     </TableCell>
 
-                    <TableCell className="py-3.5 px-1.5">
+                    <TableCell className="py-3 px-1">
                       <div
-                        className="font-bold text-zinc-900 dark:text-foreground max-w-[120px] truncate"
+                        className="font-bold text-zinc-900 dark:text-foreground max-w-[105px] truncate"
                         title={b.fullName}
                       >
                         {b.fullName}
                       </div>
-                      <div className="text-[11px] text-zinc-400 flex items-center gap-1 whitespace-nowrap">
-                        <Phone className="w-3 h-3 text-[#FF7F6B] shrink-0" />
+                      <div className="text-[10.5px] text-zinc-400 flex items-center gap-0.5 whitespace-nowrap">
+                        <Phone className="w-2.5 h-2.5 text-[#FF7F6B] shrink-0" />
                         <span>{b.phone}</span>
                       </div>
                     </TableCell>
 
-                    <TableCell className="py-3.5 px-1.5">
-                      <div className="flex items-center gap-2">
+                    <TableCell className="py-3 px-1">
+                      <div className="flex items-center gap-1.5">
                         <img
                           src={resolveBookingPetPhoto(b)}
                           alt={b.petName || "Bé cưng"}
-                          className="w-8 h-8 rounded-lg object-cover shrink-0 border border-zinc-200 dark:border-border"
+                          className="w-7 h-7 rounded-lg object-cover shrink-0 border border-zinc-200 dark:border-border"
                         />
                         <div className="min-w-0">
-                          <div className="font-bold text-zinc-900 dark:text-foreground whitespace-nowrap">
+                          <div
+                            className="font-bold text-zinc-900 dark:text-foreground truncate max-w-[78px]"
+                            title={b.petName || "Bé cưng"}
+                          >
                             {b.petName || "Bé cưng"}
                           </div>
                           <div
-                            className="text-[11px] text-zinc-400 truncate max-w-[115px]"
+                            className="text-[10.5px] text-zinc-400 truncate max-w-[78px]"
                             title={petSubtitle}
                           >
                             {petSubtitle}
@@ -220,9 +226,9 @@ export function BookingsTable({
                       </div>
                     </TableCell>
 
-                    <TableCell className="py-3.5 px-1.5">
+                    <TableCell className="py-3 px-1">
                       <div
-                        className="font-bold text-zinc-900 dark:text-foreground max-w-[130px] truncate"
+                        className="font-bold text-zinc-900 dark:text-foreground max-w-[115px] truncate"
                         title={b.service}
                       >
                         {b.service}
@@ -236,48 +242,48 @@ export function BookingsTable({
                               {b.pa1OriginalTotalPrice.toLocaleString("vi-VN")}₫
                             </span>
                           )}
-                        <span className="text-[11px] font-semibold text-[#6B1F2E] dark:text-[#FF7F6B]">
+                        <span className="text-[11px] font-semibold text-[#6B1F2E] dark:text-[#FF7F6B] whitespace-nowrap">
                           {(b.price || b.estimatedPrice || 300000).toLocaleString("vi-VN")}₫
                         </span>
                         {b.emergencyResolution === "pa1_reassigned" && (
-                          <span className="text-[9px] font-bold px-1.5 py-0.2 rounded-full bg-emerald-500/12 text-emerald-700 dark:text-emerald-400">
+                          <span className="text-[9px] font-bold px-1.5 py-0.2 rounded-full bg-emerald-500/12 text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
                             PA1 -15%
                           </span>
                         )}
                         {itemCount > 1 && (
-                          <span className="text-[9px] font-bold px-1.5 py-0.2 rounded-full bg-indigo-500/12 text-indigo-600 dark:text-indigo-300">
-                            {itemCount} dịch vụ
+                          <span className="text-[9px] font-bold px-1.5 py-0.2 rounded-full bg-indigo-500/12 text-indigo-600 dark:text-indigo-300 whitespace-nowrap">
+                            {itemCount} DV
                           </span>
                         )}
                       </div>
                     </TableCell>
 
-                    <TableCell className="py-3.5 px-1.5 text-zinc-500 font-medium">
+                    <TableCell className="py-3 px-1 text-zinc-500 font-medium">
                       <div
-                        className="max-w-[125px] truncate text-zinc-700 dark:text-foreground/85"
-                        title={b.staffName || b.doctorName || "BS. Lê Huy Hoàng"}
+                        className="max-w-[110px] truncate text-zinc-700 dark:text-foreground/85"
+                        title={b.staffName || b.doctorName || "BS. Nguyễn Văn Tuấn Anh"}
                       >
-                        {b.staffName || b.doctorName || "BS. Lê Huy Hoàng"}
+                        {b.staffName || b.doctorName || "BS. Nguyễn Văn Tuấn Anh"}
                       </div>
                       {b.isPreferredStaff &&
                         b.emergencyResolution !== "pa1_reassigned" && (
-                          <span className="mt-0.5 inline-flex items-center gap-0.5 text-[9px] font-bold px-1.5 py-0.2 rounded-full bg-[#6B1F2E]/10 dark:bg-[#FF7F6B]/15 text-[#6B1F2E] dark:text-[#FF7F6B]">
+                          <span className="mt-0.5 inline-flex items-center gap-0.5 text-[9px] font-bold px-1.5 py-0.2 rounded-full bg-[#6B1F2E]/10 dark:bg-[#FF7F6B]/15 text-[#6B1F2E] dark:text-[#FF7F6B] whitespace-nowrap">
                             <Star className="w-2.5 h-2.5 fill-current" />
                             +10% Đích danh
                           </span>
                         )}
                     </TableCell>
 
-                    <TableCell className="py-3.5 px-1.5 whitespace-nowrap">
-                      <div className="font-bold text-zinc-900 dark:text-foreground">
+                    <TableCell className="py-3 px-1 whitespace-nowrap">
+                      <div className="font-bold text-zinc-900 dark:text-foreground text-[11.5px]">
                         {b.timeSlot || b.startTime || "09:00"}
                       </div>
-                      <div className="text-[11px] text-zinc-400">
+                      <div className="text-[10.5px] text-zinc-400">
                         {formatDateDdMmYyyy(b.date)}
                       </div>
                     </TableCell>
 
-                    <TableCell className="py-3.5 px-1.5 text-center">
+                    <TableCell className="py-3 px-1 text-center">
                       <span
                         className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap ${badgeClass}`}
                       >
@@ -285,39 +291,39 @@ export function BookingsTable({
                       </span>
                     </TableCell>
 
-                    <TableCell className="py-3.5 px-1.5 text-center">
+                    <TableCell className="py-3 px-1 text-center">
                       <div className="flex flex-col items-center gap-1">
                         <span
-                          className={`inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold border whitespace-nowrap ${badgeClasses}`}
+                          className={`inline-block px-2 py-0.5 rounded-full text-[10.5px] font-bold border whitespace-nowrap ${badgeClasses}`}
                         >
                           {status}
                         </span>
 
                         {/* Đếm ngược 10 phút Giữ chỗ Online (BR-BKG-08) */}
                         {holdCountdown?.isHold && !holdCountdown.isExpired && (
-                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300 font-mono text-[10px] font-bold whitespace-nowrap">
-                            <Timer className="w-3 h-3 shrink-0" />
+                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300 font-mono text-[9.5px] font-bold whitespace-nowrap">
+                            <Timer className="w-2.5 h-2.5 shrink-0" />
                             {holdCountdown.formattedMmSs}
                           </span>
                         )}
 
                         {/* Cảnh báo Ân hạn 15 phút & Quá 15p chưa Check-in */}
                         {graceState?.state === "grace" && (
-                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-bold whitespace-nowrap">
-                            <Clock className="w-3 h-3 shrink-0" />
-                            Ân hạn còn {graceState.graceRemainingMinutes}p
+                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[9.5px] font-bold whitespace-nowrap">
+                            <Clock className="w-2.5 h-2.5 shrink-0" />
+                            Ân hạn {graceState.graceRemainingMinutes}p
                           </span>
                         )}
                         {graceState?.state === "overdue_15m" && (
-                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-rose-600/15 text-rose-600 dark:text-rose-400 border border-rose-500/30 text-[10px] font-bold whitespace-nowrap">
-                            <AlertTriangle className="w-3 h-3 shrink-0" />
-                            Quá 15p chưa Check-in
+                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-rose-600/15 text-rose-600 dark:text-rose-400 border border-rose-500/30 text-[9.5px] font-bold whitespace-nowrap">
+                            <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
+                            Quá 15p Check-in
                           </span>
                         )}
                       </div>
                     </TableCell>
 
-                    <TableCell className="py-3.5 px-1.5 text-right">
+                    <TableCell className="py-3 px-1 text-right">
                       <button
                         type="button"
                         onClick={(e) => {

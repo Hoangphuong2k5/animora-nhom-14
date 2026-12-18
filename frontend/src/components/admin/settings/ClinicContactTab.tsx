@@ -12,15 +12,15 @@ import {
   User,
 } from "lucide-react";
 import { toast } from "sonner";
+import { batchUpdateAdminSettingsApi } from "@/services/animora/adminApi";
 import {
-  appendSystemSettingsAuditLog,
+  SYSTEM_SETTINGS_SYNC_EVENT,
   formatDerivedOpeningHoursVi,
   formatVietnamHotlineDisplay,
-  saveLiveSystemSettings,
   validateClinicContactSettings,
   type ClinicContactSettings,
   type SystemSettingsSnapshot,
-} from "@/utils/systemSettingsPolicy";
+} from "@/policies/systemSettingsPolicy";
 
 interface ClinicContactTabProps {
   settings: SystemSettingsSnapshot;
@@ -46,6 +46,7 @@ export function ClinicContactTab({
   }));
   const [reason, setReason] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState(false);
 
   const fieldRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const reasonRef = useRef<HTMLInputElement | null>(null);
@@ -79,8 +80,9 @@ export function ClinicContactTab({
     }
   };
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
     if (!hasChanges) {
       toast.info("Thông tin phòng khám & liên hệ chưa có thay đổi.");
       return;
@@ -116,30 +118,83 @@ export function ClinicContactTab({
       return;
     }
 
-    const nowIso = new Date().toISOString();
-    const nextSnapshot = saveLiveSystemSettings({
-      ...settings,
-      clinic: normalized,
-      updatedAt: nowIso,
-      updatedBy: actorName,
-    });
+    setSaving(true);
+    try {
+      const prev = settings.clinic;
+      const changedItems: Array<{
+        settingKey: string;
+        settingValue: string;
+        description: string;
+      }> = [];
 
-    appendSystemSettingsAuditLog({
-      group: "clinic_contact",
-      actionLabel: "Cập nhật thông tin Phòng khám & Liên hệ hiển thị Website",
-      actorName,
-      targetKey: "clinic.contact_profile",
-      beforeState: `${settings.clinic.hotline} · ${settings.clinic.supportEmail} · ${settings.clinic.clinicAddress}`,
-      afterState: `${normalized.hotline} · ${normalized.supportEmail} · ${normalized.clinicAddress}`,
-      reason: cleanReason,
-      createdAt: nowIso,
-    });
+      if (normalized.clinicName !== prev.clinicName.trim()) {
+        changedItems.push({
+          settingKey: "clinic.name",
+          settingValue: normalized.clinicName,
+          description: "Tên trung tâm / phòng khám hiển thị toàn Website",
+        });
+      }
+      if (normalized.contactPersonName !== prev.contactPersonName.trim()) {
+        changedItems.push({
+          settingKey: "clinic.contact_person",
+          settingValue: normalized.contactPersonName,
+          description: "Người phụ trách CSKH phòng khám",
+        });
+      }
+      if (normalized.hotline !== formatVietnamHotlineDisplay(prev.hotline)) {
+        changedItems.push({
+          settingKey: "clinic.hotline",
+          settingValue: normalized.hotline,
+          description: "Đường dây nóng CSKH phòng khám (10 số VN)",
+        });
+      }
+      if (normalized.supportEmail.toLowerCase() !== prev.supportEmail.trim().toLowerCase()) {
+        changedItems.push({
+          settingKey: "clinic.support_email",
+          settingValue: normalized.supportEmail,
+          description: "Email hỗ trợ khách hàng chính thức",
+        });
+      }
+      if (normalized.clinicAddress !== prev.clinicAddress.trim()) {
+        changedItems.push({
+          settingKey: "clinic.address",
+          settingValue: normalized.clinicAddress,
+          description: "Địa chỉ cơ sở phòng khám chính",
+        });
+      }
 
-    setDraft(normalized);
-    setReason("");
-    setErrors({});
-    onSaved(nextSnapshot);
-    toast.success("Đã cập nhật & đồng bộ thông tin phòng khám ra toàn Website và chứng từ in!");
+      if (changedItems.length === 0) {
+        toast.info("Thông tin phòng khám & liên hệ chưa có thay đổi.");
+        return;
+      }
+
+      await batchUpdateAdminSettingsApi({
+        items: changedItems,
+        reason: cleanReason,
+      });
+
+      const nowIso = new Date().toISOString();
+      const nextSnapshot: SystemSettingsSnapshot = {
+        ...settings,
+        clinic: normalized,
+        updatedAt: nowIso,
+        updatedBy: actorName,
+      };
+      window.dispatchEvent(new Event(SYSTEM_SETTINGS_SYNC_EVENT));
+      setDraft(normalized);
+      setReason("");
+      setErrors({});
+      onSaved(nextSnapshot);
+      toast.success("Đã lưu thông tin phòng khám & đồng bộ toàn Website!");
+    } catch (err) {
+      toast.error(
+        err instanceof Error
+          ? err.message
+          : "Không thể cập nhật thông tin phòng khám lên máy chủ."
+      );
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (

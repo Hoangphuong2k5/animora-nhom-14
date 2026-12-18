@@ -53,6 +53,27 @@ export class CareStaffController {
     }
   };
 
+  completeCareTask = async (req, res, next) => {
+    try {
+      const { id } = req.params;
+      const { petConditionNote, idempotencyKey, appointmentItemIds } = req.body || {};
+      const data = await this.service.completeCareTask({
+        appointmentItemId: Number(id),
+        appointmentItemIds,
+        petConditionNote,
+        careStaffUserId: req.user.id,
+        idempotencyKey,
+      });
+      res.status(StatusCodes.OK).json({
+        success: true,
+        message: data.message,
+        data,
+      });
+    } catch (err) {
+      next(err);
+    }
+  };
+
   updateStaffNotes = async (req, res, next) => {
     try {
       const { id } = req.params;
@@ -74,11 +95,13 @@ export class CareStaffController {
 
   requestLeave = async (req, res, next) => {
     try {
-      const { leaveDate, reason } = req.body;
+      const { leaveDate, reason, leaveType, leaveReasonGroup } = req.body;
       const data = await this.service.requestCareStaffLeave({
         careStaffUserId: req.user.id,
         leaveDate,
         reason,
+        leaveType,
+        leaveReasonGroup,
       });
       res.status(StatusCodes.CREATED).json({
         success: true,

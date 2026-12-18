@@ -13,6 +13,7 @@ import {
   MIN_PASSWORD_LENGTH,
 } from "./profileUtils";
 import { toast } from "sonner";
+import { changePasswordUser } from "@/services/animora/authApi";
 
 interface PasswordSecurityFormProps {
   email: string;
@@ -96,7 +97,7 @@ export function PasswordSecurityForm({
     confirmPass.length >= MIN_PASSWORD_LENGTH &&
     confirmPass === newPass;
 
-  const handleChangePassword = (e: React.FormEvent) => {
+  const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
     setPassTouched({ current: true, new: true, confirm: true });
 
@@ -110,41 +111,28 @@ export function PasswordSecurityForm({
     }
 
     try {
-      const storageKey = "animora_expert_passwords_v1";
-      const raw = window.localStorage.getItem(storageKey);
-      const map: Record<string, string> = raw ? JSON.parse(raw) : {};
-      const expectedDefault = email.startsWith("vet")
-        ? "vet123"
-        : "spa123";
-      const expectedCurrent = map[email] ?? expectedDefault;
-
-      if (currentPass !== expectedCurrent) {
-        toast.error(
-          lang === "en"
-            ? "Current password is incorrect."
-            : "Mật khẩu hiện tại không chính xác."
-        );
-        return;
-      }
-
-      map[email] = newPass;
-      window.localStorage.setItem(storageKey, JSON.stringify(map));
-    } catch {
-      // ignore storage errors
+      await changePasswordUser(currentPass, newPass, confirmPass);
+      toast.success(
+        lang === "en"
+          ? "Password updated successfully!"
+          : "Đã cập nhật mật khẩu thành công!"
+      );
+      setCurrentPass("");
+      setNewPass("");
+      setConfirmPass("");
+      setShowCurrentPass(false);
+      setShowNewPass(false);
+      setShowConfirmPass(false);
+      setPassTouched({});
+    } catch (err) {
+      toast.error(
+        err instanceof Error
+          ? err.message
+          : lang === "en"
+            ? "Unable to update password."
+            : "Không thể cập nhật mật khẩu. Vui lòng kiểm tra lại mật khẩu hiện tại."
+      );
     }
-
-    toast.success(
-      lang === "en"
-        ? "Password updated successfully!"
-        : "Đã cập nhật mật khẩu thành công!"
-    );
-    setCurrentPass("");
-    setNewPass("");
-    setConfirmPass("");
-    setShowCurrentPass(false);
-    setShowNewPass(false);
-    setShowConfirmPass(false);
-    setPassTouched({});
   };
 
   return (

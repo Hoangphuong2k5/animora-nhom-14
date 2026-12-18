@@ -10,36 +10,45 @@ import {
   Vaccination,
 } from '@/types';
 import {
-  SERVICES_DATA,
   ServiceEntity,
   resolveServicePaymentTiming,
 } from '@/data/servicesData';
-import { useSyncedActiveServices } from './useSyncedActiveServices';
-import { getDoctorsWithLiveRatings } from '@/data/doctorsDirectory';
+import { usePublicServicesCatalog } from './useSyncedActiveServices';
 import { getActivePets } from '@/data/petProfilesData';
 import {
   computeWizardMultiServicePlan,
   evaluateWizardCustomerViolation,
 } from './bookingWizardPricing';
-import { buildLocalWizardBooking } from './bookingWizardSubmit';
-import { buildPetProfileFromBookingDraft } from './bookingNewPetProvisioner';
-import { getScopedBookingDraftStorageKey } from '@/utils/petOwnerScope';
-import { validateCouponCode } from '@/utils/cartLogic';
-import { recordVoucherUsageInStorage } from '@/utils/voucherSync';
+import { getScopedBookingDraftStorageKey } from '@/policies/petOwnerScope';
+import { canUseVoucherRole } from '@/sync/voucherSync';
+import { validateVoucherApi } from '@/services/animora/orderApi';
+import {
+  fetchPublicDoctors,
+  type LiveDoctorDirectoryItem,
+} from '@/services/animora/doctorApi';
+import {
+  createCounterBookingApi,
+  createWalkInCustomerApi,
+  lookupCustomerByPhoneApi,
+  quickCreatePetApi,
+} from '@/services/animora/receptionistApi';
 import {
   createBookingApi,
   fetchBackendMyPetsForLookup,
   fetchBackendServicesForLookup,
   fetchBookingAvailabilityApi,
+  fetchBookingDetailApi,
   mapBackendBookingToFrontend,
+  type BackendBookingDTO,
 } from '@/services/animora/bookingApi';
-import { createVnpayPaymentUrlApi } from '@/services/animora/paymentApi';
-import { ApiClientError, isBusinessConflictOrValidationError } from '@/services/animora/apiClient';
+import { createPetApi, mapBackendPetToPet, mapSpeciesViToCode } from '@/services/animora/petApi';
+import { createPayosPaymentLinkApi } from '@/services/animora/paymentApi';
+import { isBusinessConflictOrValidationError } from '@/services/animora/apiClient';
 import {
   TIME_SLOT_CONFIG,
-  mapPetSpeciesToBookingPetType,
   mapWeightStringToRangeId,
   resolveServiceBySlugOrName,
+  resolveServiceSlugQuery,
   formatEstimatedPriceText,
   getSafeNow,
   getTodayLocalIso,
@@ -50,17 +59,15 @@ import {
   getTimeSlotsForDate,
   findNextAvailableDate,
   cleanBookingPhoneDigits,
-  formatBookingPhoneOnBlur,
   validateBookingPhoneDigits,
-  validateBookingEmail,
   validateBookingFullName,
   validateBookingPetName,
   validateBookingPetType,
   resolveSavedPetProfileDetails,
-  saveNewPetProfileToStorage,
 } from '@/data/serviceBookingData';
 
-const LAST_BOOKING_STORAGE_KEY = 'animora_last_service_booking_v1';
+const QUICK_BOOKING_PREFILL_KEY = 'animora_quick_booking_prefill_v1';
+const GUEST_BOOKING_DRAFT_KEY = 'animora_guest_booking_draft_v1';
 
 export interface ServiceBookingDraft {
   serviceSlug: string;
@@ -132,7 +139,70 @@ interface UseServiceBookingWizardParams {
   onAddBooking: (booking: Booking) => void;
   onAddPet?: (newPet: Pet, newVaccinations: Vaccination[]) => void;
   onNavigateBookingUrl: (path: string) => void;
+  onShowToast?: (text: string) => void;
+  onRequireLoginForConfirm?: (
+    targetUrl: string,
+    serviceSlug: string,
+    serviceName: string,
+    serviceNameEn: string
+  ) => void;
   counterContext?: CounterBookingContext;
+}
+
+function applyDefaultActivePetSelection(
+  draft: ServiceBookingDraft,
+  pets: Pet[],
+  lang: Language,
+  currentUser: UserAccount | null
+): ServiceBookingDraft {
+  const activePetsList = getActivePets(pets);
+  if (activePetsList.length === 0) return draft;
+
+  const currentMatched = activePetsList.find(
+    (p) => p.id === draft.selectedSavedPetId
+  );
+  if (currentMatched) {
+    const details = resolveSavedPetProfileDetails(currentMatched, lang, currentUser);
+    return {
+      ...draft,
+      petType: details.petType,
+      petBreed: draft.petBreed || details.breed,
+      petAge: draft.petAge || details.age,
+      petWeight: draft.petWeight || details.weight,
+      petAllergies: draft.petAllergies || details.allergies,
+      note: draft.note || details.note,
+    };
+  }
+
+  const normalizedDraftPetName = draft.petName.trim().toLowerCase();
+  const matchedByName =
+    draft.selectedSavedPetId === 'new' && normalizedDraftPetName
+      ? activePetsList.find(
+          (p) => p.name.trim().toLowerCase() === normalizedDraftPetName
+        )
+      : undefined;
+
+  const targetPet =
+    matchedByName ??
+    (draft.selectedSavedPetId !== 'new' || !normalizedDraftPetName
+      ? activePetsList[0]
+      : undefined);
+
+  if (!targetPet) return draft;
+
+  const details = resolveSavedPetProfileDetails(targetPet, lang, currentUser);
+  return {
+    ...draft,
+    selectedSavedPetId: targetPet.id,
+    petType: details.petType,
+    weightRange: mapWeightStringToRangeId(targetPet.weight),
+    petName: targetPet.name,
+    petBreed: details.breed,
+    petAge: details.age,
+    petWeight: details.weight,
+    petAllergies: details.allergies,
+    note: details.note,
+  };
 }
 
 function buildDefaultDraft(
@@ -199,9 +269,12 @@ export function useServiceBookingWizard({
   onAddBooking,
   onAddPet,
   onNavigateBookingUrl,
+  onShowToast,
+  onRequireLoginForConfirm,
   counterContext,
 }: UseServiceBookingWizardParams) {
   const isVi = lang === 'vi';
+  const { services: activeServices } = usePublicServicesCatalog();
   const [referenceNow, setReferenceNow] = useState<Date>(() => getSafeNow());
   const todayIso = useMemo(() => getTodayLocalIso(referenceNow), [referenceNow]);
   const defaultDateIso = useMemo(() => addDaysToIso(todayIso, 1), [todayIso]);
@@ -210,16 +283,16 @@ export function useServiceBookingWizard({
     [todayIso]
   );
 
-  const resolvedInitialService = useMemo(
-    () => resolveServiceBySlugOrName(initialServiceSlug),
-    [initialServiceSlug]
+  const resolvedInitialServiceSlug = useMemo(
+    () => resolveServiceSlugQuery(initialServiceSlug, activeServices),
+    [initialServiceSlug, activeServices]
   );
 
   const [draftRestored, setDraftRestored] = useState(false);
   const [isClientSuccessPath, setIsClientSuccessPath] = useState(false);
   const [formState, setFormState] = useState<ServiceBookingDraft>(() =>
     buildDefaultDraft(
-      resolvedInitialService.slug,
+      resolvedInitialServiceSlug,
       defaultDateIso,
       currentUser,
       pets,
@@ -241,6 +314,25 @@ export function useServiceBookingWizard({
   const [apiBusySlots, setApiBusySlots] = useState<
     Array<{ start_at: string; end_at: string; source: string }>
   >([]);
+  const [leaveBlockedStaffIds, setLeaveBlockedStaffIds] = useState<number[]>([]);
+  const [blockedShifts, setBlockedShifts] = useState<
+    Array<{ staffId: number; startTime: string; endTime: string }>
+  >([]);
+  const [liveDoctors, setLiveDoctors] = useState<LiveDoctorDirectoryItem[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchPublicDoctors()
+      .then((rows) => {
+        if (!cancelled) setLiveDoctors(rows);
+      })
+      .catch(() => {
+        if (!cancelled) setLiveDoctors([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const draftStorageKey = getScopedBookingDraftStorageKey(currentUser);
   const loadedDraftKeyRef = useRef<string | null>(null);
@@ -265,47 +357,60 @@ export function useServiceBookingWizard({
         window.location.pathname.replace(/\/+$/, '') === '/dat-lich/thanh-cong'
       );
 
-      try {
-        const saved = localStorage.getItem(LAST_BOOKING_STORAGE_KEY);
-        if (saved) {
-          setConfirmedBooking(JSON.parse(saved) as Booking);
-        }
-      } catch {
-        // ignore storage errors
-      }
-
       if (!isSuccessRoute) {
         try {
-          const raw = localStorage.getItem(draftStorageKey);
+          const params = new URLSearchParams(window.location.search);
+          const isResumeConfirm = params.get('resume_confirm') === '1';
+          const rawGuest =
+            currentUser && !counterContext?.isCounterChannel
+              ? localStorage.getItem(GUEST_BOOKING_DRAFT_KEY)
+              : null;
+          const raw =
+            (isResumeConfirm && rawGuest) ||
+            (currentUser && rawGuest) ||
+            localStorage.getItem(draftStorageKey);
           if (raw) {
             const parsed = JSON.parse(raw) as Partial<ServiceBookingDraft>;
+            if (rawGuest && currentUser) {
+              localStorage.removeItem(GUEST_BOOKING_DRAFT_KEY);
+            }
             if (
               parsed &&
               (parsed.petName || parsed.phoneDigits || parsed.fullName || parsed.note)
             ) {
               setDraftRestored(true);
             }
-            const params = new URLSearchParams(window.location.search);
             const urlServiceParam = params.get('service');
             const realTodayIso = getTodayLocalIso(realNow);
             const validDraftDate =
               parsed.date && parsed.date >= realTodayIso
                 ? parsed.date
                 : realDefaultDate;
-            setFormState((prev) => ({
-              ...prev,
-              ...parsed,
-              date: validDraftDate,
-              serviceSlug: urlServiceParam
-                ? resolveServiceBySlugOrName(urlServiceParam).slug
-                : parsed.serviceSlug || prev.serviceSlug,
-              phoneDigits: cleanBookingPhoneDigits(
-                parsed.phoneDigits || prev.phoneDigits
-              ),
-              fullName: parsed.fullName || prev.fullName,
-              email: parsed.email || prev.email,
-              step: parsed.step === 2 || parsed.step === 3 ? parsed.step : 1,
-            }));
+            setFormState((prev) =>
+              applyDefaultActivePetSelection(
+                {
+                  ...prev,
+                  ...parsed,
+                  date: validDraftDate,
+                  serviceSlug: urlServiceParam
+                    ? resolveServiceSlugQuery(urlServiceParam, activeServices)
+                    : parsed.serviceSlug || prev.serviceSlug,
+                  phoneDigits: cleanBookingPhoneDigits(
+                    parsed.phoneDigits || currentUser?.phone || prev.phoneDigits
+                  ),
+                  fullName: parsed.fullName || currentUser?.fullName || prev.fullName,
+                  email: parsed.email || currentUser?.email || prev.email,
+                  step: isResumeConfirm
+                    ? 3
+                    : parsed.step === 2 || parsed.step === 3
+                      ? parsed.step
+                      : 1,
+                },
+                pets,
+                lang,
+                currentUser
+              )
+            );
             return;
           }
         } catch {
@@ -316,7 +421,7 @@ export function useServiceBookingWizard({
       setDraftRestored(false);
       setFormState(
         buildDefaultDraft(
-          resolvedInitialService.slug,
+          resolvedInitialServiceSlug,
           realDefaultDate,
           currentUser,
           pets,
@@ -329,6 +434,40 @@ export function useServiceBookingWizard({
     };
   }, [isSuccessRoute, draftStorageKey]);
 
+  // Hydrate confirmed booking from URL ?code= / ?id= or live bookings when viewing /dat-lich/thanh-cong
+  useEffect(() => {
+    if (!isSuccessRoute && !isClientSuccessPath) return;
+    if (confirmedBooking || typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const targetId = params.get('id')?.trim();
+    const targetCode = params.get('code')?.trim();
+    if (!targetId && !targetCode) return;
+
+    const fromBookings = bookings.find(
+      (b) =>
+        (targetId && String(b.id) === targetId) ||
+        (targetCode && b.code?.toLowerCase() === targetCode.toLowerCase())
+    );
+    if (fromBookings) {
+      queueMicrotask(() => setConfirmedBooking(fromBookings));
+      return;
+    }
+
+    let cancelled = false;
+    const lookupKey = targetId || targetCode;
+    if (!lookupKey) return;
+    void fetchBookingDetailApi(lookupKey)
+      .then((dto) => {
+        if (!cancelled && dto) {
+          setConfirmedBooking(mapBackendBookingToFrontend(dto));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isSuccessRoute, isClientSuccessPath, confirmedBooking, bookings]);
+
   // Sync URL ?service={slug}&pet={pet}
   useEffect(() => {
     let cancelled = false;
@@ -337,18 +476,51 @@ export function useServiceBookingWizard({
       const params = new URLSearchParams(window.location.search);
       const serviceParam = params.get('service');
       const petParam = params.get('pet');
+      const dateParam = params.get('date');
+
+      let quickPrefill: Partial<ServiceBookingDraft> | null = null;
+      try {
+        const rawQuick = sessionStorage.getItem(QUICK_BOOKING_PREFILL_KEY);
+        if (rawQuick) {
+          quickPrefill = JSON.parse(rawQuick) as Partial<ServiceBookingDraft>;
+          sessionStorage.removeItem(QUICK_BOOKING_PREFILL_KEY);
+        }
+      } catch {
+        // ignore storage errors
+      }
 
       setFormState((prev) => {
         let next = { ...prev };
+        if (quickPrefill) {
+          if (quickPrefill.serviceSlug) {
+            next.serviceSlug = resolveServiceSlugQuery(quickPrefill.serviceSlug, activeServices);
+          }
+          if (quickPrefill.date && quickPrefill.date >= todayIso) {
+            next.date = quickPrefill.date;
+          }
+          if (quickPrefill.petType) {
+            next.petType = quickPrefill.petType;
+          }
+          if (quickPrefill.fullName) {
+            next.fullName = quickPrefill.fullName;
+          }
+          if (quickPrefill.phoneDigits) {
+            next.phoneDigits = cleanBookingPhoneDigits(quickPrefill.phoneDigits);
+          }
+        }
         if (serviceParam) {
-          next.serviceSlug = resolveServiceBySlugOrName(serviceParam).slug;
+          next.serviceSlug = resolveServiceSlugQuery(serviceParam, activeServices);
         } else if (initialServiceSlug) {
-          next.serviceSlug = resolveServiceBySlugOrName(initialServiceSlug).slug;
+          next.serviceSlug = resolveServiceSlugQuery(initialServiceSlug, activeServices);
+        }
+        if (dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam) && dateParam >= todayIso) {
+          next.date = dateParam;
         }
 
         if (petParam && petParam.trim()) {
           const cleanPet = petParam.trim().toLowerCase();
-          const matchedSavedPet = pets.find(
+          const activePetsList = getActivePets(pets);
+          const matchedSavedPet = activePetsList.find(
             (p) =>
               p.name.trim().toLowerCase() === cleanPet ||
               p.id.trim().toLowerCase() === cleanPet
@@ -374,42 +546,32 @@ export function useServiceBookingWizard({
               petName: petParam.trim(),
             };
           }
-        } else if (pets.length > 0) {
-          const currentMatched = pets.find(
-            (p) => p.id === next.selectedSavedPetId
+        } else {
+          // Ensure first active pet (or name-matched draft pet) is active once pets load,
+          // without wiping selectedSavedPetId to 'new' while pets are still empty/hydrating.
+          next = applyDefaultActivePetSelection(next, pets, lang, currentUser);
+        }
+
+        const doctorParam = params.get('doctor');
+        if (doctorParam && doctorParam.trim()) {
+          const cleanDoc = doctorParam.trim();
+          const matchedDoc = liveDoctors.find(
+            (d) => String(d.id) === cleanDoc || d.id === cleanDoc
           );
-          if (!currentMatched && next.selectedSavedPetId === 'new' && !next.petName) {
-            const firstPet = pets[0];
-            const details = resolveSavedPetProfileDetails(firstPet, lang, currentUser);
+          if (matchedDoc) {
             next = {
               ...next,
-              selectedSavedPetId: firstPet.id,
-              petType: details.petType,
-              weightRange: mapWeightStringToRangeId(firstPet.weight),
-              petName: firstPet.name,
-              petBreed: details.breed,
-              petAge: details.age,
-              petWeight: details.weight,
-              petAllergies: details.allergies,
-              note: details.note,
+              doctorId: matchedDoc.id,
+              doctorName: matchedDoc.name,
+              isPreferredStaff: true,
             };
-          } else if (currentMatched) {
-            const details = resolveSavedPetProfileDetails(currentMatched, lang, currentUser);
+          } else {
             next = {
               ...next,
-              petType: details.petType,
-              petBreed: next.petBreed || details.breed,
-              petAge: next.petAge || details.age,
-              petWeight: next.petWeight || details.weight,
-              petAllergies: next.petAllergies || details.allergies,
-              note: next.note || details.note,
+              doctorId: cleanDoc,
+              isPreferredStaff: true,
             };
           }
-        } else if (pets.length === 0 && next.selectedSavedPetId !== 'new') {
-          next = {
-            ...next,
-            selectedSavedPetId: 'new',
-          };
         }
 
         return next;
@@ -418,7 +580,7 @@ export function useServiceBookingWizard({
     return () => {
       cancelled = true;
     };
-  }, [initialServiceSlug, pets, lang]);
+  }, [initialServiceSlug, pets, lang, liveDoctors, activeServices]);
 
   // Prefill logged-in user details if fields are empty (or sync target customer in counter mode)
   useEffect(() => {
@@ -497,20 +659,47 @@ export function useServiceBookingWizard({
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
   }, [hasUnsavedChanges, isSuccessRoute]);
 
-  const activeServices = useSyncedActiveServices();
+  const emptyServicePlaceholder: ServiceEntity = useMemo(
+    () => ({
+      id: 'checkup',
+      slug: '',
+      name: { vi: 'Đang tải dịch vụ...', en: 'Loading service...' },
+      category: 'vet',
+      categoryLabel: { vi: 'Thú y', en: 'Veterinary' },
+      icon: 'checkup',
+      shortDescription: { vi: '', en: '' },
+      description: { vi: [], en: [] },
+      duration: { vi: '45 phút', en: '45 mins' },
+      durationMinutes: 45,
+      priceFrom: 0,
+      dependsOnWeight: false,
+      defaultPaymentTiming: 'postpaid',
+      minAdvanceHours: 3,
+      suitablePets: { vi: 'Chó, Mèo, Thỏ, Chuột', en: 'Dog, Cat, Rabbit, Rodent' },
+      included: { vi: [], en: [] },
+      steps: [],
+      priceTable: [],
+      tips: { vi: [], en: [] },
+      faq: [],
+    }),
+    []
+  );
 
   const selectedService: ServiceEntity = useMemo(
     () =>
       activeServices.find((s) => s.slug === formState.serviceSlug) ||
       activeServices[0] ||
-      SERVICES_DATA[0],
-    [activeServices, formState.serviceSlug]
+      emptyServicePlaceholder,
+    [activeServices, emptyServicePlaceholder, formState.serviceSlug]
   );
 
-  const topDoctorForService = useMemo(
-    () => getDoctorsWithLiveRatings(bookings, selectedService.category)[0],
-    [bookings, selectedService.category]
-  );
+  const topDoctorForService = useMemo(() => {
+    const isSpa = selectedService.category === 'spa';
+    const matching = liveDoctors
+      .filter((d) => (isSpa ? d.staffRole === 'care_staff' : d.staffRole === 'vet'))
+      .sort((a, b) => b.rating - a.rating || b.reviewCount - a.reviewCount);
+    return matching[0];
+  }, [liveDoctors, selectedService.category]);
 
   const effectiveDoctorId = formState.isPreferredStaff
     ? formState.doctorId
@@ -557,6 +746,22 @@ export function useServiceBookingWizard({
     return (selectedService.durationMinutes || 45) + extraMins;
   }, [activeServices, extraServiceSlugs, selectedService.durationMinutes]);
 
+  const selectedBackendServiceIds = useMemo(() => {
+    const slugs = [selectedService.slug, ...extraServiceSlugs];
+    return slugs
+      .map((slug) => {
+        const directMatch = activeServices.find((s) => s.slug === slug);
+        if (directMatch) return Number(directMatch.serviceId);
+        const srvObj = resolveServiceBySlugOrName(slug, activeServices);
+        const matched = activeServices.find(
+          (s) => s.name.vi.trim().toLowerCase() === srvObj.name.vi.trim().toLowerCase()
+        );
+        return matched ? Number(matched.serviceId) : null;
+      })
+      .filter((id): id is number => Boolean(id && Number.isInteger(id) && id > 0));
+  }, [selectedService.slug, extraServiceSlugs, activeServices]);
+  const selectedBackendServiceIdsKey = selectedBackendServiceIds.join(',');
+
   useEffect(() => {
     let cancelled = false;
     if (!formState.date) return;
@@ -566,19 +771,36 @@ export function useServiceBookingWizard({
       date: formState.date,
       petId: Number.isInteger(numericPetId) && numericPetId > 0 ? numericPetId : undefined,
       expertId: Number.isInteger(numericExpertId) && numericExpertId > 0 ? numericExpertId : undefined,
+      serviceIds: selectedBackendServiceIds,
     })
       .then((res) => {
-        if (!cancelled && Array.isArray(res?.busy_slots)) {
-          setApiBusySlots(res.busy_slots);
-        }
+        if (cancelled) return;
+        setApiBusySlots(Array.isArray(res?.busy_slots) ? res.busy_slots : []);
+        setLeaveBlockedStaffIds(
+          Array.isArray(res?.leave_blocked_staff_ids) ? res.leave_blocked_staff_ids : []
+        );
+        setBlockedShifts(
+          Array.isArray(res?.staff_locked_shifts)
+            ? res.staff_locked_shifts.map((s) => ({
+                staffId: Number(s.staff_user_id),
+                startTime: s.start_time,
+                endTime: s.end_time,
+              }))
+            : []
+        );
       })
       .catch(() => {
-        if (!cancelled) setApiBusySlots([]);
+        if (!cancelled) {
+          setApiBusySlots([]);
+          setLeaveBlockedStaffIds([]);
+          setBlockedShifts([]);
+        }
       });
     return () => {
       cancelled = true;
     };
-  }, [formState.date, formState.selectedSavedPetId, effectiveDoctorId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [formState.date, formState.selectedSavedPetId, effectiveDoctorId, selectedBackendServiceIdsKey]);
 
   const slotAvailabilityContext = useMemo(
     () => ({
@@ -671,31 +893,60 @@ export function useServiceBookingWizard({
     effectiveIsPostpaidLocked,
   ]);
 
+  const activePets = useMemo(() => getActivePets(pets), [pets]);
+  const selectedSavedPet = useMemo(
+    () =>
+      activePets.find((p) => p.id === effectiveFormState.selectedSavedPetId) ??
+      null,
+    [activePets, effectiveFormState.selectedSavedPetId]
+  );
+  const resolvedPetSpecies =
+    selectedSavedPet?.species || effectiveFormState.petType;
+
+  const parsedPetWeightKg = useMemo(() => {
+    const rawWeight =
+      effectiveFormState.petWeight || selectedSavedPet?.weight || '';
+    const m = String(rawWeight)
+      .replace(',', '.')
+      .match(/(\d+(\.\d+)?)/);
+    if (!m) return undefined;
+    const kg = parseFloat(m[1]);
+    return Number.isFinite(kg) && kg > 0 ? kg : undefined;
+  }, [effectiveFormState.petWeight, selectedSavedPet?.weight]);
+
   const multiServicePlan = useMemo(
     () =>
       computeWizardMultiServicePlan({
         primaryServiceSlug: selectedService.slug,
         extraServiceSlugs,
         activeServices,
-        petType: effectiveFormState.petType,
+        petType: resolvedPetSpecies,
         weightRange: effectiveFormState.weightRange,
+        petWeightKg: parsedPetWeightKg,
         dateIso: effectiveFormState.date,
         startTime: effectiveFormState.timeSlot,
         isPreferredStaff: Boolean(effectiveFormState.isPreferredStaff),
         preferredStaffId: effectiveFormState.doctorId || undefined,
         allBookings: bookings,
+        liveDoctors,
+        leaveBlockedStaffIds,
+        blockedShifts,
       }),
     [
       selectedService.slug,
       extraServiceSlugs,
       activeServices,
-      effectiveFormState.petType,
+      resolvedPetSpecies,
       effectiveFormState.weightRange,
+      parsedPetWeightKg,
       effectiveFormState.date,
       effectiveFormState.timeSlot,
       effectiveFormState.isPreferredStaff,
       effectiveFormState.doctorId,
       bookings,
+      liveDoctors,
+      leaveBlockedStaffIds,
+      blockedShifts,
     ]
   );
 
@@ -711,37 +962,70 @@ export function useServiceBookingWizard({
     });
   };
 
-  const voucherEval = useMemo(() => {
-    const rawCode = (effectiveFormState.voucherCode || '').trim().toUpperCase();
-    if (!rawCode || multiServicePlan.grandTotal <= 0) {
-      return { appliedVoucherCode: '', voucherDiscountAmount: 0 };
+  const [liveVoucherEval, setLiveVoucherEval] = useState<{
+    key: string;
+    appliedVoucherCode: string;
+    voucherDiscountAmount: number;
+  }>({ key: '', appliedVoucherCode: '', voucherDiscountAmount: 0 });
+
+  const normalizedDraftVoucher = (effectiveFormState.voucherCode || '').trim().toUpperCase();
+  const voucherEvalKey = `${normalizedDraftVoucher}|${multiServicePlan.grandTotal}|${customerPhoneForViolation || ''}|${counterContext?.isCounterChannel ? 'pos' : 'web'}`;
+
+  useEffect(() => {
+    if (!normalizedDraftVoucher || multiServicePlan.grandTotal <= 0) {
+      return;
     }
-    const res = validateCouponCode(rawCode, multiServicePlan.grandTotal, lang, {
-      currentUser,
-      customerPhone: customerPhoneForViolation,
-      onBehalfOfCustomer: Boolean(counterContext?.isCounterChannel),
-      scope: 'service',
-      todayIso,
-    });
-    if (!res.valid) {
-      return { appliedVoucherCode: '', voucherDiscountAmount: 0 };
+    const canValidate = Boolean(
+      counterContext?.isCounterChannel ||
+        (currentUser && canUseVoucherRole(currentUser, false))
+    );
+    if (!canValidate) {
+      return;
     }
-    return {
-      appliedVoucherCode: res.normalizedCode,
-      voucherDiscountAmount: res.discountAmount,
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await validateVoucherApi({
+          code: normalizedDraftVoucher,
+          subtotal: multiServicePlan.grandTotal,
+          scope: 'service',
+          customerPhone: customerPhoneForViolation || null,
+        });
+        if (cancelled) return;
+        setLiveVoucherEval({
+          key: voucherEvalKey,
+          appliedVoucherCode: res.voucher?.code || normalizedDraftVoucher,
+          voucherDiscountAmount: Number(res.discountAmount || 0),
+        });
+      } catch {
+        if (cancelled) return;
+        setLiveVoucherEval({
+          key: voucherEvalKey,
+          appliedVoucherCode: '',
+          voucherDiscountAmount: 0,
+        });
+      }
+    })();
+    return () => {
+      cancelled = true;
     };
   }, [
-    effectiveFormState.voucherCode,
+    normalizedDraftVoucher,
     multiServicePlan.grandTotal,
-    lang,
-    currentUser,
     customerPhoneForViolation,
     counterContext?.isCounterChannel,
-    todayIso,
+    currentUser,
+    voucherEvalKey,
   ]);
 
-  const appliedVoucherCode = voucherEval.appliedVoucherCode;
-  const voucherDiscountAmount = voucherEval.voucherDiscountAmount;
+  const appliedVoucherCode =
+    normalizedDraftVoucher && liveVoucherEval.key === voucherEvalKey
+      ? liveVoucherEval.appliedVoucherCode
+      : '';
+  const voucherDiscountAmount =
+    normalizedDraftVoucher && liveVoucherEval.key === voucherEvalKey
+      ? liveVoucherEval.voucherDiscountAmount
+      : 0;
   const finalEstimatedTotal = Math.max(
     0,
     multiServicePlan.grandTotal - voucherDiscountAmount
@@ -760,14 +1044,29 @@ export function useServiceBookingWizard({
         const nextService =
           activeServices.find((s) => s.slug === nextSlug) ||
           activeServices[0] ||
-          SERVICES_DATA[0];
-        const nextTopDoctor = getDoctorsWithLiveRatings(
-          bookings,
-          nextService.category
-        )[0];
+          emptyServicePlaceholder;
+        const nextIsSpa = nextService.category === 'spa';
+        const nextTopDoctor = liveDoctors
+          .filter((d) => (nextIsSpa ? d.staffRole === 'care_staff' : d.staffRole === 'vet'))
+          .sort((a, b) => b.rating - a.rating || b.reviewCount - a.reviewCount)[0];
+        const nextTopDoctorId = nextTopDoctor
+          ? String(nextTopDoctor.userId || nextTopDoctor.id)
+          : '';
+        const currentSelectedDoc = prev.doctorId
+          ? liveDoctors.find(
+              (d) => String(d.userId) === prev.doctorId || d.id === prev.doctorId
+            )
+          : undefined;
+        const keepPreferredDoc = Boolean(
+          prev.isPreferredStaff &&
+            currentSelectedDoc &&
+            (nextIsSpa
+              ? currentSelectedDoc.staffRole === 'care_staff'
+              : currentSelectedDoc.staffRole === 'vet')
+        );
         const nextCtx = {
           petName: prev.petName,
-          doctorId: nextTopDoctor?.id || '',
+          doctorId: keepPreferredDoc ? prev.doctorId : nextTopDoctorId,
           userId: currentUser?.id,
           minAdvanceHours: nextService.minAdvanceHours,
         };
@@ -791,6 +1090,9 @@ export function useServiceBookingWizard({
           ...prev,
           serviceSlug: nextSlug,
           date: nextDate,
+          ...(keepPreferredDoc
+            ? {}
+            : { isPreferredStaff: false, doctorId: '', doctorName: '' }),
         };
       }
       if (key === 'date') {
@@ -802,7 +1104,11 @@ export function useServiceBookingWizard({
           TIME_SLOT_CONFIG,
           {
             petName: prev.petName,
-            doctorId: prev.doctorId || topDoctorForService?.id || '',
+            doctorId:
+              prev.doctorId ||
+              (topDoctorForService
+                ? String(topDoctorForService.userId || topDoctorForService.id)
+                : ''),
             userId: currentUser?.id,
             minAdvanceHours: selectedService.minAdvanceHours,
           }
@@ -834,7 +1140,7 @@ export function useServiceBookingWizard({
     setSubmitError(null);
     setFormState(
       buildDefaultDraft(
-        resolvedInitialService.slug,
+        resolvedInitialServiceSlug,
         defaultDateIso,
         currentUser,
         pets,
@@ -1036,7 +1342,7 @@ export function useServiceBookingWizard({
         minAdvanceHours: counterContext?.isCounterChannel
           ? 0
           : selectedService.minAdvanceHours,
-        durationMinutes: selectedService.durationMinutes || 60,
+        durationMinutes: multiServiceTotalDuration || 60,
         busySlotsFromApi: apiBusySlots,
         isCounterChannel: Boolean(counterContext?.isCounterChannel),
         isWalkInImmediate:
@@ -1054,12 +1360,45 @@ export function useServiceBookingWizard({
             ? 'Bé đã có lịch hẹn ở khung giờ này, vui lòng chọn giờ khác'
             : targetSlot?.reasonVi === 'Bác sĩ bận'
             ? 'Bác sĩ đã có lịch ở khung giờ này, vui lòng chọn giờ khác'
+            : targetSlot?.reasonVi === 'Kín lịch nhân sự'
+            ? 'Không còn nhân sự rảnh trong khung giờ này, vui lòng chọn giờ khác'
             : 'Khung giờ này vừa có người đặt, vui lòng chọn giờ khác'
           : targetSlot?.reasonEn === 'Pet already booked'
           ? 'This pet already has an appointment at this time, please choose another slot'
+          : targetSlot?.reasonEn === 'No staff free'
+          ? 'No staff available in this slot, please select another time'
           : 'This time slot was just booked, please choose another time'
       );
       goToStep(1);
+      return;
+    }
+
+    if (!currentUser && !counterContext?.isCounterChannel) {
+      try {
+        localStorage.setItem(
+          GUEST_BOOKING_DRAFT_KEY,
+          JSON.stringify({ ...effectiveFormState, step: 3 })
+        );
+      } catch {
+        // ignore storage errors
+      }
+      onShowToast?.(
+        isVi
+          ? 'Vui lòng đăng nhập hoặc đăng ký để hoàn tất xác nhận lịch hẹn — thông tin bạn vừa điền đã được giữ nguyên.'
+          : 'Please sign in or register to confirm your appointment — all your details are saved.'
+      );
+      if (onRequireLoginForConfirm) {
+        onRequireLoginForConfirm(
+          '/dat-lich?resume_confirm=1',
+          selectedService.slug,
+          selectedService.name.vi,
+          selectedService.name.en
+        );
+      } else {
+        onNavigateBookingUrl(
+          `/login?continue=${encodeURIComponent('/dat-lich?resume_confirm=1')}`
+        );
+      }
       return;
     }
 
@@ -1070,76 +1409,6 @@ export function useServiceBookingWizard({
     await new Promise((resolve) => setTimeout(resolve, waitMs));
 
     try {
-      const paymentTiming =
-        effectiveFormState.paymentTiming ||
-        resolveServicePaymentTiming(selectedService);
-      const paymentTimingDb: 'Prepaid' | 'Postpaid' =
-        paymentTiming === 'prepaid' ? 'Prepaid' : 'Postpaid';
-
-      let createdFromBackend: Booking | null = null;
-      let createdBackendId: number | null = null;
-
-      try {
-        const [backendServices, backendPets] = await Promise.all([
-          fetchBackendServicesForLookup(),
-          fetchBackendMyPetsForLookup(),
-        ]);
-
-        const numericPetId = Number(effectiveFormState.selectedSavedPetId);
-        const matchedBackendPet =
-          (Number.isInteger(numericPetId) && numericPetId > 0
-            ? backendPets.find((p) => p.id === numericPetId)
-            : undefined) ||
-          backendPets.find(
-            (p) =>
-              p.name.trim().toLowerCase() ===
-              effectiveFormState.petName.trim().toLowerCase()
-          );
-
-        const matchedBackendService =
-          backendServices.find(
-            (s) =>
-              s.name.trim().toLowerCase() ===
-              selectedService.name.vi.trim().toLowerCase()
-          ) || backendServices[0];
-
-        if (matchedBackendPet && matchedBackendService) {
-          const scheduledIso = new Date(
-            `${effectiveFormState.date}T${effectiveFormState.timeSlot}:00`
-          ).toISOString();
-          const numericExpertId = Number(effectiveFormState.doctorId);
-
-          const backendDto = await createBookingApi({
-            pet_id: matchedBackendPet.id,
-            service_id: matchedBackendService.id,
-            expert_id:
-              Number.isInteger(numericExpertId) && numericExpertId > 0
-                ? numericExpertId
-                : null,
-            scheduled_at: scheduledIso,
-            payment_timing: paymentTimingDb,
-            customer_note: effectiveFormState.note.trim() || null,
-          });
-          createdBackendId = backendDto.id;
-          createdFromBackend = mapBackendBookingToFrontend(backendDto);
-        }
-      } catch (apiErr) {
-        if (isBusinessConflictOrValidationError(apiErr)) {
-          submittingRef.current = false;
-          setIsSubmitting(false);
-          if (apiErr.statusCode === 409) {
-            setSlotTakenAlert(apiErr.message);
-            goToStep(1);
-          } else {
-            setSubmitError(apiErr.message);
-          }
-          return;
-        }
-        if (!(apiErr instanceof ApiClientError && (apiErr.statusCode === 401 || apiErr.isNetworkError))) {
-          throw apiErr;
-        }
-      }
-
       if (multiServicePlan.scheduleError) {
         submittingRef.current = false;
         setIsSubmitting(false);
@@ -1148,59 +1417,264 @@ export function useServiceBookingWizard({
         return;
       }
 
-      const newBooking: Booking =
-        createdFromBackend ||
-        buildLocalWizardBooking({
-          draft: effectiveFormState,
-          selectedService,
-          plan: multiServicePlan,
-          paymentTiming,
-          bookings,
-          currentUser,
-          counterContext,
-          voucherCode: appliedVoucherCode || undefined,
-          voucherDiscountAmount,
-        });
+      const paymentTiming =
+        effectiveFormState.paymentTiming ||
+        resolveServicePaymentTiming(selectedService);
+      const paymentTimingDb: 'PREPAID' | 'POSTPAID' =
+        paymentTiming === 'prepaid' ? 'PREPAID' : 'POSTPAID';
 
-      if (appliedVoucherCode && voucherDiscountAmount > 0) {
-        newBooking.voucherCode = appliedVoucherCode;
-        newBooking.voucherDiscountAmount = voucherDiscountAmount;
-        newBooking.subtotalBeforeVoucher = multiServicePlan.grandTotal;
-        newBooking.estimatedPrice = Math.max(
-          0,
-          multiServicePlan.grandTotal - voucherDiscountAmount
+      // Counter POS portal flow -> persist directly to SQL Server via Receptionist APIs
+      if (counterContext?.isCounterChannel) {
+        const backendServices = await fetchBackendServicesForLookup();
+        const cleanedPhone = cleanBookingPhoneDigits(
+          counterContext.targetCustomer?.phone || effectiveFormState.phoneDigits
         );
-        recordVoucherUsageInStorage({
-          voucherCode: appliedVoucherCode,
-          currentUser,
-          customerName: newBooking.fullName,
-          customerPhone: newBooking.phone,
-          orderCode: newBooking.code || newBooking.id,
-          referenceType: 'booking',
-          discountAmount: voucherDiscountAmount,
-        });
+
+        let resolvedCustomerId = Number(counterContext.targetCustomer?.id);
+        let lookedUpPets: Array<{ petId: number; petName: string }> = [];
+
+        if (!Number.isInteger(resolvedCustomerId) || resolvedCustomerId <= 0) {
+          if (cleanedPhone) {
+            const lookup = await lookupCustomerByPhoneApi(cleanedPhone).catch(() => null);
+            if (lookup?.found && lookup.data?.customerId) {
+              resolvedCustomerId = Number(lookup.data.customerId);
+              lookedUpPets = lookup.data.pets || [];
+            }
+          }
+          if (!Number.isInteger(resolvedCustomerId) || resolvedCustomerId <= 0) {
+            const createdWalkIn = await createWalkInCustomerApi({
+              fullName: effectiveFormState.fullName.trim() || 'Khách vãng lai',
+              phoneNumber: cleanedPhone,
+            });
+            resolvedCustomerId = Number(createdWalkIn.customer_id);
+          }
+        } else if (cleanedPhone) {
+          const lookup = await lookupCustomerByPhoneApi(cleanedPhone).catch(() => null);
+          if (lookup?.found && lookup.data?.pets) {
+            lookedUpPets = lookup.data.pets;
+          }
+        }
+
+        const numericCounterPetId = Number(effectiveFormState.selectedSavedPetId);
+        let resolvedCounterPetId: number | null =
+          Number.isInteger(numericCounterPetId) && numericCounterPetId > 0
+            ? numericCounterPetId
+            : lookedUpPets.find(
+                (p) =>
+                  p.petName.trim().toLowerCase() ===
+                  effectiveFormState.petName.trim().toLowerCase()
+              )?.petId ?? null;
+
+        if (!resolvedCounterPetId) {
+          const weightNum = Number.parseFloat(
+            String(effectiveFormState.petWeight || '')
+              .replace(/[^\d.,]/g, '')
+              .replace(',', '.')
+          );
+          const createdCounterPet = await quickCreatePetApi({
+            customerId: resolvedCustomerId,
+            petName: effectiveFormState.petName.trim() || 'Thú cưng',
+            speciesCode: mapSpeciesViToCode(effectiveFormState.petType),
+            customBreedName: effectiveFormState.petBreed.trim() || undefined,
+            weightKg: Number.isFinite(weightNum) && weightNum > 0 ? weightNum : 4,
+            allergies: effectiveFormState.petAllergies.trim() || undefined,
+          });
+          resolvedCounterPetId = Number(createdCounterPet.pet_id);
+        }
+
+        const selectedSlugs = [
+          selectedService.slug,
+          ...(effectiveFormState.extraServiceSlugs || []),
+        ];
+        const numericExpertId = Number(effectiveFormState.doctorId);
+        const validStaffId =
+          Number.isInteger(numericExpertId) && numericExpertId > 0 ? numericExpertId : null;
+
+        const counterServicesPayload = selectedSlugs
+          .map((slug) => {
+            const srvObj = resolveServiceBySlugOrName(slug);
+            const matched =
+              backendServices.find((s) => s.slug === slug) ||
+              backendServices.find(
+                (s) => s.name.trim().toLowerCase() === srvObj.name.vi.trim().toLowerCase()
+              );
+            return matched
+              ? {
+                  serviceId: matched.id,
+                  isPreferredStaff: Boolean(effectiveFormState.isPreferredStaff && validStaffId),
+                  preferredStaffUserId: validStaffId,
+                }
+              : null;
+          })
+          .filter((item): item is NonNullable<typeof item> => item !== null);
+
+        if (counterServicesPayload.length === 0) {
+          const fallbackSrvId = backendServices[0]?.id;
+          if (!fallbackSrvId) {
+            throw new Error(
+              isVi
+                ? 'Không tìm thấy dịch vụ hợp lệ trên máy chủ.'
+                : 'No active service found on server.'
+            );
+          }
+          counterServicesPayload.push({
+            serviceId: fallbackSrvId,
+            isPreferredStaff: Boolean(effectiveFormState.isPreferredStaff && validStaffId),
+            preferredStaffUserId: validStaffId,
+          });
+        }
+
+        const createdCounterDto = (await createCounterBookingApi({
+          customerId: resolvedCustomerId,
+          petId: resolvedCounterPetId,
+          counterMode:
+            counterContext.bookingMode === 'walk_in_now' ? 'WALK_IN_NOW' : 'SCHEDULED',
+          scheduledDate: effectiveFormState.date,
+          startTime: effectiveFormState.timeSlot,
+          services: counterServicesPayload,
+          customerNote: effectiveFormState.note.trim() || undefined,
+          voucherCode: appliedVoucherCode || null,
+        })) as BackendBookingDTO;
+
+        const counterBooking = mapBackendBookingToFrontend(createdCounterDto);
+        onAddBooking(counterBooking);
+        setConfirmedBooking(counterBooking);
+        try {
+          localStorage.removeItem(draftStorageKey);
+        } catch {
+          // ignore storage errors
+        }
+        setHasUnsavedChanges(false);
+        setDraftRestored(false);
+        submittingRef.current = false;
+        setIsSubmitting(false);
+        const successQuery = new URLSearchParams();
+        if (counterBooking.code) successQuery.set('code', counterBooking.code);
+        if (counterBooking.id) successQuery.set('id', counterBooking.id);
+        const successUrl = successQuery.toString()
+          ? `/dat-lich/thanh-cong?${successQuery.toString()}`
+          : '/dat-lich/thanh-cong';
+        onNavigateBookingUrl(successUrl);
+        return;
       }
+
+      const [backendServices, backendPets] = await Promise.all([
+        fetchBackendServicesForLookup(),
+        fetchBackendMyPetsForLookup(),
+      ]);
+
+      const numericPetId = Number(effectiveFormState.selectedSavedPetId);
+      let resolvedPetId: number | null =
+        (Number.isInteger(numericPetId) && numericPetId > 0
+          ? backendPets.find((p) => p.id === numericPetId)?.id
+          : undefined) ??
+        backendPets.find(
+          (p) =>
+            p.name.trim().toLowerCase() ===
+            effectiveFormState.petName.trim().toLowerCase()
+        )?.id ??
+        null;
+
+      // Auto-create pet in SQL Server when customer chose "new pet"
+      if (!resolvedPetId && effectiveFormState.petName.trim()) {
+        const weightNum = Number.parseFloat(
+          String(effectiveFormState.petWeight || '').replace(/[^\d.,]/g, '').replace(',', '.')
+        );
+        const createdPetDto = await createPetApi({
+          name: effectiveFormState.petName.trim(),
+          species_code: mapSpeciesViToCode(effectiveFormState.petType),
+          breed: effectiveFormState.petBreed.trim() || null,
+          weight_kg: Number.isFinite(weightNum) && weightNum > 0 ? weightNum : 4,
+          allergies: effectiveFormState.petAllergies.trim() || null,
+          notes: effectiveFormState.note.trim() || null,
+        });
+        resolvedPetId = Number(createdPetDto.pet_id ?? createdPetDto.id);
+        onAddPet?.(
+          mapBackendPetToPet(createdPetDto, currentUser?.fullName || 'Khách hàng Animora'),
+          []
+        );
+      }
+
+      if (!resolvedPetId) {
+        submittingRef.current = false;
+        setIsSubmitting(false);
+        setSubmitError(
+          isVi
+            ? 'Vui lòng chọn hoặc nhập thông tin thú cưng để đặt lịch.'
+            : 'Please select or enter a pet profile before booking.'
+        );
+        goToStep(2);
+        return;
+      }
+
+      const selectedSlugs = [
+        selectedService.slug,
+        ...(effectiveFormState.extraServiceSlugs || []),
+      ];
+      const numericExpertId = Number(effectiveFormState.doctorId);
+      const validStaffId =
+        Number.isInteger(numericExpertId) && numericExpertId > 0 ? numericExpertId : null;
+
+      const resolvedServicesPayload = selectedSlugs
+        .map((slug) => {
+          const srvObj = resolveServiceBySlugOrName(slug);
+          const matched =
+            backendServices.find((s) => s.slug === slug) ||
+            backendServices.find(
+              (s) => s.name.trim().toLowerCase() === srvObj.name.vi.trim().toLowerCase()
+            );
+          return matched
+            ? {
+                service_id: matched.id,
+                is_preferred_staff: Boolean(effectiveFormState.isPreferredStaff && validStaffId),
+                preferred_staff_user_id: validStaffId,
+                quantity: 1,
+              }
+            : null;
+        })
+        .filter((item): item is NonNullable<typeof item> => item !== null);
+
+      const primaryServiceId =
+        resolvedServicesPayload[0]?.service_id || backendServices[0]?.id;
+      if (!primaryServiceId) {
+        throw new Error(
+          isVi
+            ? 'Không tìm thấy dịch vụ hợp lệ trên máy chủ.'
+            : 'No active service found on server.'
+        );
+      }
+
+      const scheduledIso = `${effectiveFormState.date}T${effectiveFormState.timeSlot}:00+07:00`;
+      const backendDto = await createBookingApi({
+        pet_id: resolvedPetId,
+        service_id: primaryServiceId,
+        services:
+          resolvedServicesPayload.length > 0
+            ? resolvedServicesPayload
+            : [
+                {
+                  service_id: primaryServiceId,
+                  is_preferred_staff: Boolean(effectiveFormState.isPreferredStaff && validStaffId),
+                  preferred_staff_user_id: validStaffId,
+                  quantity: 1,
+                },
+              ],
+        expert_id: validStaffId,
+        preferred_staff_user_id: validStaffId,
+        is_preferred_staff: Boolean(effectiveFormState.isPreferredStaff && validStaffId),
+        scheduled_at: scheduledIso,
+        payment_timing: paymentTimingDb,
+        voucher_code: appliedVoucherCode || null,
+        customer_note: effectiveFormState.note.trim() || null,
+      });
+
+      const createdBackendId = Number(backendDto.appointment_id ?? backendDto.id);
+      const newBooking = mapBackendBookingToFrontend(backendDto);
 
       onAddBooking(newBooking);
       setConfirmedBooking(newBooking);
 
-      if (
-        !counterContext?.isCounterChannel &&
-        effectiveFormState.selectedSavedPetId === 'new' &&
-        effectiveFormState.autoSaveNewPetProfile !== false &&
-        effectiveFormState.petName.trim()
-      ) {
-        const { profile, initialWeightLog } = buildPetProfileFromBookingDraft(
-          effectiveFormState,
-          currentUser,
-          lang
-        );
-        saveNewPetProfileToStorage(profile, initialWeightLog, currentUser);
-        onAddPet?.(profile, []);
-      }
-
       try {
-        localStorage.setItem(LAST_BOOKING_STORAGE_KEY, JSON.stringify(newBooking));
         localStorage.removeItem(draftStorageKey);
       } catch {
         // ignore storage errors
@@ -1209,42 +1683,89 @@ export function useServiceBookingWizard({
       setHasUnsavedChanges(false);
       setDraftRestored(false);
 
-      if (
-        createdBackendId &&
-        paymentTiming === 'prepaid' &&
-        effectiveFormState.paymentMethod !== 'counter'
-      ) {
+      if (createdBackendId > 0 && paymentTiming === 'prepaid') {
         try {
-          const paymentRes = await createVnpayPaymentUrlApi({
+          const origin =
+            typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
+          const encodedBookingCode = encodeURIComponent(newBooking.code || '');
+          const paymentRes = await createPayosPaymentLinkApi({
             appointment_id: createdBackendId,
-            idempotency_key: `VNP-APP-${createdBackendId}-${Date.now()}`,
+            return_url: `${origin}/payment-result?provider=payos&type=booking&bookingId=${createdBackendId}&bookingCode=${encodedBookingCode}`,
+            cancel_url: `${origin}/payment-result?provider=payos&type=booking&cancel=true&bookingId=${createdBackendId}&bookingCode=${encodedBookingCode}`,
           });
-          if (paymentRes?.payment_url) {
-            submittingRef.current = false;
-            setIsSubmitting(false);
-            window.location.assign(paymentRes.payment_url);
+          const redirectUrl = paymentRes?.checkoutUrl || paymentRes?.checkout_url;
+          if (redirectUrl && typeof window !== 'undefined') {
+            onShowToast?.(
+              isVi
+                ? `Đang chuyển sang cổng thanh toán PayOS cho lịch hẹn ${newBooking.code || createdBackendId}...`
+                : `Redirecting to PayOS for booking ${newBooking.code || createdBackendId}...`
+            );
+            window.location.assign(redirectUrl);
             return;
           }
-        } catch (payErr) {
-          if (isBusinessConflictOrValidationError(payErr)) {
-            submittingRef.current = false;
-            setIsSubmitting(false);
-            setSubmitError(payErr.message);
-            return;
-          }
+          onShowToast?.(
+            isVi
+              ? `Đã giữ chỗ lịch hẹn ${newBooking.code || createdBackendId}. Vui lòng bấm "Thanh toán ngay để giữ lịch" để mở PayOS.`
+              : `Slot held for ${newBooking.code || createdBackendId}. Please click "Pay now to confirm" to open PayOS.`
+          );
+        } catch (payosErr) {
+          onShowToast?.(
+            payosErr instanceof Error
+              ? `Đã giữ chỗ lịch hẹn ${newBooking.code || createdBackendId}, nhưng chưa mở được trang PayOS: ${payosErr.message}`
+              : isVi
+                ? `Đã giữ chỗ lịch hẹn ${newBooking.code || createdBackendId}, vui lòng thanh toán PayOS trong chi tiết lịch hẹn.`
+                : `Slot held for ${newBooking.code || createdBackendId}. Please complete PayOS payment from booking details.`
+          );
         }
+        submittingRef.current = false;
+        setIsSubmitting(false);
+        onNavigateBookingUrl(
+          `/lich-hen/${encodeURIComponent(newBooking.code || String(createdBackendId))}`
+        );
+        return;
       }
 
       submittingRef.current = false;
       setIsSubmitting(false);
-      onNavigateBookingUrl('/dat-lich/thanh-cong');
-    } catch {
+      const successQuery = new URLSearchParams();
+      if (newBooking.code) successQuery.set('code', newBooking.code);
+      if (newBooking.id) successQuery.set('id', newBooking.id);
+      const successUrl = successQuery.toString()
+        ? `/dat-lich/thanh-cong?${successQuery.toString()}`
+        : '/dat-lich/thanh-cong';
+      onNavigateBookingUrl(successUrl);
+    } catch (apiErr) {
       submittingRef.current = false;
       setIsSubmitting(false);
+      if (isBusinessConflictOrValidationError(apiErr)) {
+        if (apiErr.statusCode === 409) {
+          setSlotTakenAlert(apiErr.message);
+          const numericPetId = Number(formState.selectedSavedPetId);
+          const numericExpertId = Number(effectiveDoctorId);
+          void fetchBookingAvailabilityApi({
+            date: formState.date,
+            petId: Number.isInteger(numericPetId) && numericPetId > 0 ? numericPetId : undefined,
+            expertId: Number.isInteger(numericExpertId) && numericExpertId > 0 ? numericExpertId : undefined,
+            serviceIds: selectedBackendServiceIds,
+          })
+            .then((res) => {
+              if (Array.isArray(res?.busy_slots)) {
+                setApiBusySlots(res.busy_slots);
+              }
+            })
+            .catch(() => {});
+          goToStep(1);
+        } else {
+          setSubmitError(apiErr.message);
+        }
+        return;
+      }
       setSubmitError(
-        isVi
-          ? 'Không thể lưu lịch hẹn lúc này. Vui lòng thử lại.'
-          : 'Could not save your appointment right now. Please try again.'
+        apiErr instanceof Error
+          ? apiErr.message
+          : isVi
+            ? 'Không thể lưu lịch hẹn lúc này. Vui lòng thử lại.'
+            : 'Could not save your appointment right now. Please try again.'
       );
     }
   };
@@ -1268,7 +1789,9 @@ export function useServiceBookingWizard({
       : formatEstimatedPriceText(
           selectedService,
           selectedService.dependsOnWeight ? effectiveFormState.weightRange : undefined,
-          lang
+          lang,
+          resolvedPetSpecies,
+          parsedPetWeightKg
         );
 
   const quickDates = useMemo(() => {
@@ -1312,6 +1835,10 @@ export function useServiceBookingWizard({
     setMobileSummaryOpen,
     copiedCode,
     selectedService,
+    selectedSavedPet,
+    resolvedPetSpecies,
+    parsedPetWeightKg,
+    liveDoctors,
     multiServicePlan,
     violationAssessment,
     effectiveIsPostpaidLocked,

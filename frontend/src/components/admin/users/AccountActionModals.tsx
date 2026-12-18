@@ -30,7 +30,7 @@ import {
   generateRandomTempPassword,
   type SystemRole,
   type SystemUserAccount,
-} from "@/utils/userAccountPolicy";
+} from "@/policies/userAccountPolicy";
 
 function getLockModalDescription(target: SystemUserAccount | null): string {
   if (!target) return "";
@@ -95,7 +95,7 @@ interface AccountActionModalsProps {
   onConfirmLock: (
     target: SystemUserAccount,
     reason: string
-  ) => { ok: boolean; error?: string };
+  ) => Promise<{ ok: boolean; error?: string }> | { ok: boolean; error?: string };
 
   roleTarget: SystemUserAccount | null;
   onCloseRole: () => void;
@@ -103,7 +103,7 @@ interface AccountActionModalsProps {
     target: SystemUserAccount,
     newRole: SystemRole,
     reason: string
-  ) => { ok: boolean; error?: string };
+  ) => Promise<{ ok: boolean; error?: string }> | { ok: boolean; error?: string };
 
   resetTarget: SystemUserAccount | null;
   onCloseReset: () => void;
@@ -111,7 +111,7 @@ interface AccountActionModalsProps {
     target: SystemUserAccount,
     newPassword: string,
     reason: string
-  ) => { ok: boolean; error?: string };
+  ) => Promise<{ ok: boolean; error?: string }> | { ok: boolean; error?: string };
 }
 
 /**
@@ -150,10 +150,10 @@ export function AccountActionModals({
         : "care_staff"
       : selectedRole;
 
-  const handleLockSubmit = (e: React.FormEvent) => {
+  const handleLockSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!lockTarget) return;
-    const res = onConfirmLock(lockTarget, lockReason);
+    const res = await onConfirmLock(lockTarget, lockReason);
     if (!res.ok) {
       setLockError(res.error || "Không thể thực hiện thao tác.");
       lockInputRef.current?.focus();
@@ -164,10 +164,10 @@ export function AccountActionModals({
     onCloseLock();
   };
 
-  const handleRoleSubmit = (e: React.FormEvent) => {
+  const handleRoleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!roleTarget) return;
-    const res = onConfirmRole(roleTarget, effectiveSelectedRole, roleReason);
+    const res = await onConfirmRole(roleTarget, effectiveSelectedRole, roleReason);
     if (!res.ok) {
       setRoleError(res.error || "Không thể thay đổi vai trò.");
       roleInputRef.current?.focus();
@@ -178,10 +178,10 @@ export function AccountActionModals({
     onCloseRole();
   };
 
-  const handleResetSubmit = (e: React.FormEvent) => {
+  const handleResetSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!resetTarget) return;
-    const res = onConfirmReset(resetTarget, tempPassword, resetReason);
+    const res = await onConfirmReset(resetTarget, tempPassword, resetReason);
     if (!res.ok) {
       setResetError(res.error || "Không thể đặt lại mật khẩu.");
       resetInputRef.current?.focus();
@@ -359,7 +359,7 @@ export function AccountActionModals({
                   }}
                   items={Object.fromEntries(
                     (
-                      ["care_staff", "receptionist", "manager", "user", "supplier", "vet"] as SystemRole[]
+                      ["care_staff", "receptionist", "manager", "supplier", "vet"] as SystemRole[]
                     ).map((r) => [r, ROLE_META_V15[r].label])
                   )}
                 >
@@ -368,7 +368,7 @@ export function AccountActionModals({
                   </SelectTrigger>
                   <SelectContent>
                     {(
-                      ["care_staff", "receptionist", "manager", "user", "supplier", "vet"] as SystemRole[]
+                      ["care_staff", "receptionist", "manager", "supplier", "vet"] as SystemRole[]
                     )
                       .filter((r) => r !== roleTarget.role)
                       .map((r) => (

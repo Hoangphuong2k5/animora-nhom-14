@@ -6,6 +6,7 @@ import {
   formatBookingPhoneOnBlur,
   validateBookingPhoneDigits,
   estimateServicePrice,
+  formatBookingDisplayPrice,
   formatEstimatedPriceText,
   getTimeSlotsForDate,
   createSeededServiceBookings,
@@ -21,6 +22,9 @@ import {
   mapWeightStringToRangeId,
 } from './serviceBookingData';
 import { SERVICES_DATA } from './servicesData';
+import { mapBackendServiceToLiveEntity } from '../services/animora/serviceApi';
+import { buildPosSequentialSchedulePreview } from './receptionist/posOps';
+import type { LiveDoctorDirectoryItem } from '../services/animora/doctorApi';
 
 test('cleanBookingPhoneDigits strips non-digits, converts +84/84 to 0, and caps at 10 digits', () => {
   assert.equal(cleanBookingPhoneDigits('+84 337 203 332'), '0337203332');
@@ -65,7 +69,7 @@ test('validateBookingPhoneDigits returns exact VI and EN messages for empty, <10
 
 test('estimateServicePrice respects dependsOnWeight and weight range tiers', () => {
   const checkup = SERVICES_DATA.find((s) => s.slug === 'kham-tong-quat')!;
-  const training = SERVICES_DATA.find((s) => s.slug === 'huan-luyen')!;
+  const vaccine = SERVICES_DATA.find((s) => s.slug === 'tiem-phong-vaccine')!;
 
   assert.equal(checkup.dependsOnWeight, true);
   assert.equal(estimateServicePrice(checkup, 'under_5'), 590000);
@@ -73,11 +77,40 @@ test('estimateServicePrice respects dependsOnWeight and weight range tiers', () 
   assert.equal(estimateServicePrice(checkup, '10_to_20'), 820000);
   assert.equal(estimateServicePrice(checkup, 'over_20'), 980000);
 
-  // Training does not depend on weight
-  assert.equal(training.dependsOnWeight, false);
-  assert.equal(estimateServicePrice(training, 'over_20'), 690000);
+  // Vaccination does not depend on weight (v1.5 scope)
+  assert.equal(vaccine.dependsOnWeight, false);
+  assert.equal(estimateServicePrice(vaccine, 'over_20'), 250000);
   assert.equal(formatEstimatedPriceText(checkup, 'under_5', 'vi'), 'Từ 590.000đ');
   assert.equal(formatEstimatedPriceText(checkup, '5_to_10', 'en'), 'From 690.000đ');
+});
+
+test('estimateServicePrice and formatBookingDisplayPrice prioritize live SQL speciesPrices and booked estimatedPrice', () => {
+  const baseCheckup = SERVICES_DATA.find((s) => s.slug === 'kham-tong-quat')!;
+  const liveCheckup = {
+    ...baseCheckup,
+    dependsOnWeight: false,
+    priceFrom: 75000,
+    speciesPrices: [
+      { species_code: 'DOG', weight_tier_id: null, price: 150000 },
+      { species_code: 'CAT', weight_tier_id: null, price: 135000 },
+      { species_code: 'RABBIT', weight_tier_id: null, price: 105000 },
+      { species_code: 'RODENT', weight_tier_id: null, price: 75000 },
+    ],
+  };
+
+  assert.equal(estimateServicePrice(liveCheckup, 'under_5', 'Mèo', 2), 135000);
+  assert.equal(estimateServicePrice(liveCheckup, 'under_5', 'Chó', 4), 150000);
+  assert.equal(estimateServicePrice(liveCheckup, 'under_5', 'Chuột', 0.2), 75000);
+  assert.equal(estimateServicePrice(liveCheckup, undefined, undefined), 75000);
+
+  assert.equal(
+    formatBookingDisplayPrice(
+      { estimatedPrice: 148500, petType: 'Mèo', weightRange: 'under_5' },
+      baseCheckup,
+      'vi'
+    ),
+    '148.500đ'
+  );
 });
 
 test('getTimeSlotsForDate marks full seeded slots and past slots as disabled', () => {
@@ -89,9 +122,9 @@ test('getTimeSlotsForDate marks full seeded slots and past slots as disabled', (
 
   const seeded = createSeededServiceBookings(todayIso);
 
-  // Tomorrow slots: 09:00 and 14:00 are full, 08:00 and 10:00 are available
+  // Tomorrow slots: v1.5 clinic hours 08:00-17:00 excluding lunch 12:00-13:00 (10 slots)
   const tomorrowSlots = getTimeSlotsForDate(tomorrowIso, seeded, baseDate);
-  assert.equal(tomorrowSlots.length, 12); // 08:00 to 19:00
+  assert.equal(tomorrowSlots.length, 10);
   const slot09 = tomorrowSlots.find((s) => s.time === '09:00')!;
   const slot10 = tomorrowSlots.find((s) => s.time === '10:00')!;
   const slot14 = tomorrowSlots.find((s) => s.time === '14:00')!;
@@ -120,6 +153,26 @@ test('getTimeSlotsForDate marks full seeded slots and past slots as disabled', (
   assert.equal(closedDaySlots.length, 0);
 });
 
+test('getTimeSlotsForDate disables slots where backend reports staff_pool_exhausted', () => {
+  const slots = getTimeSlotsForDate('2026-12-16', [], new Date(2026, 11, 16, 10, 0, 0), TIME_SLOT_CONFIG, {
+    durationMinutes: 30,
+    minAdvanceHours: 0,
+    busySlotsFromApi: [
+      {
+        start_at: '2026-12-16T14:00:00+07:00',
+        end_at: '2026-12-16T14:30:00+07:00',
+        source: 'staff_pool_exhausted',
+      },
+    ],
+  });
+  const slot14 = slots.find((s) => s.time === '14:00')!;
+  const slot15 = slots.find((s) => s.time === '15:00')!;
+  assert.equal(slot14.disabled, true);
+  assert.equal(slot14.reasonVi, 'Kín lịch nhân sự');
+  assert.equal(slot14.reasonEn, 'No staff free');
+  assert.equal(slot15.disabled, false);
+});
+
 test('parseServiceBookingUrl parses /dat-lich, /dat-lich?service=slug, and /dat-lich/thanh-cong', () => {
   assert.deepEqual(parseServiceBookingUrl('/dat-lich', ''), {
     isBookingRoute: true,
@@ -131,6 +184,18 @@ test('parseServiceBookingUrl parses /dat-lich, /dat-lich?service=slug, and /dat-
     isBookingRoute: true,
     isSuccessRoute: false,
     preselectedServiceSlug: 'spa-tam',
+  });
+
+  assert.deepEqual(parseServiceBookingUrl('/dat-lich', '?service=cat-tia-tao-kieu'), {
+    isBookingRoute: true,
+    isSuccessRoute: false,
+    preselectedServiceSlug: 'cat-tia-tao-kieu',
+  });
+
+  assert.deepEqual(parseServiceBookingUrl('/dat-lich', '?service=tam-ve-sinh'), {
+    isBookingRoute: true,
+    isSuccessRoute: false,
+    preselectedServiceSlug: 'tam-ve-sinh',
   });
 
   assert.deepEqual(parseServiceBookingUrl('/dat-lich/thanh-cong', ''), {
@@ -214,4 +279,141 @@ test('getTimeSlotsForDate enforces service minAdvanceHours cut-off (ver1.4.1: mi
   );
   assert.equal(dentalTomorrowSlots.find((s) => s.time === '10:00')?.disabled, true);
   assert.equal(dentalTomorrowSlots.find((s) => s.time === '11:00')?.disabled, false);
+});
+
+test('mapBackendServiceToLiveEntity assigns unique IDs to all 8 SQL Server services without checkup/spa collisions', () => {
+  const sqlServices = [
+    { service_id: 1, service_code: 'SV-KHAM-TQ', service_name: 'Khám tổng quát', service_kind: 'MEDICAL', duration_minutes: 30, is_weight_based: false },
+    { service_id: 2, service_code: 'SV-TIEM', service_name: 'Tiêm phòng vắc-xin', service_kind: 'MEDICAL', duration_minutes: 20, is_weight_based: true },
+    { service_id: 3, service_code: 'SV-TAY-GIUN', service_name: 'Tẩy giun nội/ngoại ký sinh', service_kind: 'MEDICAL', duration_minutes: 15, is_weight_based: true },
+    { service_id: 4, service_code: 'SV-XN', service_name: 'Siêu âm / Xét nghiệm cơ bản', service_kind: 'MEDICAL', duration_minutes: 45, is_weight_based: false },
+    { service_id: 5, service_code: 'SV-TAM', service_name: 'Tắm vệ sinh', service_kind: 'CARE', duration_minutes: 60, is_weight_based: true },
+    { service_id: 6, service_code: 'SV-CAT-TIA', service_name: 'Cắt tỉa tạo kiểu', service_kind: 'CARE', duration_minutes: 90, is_weight_based: true },
+    { service_id: 7, service_code: 'SV-SPA', service_name: 'Spa thảo mộc & Massage', service_kind: 'CARE', duration_minutes: 60, is_weight_based: false },
+    { service_id: 8, service_code: 'SV-TAI-MONG', service_name: 'Vệ sinh tai – cắt móng', service_kind: 'CARE', duration_minutes: 30, is_weight_based: false },
+  ];
+  const mapped = sqlServices.map(mapBackendServiceToLiveEntity);
+  const uniqueIds = new Set(mapped.map((s) => s.id));
+  assert.equal(uniqueIds.size, 8);
+  assert.notEqual(mapped[0].id, mapped[3].id); // Khám tổng quát !== Siêu âm / Xét nghiệm
+  assert.equal(new Set(mapped.slice(4).map((s) => s.id)).size, 4); // 4 dịch vụ Spa độc lập
+});
+
+test('buildPosSequentialSchedulePreview uses liveStaffPool from SQL Server doctors and exact pet weightKg', () => {
+  const checkup = mapBackendServiceToLiveEntity({
+    service_id: 1,
+    service_code: 'SV-KHAM-TQ',
+    service_name: 'Khám tổng quát',
+    service_kind: 'MEDICAL',
+    duration_minutes: 30,
+    is_weight_based: false,
+    prices: [
+      { species_id: 1, species_code: 'DOG', weight_tier_id: null, price: 150000 },
+      { species_id: 2, species_code: 'CAT', weight_tier_id: null, price: 135000 },
+    ],
+  });
+  const ultrasound = mapBackendServiceToLiveEntity({
+    service_id: 4,
+    service_code: 'SV-XN',
+    service_name: 'Siêu âm / Xét nghiệm cơ bản',
+    service_kind: 'MEDICAL',
+    duration_minutes: 45,
+    is_weight_based: false,
+    prices: [
+      { species_id: 1, species_code: 'DOG', weight_tier_id: null, price: 300000 },
+      { species_id: 2, species_code: 'CAT', weight_tier_id: null, price: 270000 },
+    ],
+  });
+  const liveVet: LiveDoctorDirectoryItem = {
+    id: '11',
+    staffId: 11,
+    userId: 501,
+    staffCode: 'BS-501',
+    canonicalExpertId: '11',
+    name: 'BS. Phan Thị Đình Thùy',
+    roleTitleVi: 'Bác sĩ Thú y',
+    roleTitleEn: 'Veterinarian',
+    expertType: 'vet',
+    staffRole: 'vet',
+    avatar: '',
+    specialtyVi: 'Khám lâm sàng',
+    specialtyEn: 'Clinical',
+    experienceYears: 5,
+    baseRating: 5,
+    baseReviewCount: 1,
+    rating: 5,
+    reviewCount: 1,
+    completedCases: 10,
+    serviceCategories: ['vet'],
+    bioVi: '',
+    bioEn: '',
+    reviews: [],
+  };
+
+  const preview = buildPosSequentialSchedulePreview({
+    selectedServices: [checkup, ultrasound],
+    allDoctors: [liveVet],
+    bookings: [],
+    dateIso: '2026-12-03',
+    firstStartTime: '09:00',
+    weightRange: 'under_5',
+    petType: 'Mèo',
+    weightKg: 2,
+    preferredStaffByServiceId: { [checkup.id]: '11' },
+  });
+
+  assert.equal(preview.ok, true);
+  assert.equal(preview.lines.length, 2);
+  assert.equal(preview.lines[0].assignedStaff?.name, 'BS. Phan Thị Đình Thùy');
+  assert.equal(preview.lines[0].basePrice, 135000);
+  assert.equal(preview.lines[0].preferredStaffSurcharge, 13500);
+  assert.equal(preview.lines[1].assignedStaff?.name, 'BS. Phan Thị Đình Thùy');
+  assert.equal(preview.lines[1].basePrice, 270000);
+  assert.equal(preview.lines[1].preferredStaffSurcharge, 0);
+  assert.equal(preview.grandTotal, 418500);
+});
+
+test('estimateServicePrice matches identically across customer wizard and POS for no-pet, Cat (dami), Dog (cici), and Rabbit (<1kg)', () => {
+  const checkup = mapBackendServiceToLiveEntity({
+    service_id: 1,
+    service_code: 'SV-KHAM-TQ',
+    service_name: 'Khám tổng quát',
+    service_kind: 'MEDICAL',
+    duration_minutes: 30,
+    is_weight_based: false,
+    prices: [
+      { species_id: 1, species_code: 'DOG', weight_tier_id: null, price: 150000 },
+      { species_id: 2, species_code: 'CAT', weight_tier_id: null, price: 135000 },
+      { species_id: 3, species_code: 'RABBIT', weight_tier_id: null, price: 120000 },
+      { species_id: 4, species_code: 'RODENT', weight_tier_id: null, price: 75000 },
+    ],
+  });
+  const bath = mapBackendServiceToLiveEntity({
+    service_id: 5,
+    service_code: 'SV-TAM',
+    service_name: 'Tắm vệ sinh',
+    service_kind: 'CARE',
+    duration_minutes: 60,
+    is_weight_based: true,
+    prices: [
+      { species_id: 1, species_code: 'DOG', weight_tier_id: 1, min_weight_kg: 0, max_weight_kg: 5, sort_order: 1, price: 150000 },
+      { species_id: 2, species_code: 'CAT', weight_tier_id: 5, min_weight_kg: 0, max_weight_kg: 3, sort_order: 1, price: 135000 },
+      { species_id: 4, species_code: 'RODENT', weight_tier_id: 11, min_weight_kg: 0, max_weight_kg: 1, sort_order: 1, price: 75000 },
+    ],
+  });
+
+  // Chưa chọn bé -> cả 2 cổng đều hiển thị giá khởi điểm thấp nhất 4 loài (75.000đ)
+  assert.equal(estimateServicePrice(checkup, undefined, undefined, undefined), 75000);
+  assert.equal(estimateServicePrice(bath, undefined, undefined, undefined), 75000);
+
+  // Bé dami (Mèo, 2kg) -> cả 2 cổng đều hiển thị 135.000đ
+  assert.equal(estimateServicePrice(checkup, 'under_5', 'Mèo', 2), 135000);
+  assert.equal(estimateServicePrice(bath, 'under_5', 'Mèo', 2), 135000);
+
+  // Bé cici (Chó, 4kg) -> cả 2 cổng đều hiển thị 150.000đ
+  assert.equal(estimateServicePrice(checkup, 'under_5', 'Chó', 4), 150000);
+  assert.equal(estimateServicePrice(bath, 'under_5', 'Chó', 4), 150000);
+
+  // Bé Thỏ 0.8kg giữ nguyên loài Thỏ (120.000đ), không bị gộp nhầm sang Chuột (75.000đ)
+  assert.equal(estimateServicePrice(checkup, 'under_5', 'Thỏ', 0.8), 120000);
 });

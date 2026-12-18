@@ -9,7 +9,7 @@ import {
   User,
   XCircle,
 } from "lucide-react";
-import { CARE_SERVICE_STAGES, getCareStageMeta } from "@/utils/expertPolicy";
+import { CARE_SERVICE_STAGES, getCareStageMeta } from "@/policies/expertPolicy";
 import {
   Sheet,
   SheetContent,
@@ -138,7 +138,7 @@ export const AdminBookingDetailDrawer = ({
                   <div className="flex justify-between">
                     <span className="text-zinc-400">Chuyên viên phụ trách:</span>
                     <span className="font-bold text-[#6B1F2E] dark:text-[#FF7F6B]">
-                      {selectedBooking.staffName || "BS. Lê Huy Hoàng"}
+                      {selectedBooking.staffName || "BS. Nguyễn Văn Tuấn Anh"}
                     </span>
                   </div>
                   <div className="flex justify-between">

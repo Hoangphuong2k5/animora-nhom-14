@@ -89,7 +89,10 @@ export function formatPaymentMethodVi(
 }
 
 export function isPrescriptionInvoice(inv: ServiceInvoiceRecord): boolean {
-  return inv.invoiceCode.toUpperCase().startsWith("INV-RX");
+  return (
+    inv.invoiceCode.toUpperCase().startsWith("INV-RX") ||
+    Number(inv.prescriptionTotal ?? 0) > 0
+  );
 }
 
 export function isIsoOnLocalDate(
@@ -117,17 +120,69 @@ export function formatCompactTargetCode(code?: string): string {
   return `${head}…${tail}`;
 }
 
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
+const RECEIPT_PRINT_STYLES = `
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; padding: 20px; color: #18181b; max-width: 380px; margin: 0 auto; font-size: 13px; }
+  .brand { text-align: center; border-bottom: 1px dashed #a1a1aa; padding-bottom: 12px; margin-bottom: 12px; }
+  .brand h1 { margin: 0; font-size: 18px; color: #6B1F2E; letter-spacing: 0.5px; }
+  .brand p { margin: 4px 0 0; font-size: 11px; color: #52525b; }
+  .meta { font-size: 12px; line-height: 1.65; margin-bottom: 12px; }
+  .meta strong { color: #18181b; }
+  table { width: 100%; border-collapse: collapse; margin: 10px 0; }
+  th, td { padding: 6px 0; border-bottom: 1px solid #e4e4e7; font-size: 12px; vertical-align: top; }
+  th { text-align: left; color: #71717a; font-weight: 600; }
+  .num { text-align: right; white-space: nowrap; }
+  .total { display: flex; justify-content: space-between; font-size: 15px; font-weight: 800; padding-top: 10px; border-top: 2px solid #18181b; margin-top: 8px; }
+  .collected-now { display: flex; justify-content: space-between; font-size: 13px; font-weight: 700; color: #047857; margin-top: 4px; }
+  .note { margin-top: 10px; padding: 8px; background: #fafafa; border: 1px solid #e4e4e7; border-radius: 6px; font-size: 11px; color: #52525b; }
+  .footer { text-align: center; margin-top: 18px; font-size: 11px; color: #71717a; }
+  @media print { body { padding: 0; } }
+`;
+
+function createReceiptEl<K extends keyof HTMLElementTagNameMap>(
+  doc: Document,
+  tag: K,
+  text?: string,
+  className?: string
+): HTMLElementTagNameMap[K] {
+  const el = doc.createElement(tag);
+  if (className) el.className = className;
+  if (text !== undefined) el.textContent = text;
+  return el;
+}
+
+function appendMetaLine(
+  doc: Document,
+  container: HTMLElement,
+  prefix: string,
+  boldText?: string,
+  suffix?: string
+) {
+  const row = doc.createElement("div");
+  row.appendChild(doc.createTextNode(prefix));
+  if (boldText !== undefined) {
+    row.appendChild(createReceiptEl(doc, "strong", boldText));
+  }
+  if (suffix) {
+    row.appendChild(doc.createTextNode(suffix));
+  }
+  container.appendChild(row);
+}
+
+function appendReceiptRow(
+  doc: Document,
+  tbody: HTMLElement,
+  label: string,
+  amountText: string
+) {
+  const tr = doc.createElement("tr");
+  tr.appendChild(createReceiptEl(doc, "td", label));
+  tr.appendChild(createReceiptEl(doc, "td", amountText, "num"));
+  tbody.appendChild(tr);
 }
 
 /**
- * Mở cửa sổ in hóa đơn sạch (A5/nhiệt) cho Lễ tân in biên lai thực tế.
+ * Mở cửa sổ in hóa đơn sạch (A5/nhiệt) bằng DOM API thuần (`createElement` + `textContent`)
+ * để Lễ tân in biên lai an toàn XSS.
  */
 export function printServiceInvoiceReceipt(inv: ServiceInvoiceRecord): boolean {
   if (typeof window === "undefined") return false;
@@ -141,77 +196,149 @@ export function printServiceInvoiceReceipt(inv: ServiceInvoiceRecord): boolean {
       : inv.weightDifferenceAmount < 0
       ? "-"
       : "";
-  const weightRow =
-    inv.weightDifferenceAmount !== 0
-      ? `<tr>
-          <td>Điều chỉnh cân (${inv.declaredWeightKg ?? "?"}kg → ${inv.actualWeightKg ?? "?"}kg)</td>
-          <td style="text-align:right">${diffSign}${Math.abs(inv.weightDifferenceAmount).toLocaleString("vi-VN")}đ</td>
-        </tr>`
-      : "";
 
-  const html = `<!doctype html>
-<html lang="vi">
-<head>
-  <meta charset="utf-8" />
-  <title>Hóa đơn ${escapeHtml(inv.invoiceCode)}</title>
-  <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; padding: 20px; color: #18181b; max-width: 380px; margin: 0 auto; font-size: 13px; }
-    .brand { text-align: center; border-bottom: 1px dashed #a1a1aa; padding-bottom: 12px; margin-bottom: 12px; }
-    .brand h1 { margin: 0; font-size: 18px; color: #6B1F2E; letter-spacing: 0.5px; }
-    .brand p { margin: 4px 0 0; font-size: 11px; color: #52525b; }
-    .meta { font-size: 12px; line-height: 1.65; margin-bottom: 12px; }
-    .meta strong { color: #18181b; }
-    table { width: 100%; border-collapse: collapse; margin: 10px 0; }
-    th, td { padding: 6px 0; border-bottom: 1px solid #e4e4e7; font-size: 12px; vertical-align: top; }
-    th { text-align: left; color: #71717a; font-weight: 600; }
-    .total { display: flex; justify-content: space-between; font-size: 15px; font-weight: 800; padding-top: 10px; border-top: 2px solid #18181b; margin-top: 8px; }
-    .note { margin-top: 10px; padding: 8px; background: #fafafa; border: 1px solid #e4e4e7; border-radius: 6px; font-size: 11px; color: #52525b; }
-    .footer { text-align: center; margin-top: 18px; font-size: 11px; color: #71717a; }
-    @media print { body { padding: 0; } }
-  </style>
-</head>
-<body>
-  <div class="brand">
-    <h1>ANIMORA PET CARE</h1>
-    <p>${isRx ? "BIÊN LAI THU TIỀN ĐƠN THUỐC BÁC SĨ" : "HÓA ĐƠN DỊCH VỤ THÚ CƯNG"}</p>
-  </div>
-  <div class="meta">
-    <div>Mã hóa đơn: <strong>${escapeHtml(inv.invoiceCode)}</strong></div>
-    <div>Mã lịch hẹn: <strong>${escapeHtml(inv.bookingCode)}</strong> (${inv.bookingChannel === "counter" ? "Tại quầy" : "Đặt Online"})</div>
-    <div>Thời gian: ${escapeHtml(formatDateTimeDdMmYyyy(inv.issuedAt))}</div>
-    <div>Khách hàng: <strong>${escapeHtml(inv.customerName)}</strong> • ${escapeHtml(inv.customerPhone)}</div>
-    <div>Thú cưng: <strong>${escapeHtml(inv.petName)}</strong> (${escapeHtml(inv.petSpecies)})</div>
-    <div>Thanh toán: ${escapeHtml(formatPaymentMethodVi(inv.paymentMethod))} (${inv.paymentTiming === "prepaid" ? "Trả trước" : "Trả sau"})</div>
-    <div>Thu ngân: ${escapeHtml(inv.issuedBy)}</div>
-  </div>
-  <table>
-    <thead>
-      <tr>
-        <th>Nội dung</th>
-        <th style="text-align:right">Thành tiền</th>
-      </tr>
-    </thead>
-    <tbody>
-      <tr>
-        <td>${escapeHtml(inv.serviceName)}</td>
-        <td style="text-align:right">${inv.originalPrice.toLocaleString("vi-VN")}đ</td>
-      </tr>
-      ${weightRow}
-    </tbody>
-  </table>
-  <div class="total">
-    <span>TỔNG THANH TOÁN</span>
-    <span>${inv.finalAmount.toLocaleString("vi-VN")}đ</span>
-  </div>
-  ${inv.note ? `<div class="note"><strong>Ghi chú:</strong> ${escapeHtml(inv.note)}</div>` : ""}
-  <div class="footer">Cảm ơn quý khách đã tin tưởng Animora Pet Care!</div>
-  <script>window.onload = function(){ window.focus(); window.print(); };</script>
-</body>
-</html>`;
+  const doc = popup.document;
+  doc.documentElement.lang = "vi";
+  doc.title = `Hóa đơn ${inv.invoiceCode}`;
 
-  popup.document.open();
-  popup.document.write(html);
-  popup.document.close();
+  const styleEl = doc.createElement("style");
+  styleEl.textContent = RECEIPT_PRINT_STYLES;
+  doc.head.replaceChildren(styleEl);
+
+  const body = doc.body;
+  body.replaceChildren();
+
+  const brand = createReceiptEl(doc, "div", undefined, "brand");
+  brand.appendChild(createReceiptEl(doc, "h1", "ANIMORA PET CARE"));
+  brand.appendChild(
+    createReceiptEl(
+      doc,
+      "p",
+      isRx
+        ? "BIÊN LAI THU TIỀN ĐƠN THUỐC BÁC SĨ"
+        : "HÓA ĐƠN DỊCH VỤ & ĐƠN THUỐC THÚ CƯNG"
+    )
+  );
+  body.appendChild(brand);
+
+  const meta = createReceiptEl(doc, "div", undefined, "meta");
+  appendMetaLine(doc, meta, "Mã hóa đơn: ", inv.invoiceCode);
+  appendMetaLine(
+    doc,
+    meta,
+    "Mã lịch hẹn: ",
+    inv.bookingCode,
+    ` (${inv.bookingChannel === "counter" ? "Tại quầy" : "Đặt Online"})`
+  );
+  appendMetaLine(doc, meta, `Thời gian: ${formatDateTimeDdMmYyyy(inv.issuedAt)}`);
+  appendMetaLine(
+    doc,
+    meta,
+    "Khách hàng: ",
+    inv.customerName,
+    inv.customerPhone ? ` • ${inv.customerPhone}` : ""
+  );
+  appendMetaLine(
+    doc,
+    meta,
+    "Thú cưng: ",
+    inv.petName,
+    ` (${inv.petSpecies})`
+  );
+  appendMetaLine(
+    doc,
+    meta,
+    `Thanh toán: ${formatPaymentMethodVi(inv.paymentMethod)} (${
+      inv.paymentTiming === "prepaid" ? "Trả trước" : "Trả sau"
+    })`
+  );
+  appendMetaLine(doc, meta, `Thu ngân: ${inv.issuedBy}`);
+  body.appendChild(meta);
+
+  const table = doc.createElement("table");
+  const thead = doc.createElement("thead");
+  const headRow = doc.createElement("tr");
+  headRow.appendChild(createReceiptEl(doc, "th", "Nội dung"));
+  headRow.appendChild(createReceiptEl(doc, "th", "Thành tiền", "num"));
+  thead.appendChild(headRow);
+  table.appendChild(thead);
+
+  const tbody = doc.createElement("tbody");
+  appendReceiptRow(
+    doc,
+    tbody,
+    inv.serviceName,
+    `${inv.originalPrice.toLocaleString("vi-VN")}đ`
+  );
+  if (inv.weightDifferenceAmount !== 0) {
+    appendReceiptRow(
+      doc,
+      tbody,
+      `Điều chỉnh cân (${inv.declaredWeightKg ?? "?"}kg → ${inv.actualWeightKg ?? "?"}kg)`,
+      `${diffSign}${Math.abs(inv.weightDifferenceAmount).toLocaleString("vi-VN")}đ`
+    );
+  }
+  if (typeof inv.prescriptionTotal === "number" && inv.prescriptionTotal > 0) {
+    appendReceiptRow(
+      doc,
+      tbody,
+      "Đơn thuốc Bác sĩ kê kèm",
+      `${inv.prescriptionTotal.toLocaleString("vi-VN")}đ`
+    );
+  }
+  if (typeof inv.alreadyPaidService === "number" && inv.alreadyPaidService > 0) {
+    appendReceiptRow(
+      doc,
+      tbody,
+      "Đã thanh toán trước (dịch vụ)",
+      `-${inv.alreadyPaidService.toLocaleString("vi-VN")}đ`
+    );
+  }
+  table.appendChild(tbody);
+  body.appendChild(table);
+
+  const totalEl = createReceiptEl(doc, "div", undefined, "total");
+  totalEl.appendChild(createReceiptEl(doc, "span", "TỔNG HÓA ĐƠN"));
+  totalEl.appendChild(
+    createReceiptEl(doc, "span", `${inv.finalAmount.toLocaleString("vi-VN")}đ`)
+  );
+  body.appendChild(totalEl);
+
+  if (
+    typeof inv.collectedNow === "number" &&
+    inv.collectedNow > 0 &&
+    inv.collectedNow !== inv.finalAmount
+  ) {
+    const collectedEl = createReceiptEl(doc, "div", undefined, "collected-now");
+    collectedEl.appendChild(createReceiptEl(doc, "span", "THỰC THU ĐỢT NÀY"));
+    collectedEl.appendChild(
+      createReceiptEl(doc, "span", `${inv.collectedNow.toLocaleString("vi-VN")}đ`)
+    );
+    body.appendChild(collectedEl);
+  }
+
+  const trimmedNote = String(inv.note || "").trim();
+  if (trimmedNote && !/^Thu sau\b/i.test(trimmedNote)) {
+    const noteEl = createReceiptEl(doc, "div", undefined, "note");
+    noteEl.appendChild(createReceiptEl(doc, "strong", "Ghi chú: "));
+    noteEl.appendChild(doc.createTextNode(trimmedNote));
+    body.appendChild(noteEl);
+  }
+
+  body.appendChild(
+    createReceiptEl(
+      doc,
+      "div",
+      "Cảm ơn quý khách đã tin tưởng Animora Pet Care!",
+      "footer"
+    )
+  );
+
+  popup.focus();
+  popup.setTimeout(() => {
+    popup.focus();
+    popup.print();
+  }, 150);
   return true;
 }
 

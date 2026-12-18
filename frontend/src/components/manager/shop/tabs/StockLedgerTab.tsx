@@ -33,7 +33,7 @@ import {
   type StockMovementRecord,
   type StockMovementType,
   downloadStockMovementsCsv,
-} from "@/utils/stockLedger";
+} from "@/sync/stockLedger";
 import { formatDateTimeDdMmYyyy } from "@/utils/dateFormat";
 
 const TYPE_FILTER_LABELS: Record<"all" | StockMovementType, string> = {

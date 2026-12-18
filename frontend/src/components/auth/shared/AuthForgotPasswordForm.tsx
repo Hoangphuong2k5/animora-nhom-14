@@ -1,7 +1,7 @@
 import React from 'react';
+import { Loader2 } from 'lucide-react';
 import { AuthMode, Language } from '@/types';
 import { translations } from '@/data/translations';
-import { DEMO_OTP_CODE } from './authConstants';
 
 interface AuthForgotPasswordFormProps {
   lang: Language;
@@ -14,12 +14,14 @@ interface AuthForgotPasswordFormProps {
   setForgotNewPass: (val: string) => void;
   forgotConfirmPass: string;
   setForgotConfirmPass: (val: string) => void;
+  isSendingOtp?: boolean;
+  isResettingPassword?: boolean;
   onSendOtp: (e: React.FormEvent) => void;
   onResetPassword: (e: React.FormEvent) => void;
   onSwitchMode: (mode: AuthMode) => void;
 }
 
-/** Unified 2-step Forgot Password form (OTP = 123456) for AuthPage and LoginModal. */
+/** Unified 2-step Forgot Password form calling real `/auth/forgot-password` and `/auth/reset-password`. */
 export const AuthForgotPasswordForm = ({
   lang,
   forgotStep,
@@ -31,6 +33,8 @@ export const AuthForgotPasswordForm = ({
   setForgotNewPass,
   forgotConfirmPass,
   setForgotConfirmPass,
+  isSendingOtp = false,
+  isResettingPassword = false,
   onSendOtp,
   onResetPassword,
   onSwitchMode,
@@ -49,16 +53,24 @@ export const AuthForgotPasswordForm = ({
               type="email"
               value={forgotIdentifier}
               onChange={(e) => setForgotIdentifier(e.target.value)}
-              placeholder="phanthidinhthuy6@gmail.com"
+              placeholder="name@example.com"
               className="w-full bg-transparent text-[14px] font-semibold text-[var(--text)] outline-none"
             />
           </div>
 
           <button
             type="submit"
-            className="btn-primary w-full h-[48px] !rounded-xl font-heading text-[15px] font-bold shadow-md cursor-pointer"
+            disabled={isSendingOtp}
+            className="btn-primary w-full h-[48px] !rounded-xl font-heading text-[15px] font-bold shadow-md cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60"
           >
-            {t.sendOtpBtn}
+            {isSendingOtp && <Loader2 className="w-4 h-4 animate-spin" />}
+            <span>
+              {isSendingOtp
+                ? lang === 'vi'
+                  ? 'Đang gửi yêu cầu...'
+                  : 'Sending...'
+                : t.sendOtpBtn}
+            </span>
           </button>
 
           <button
@@ -74,15 +86,19 @@ export const AuthForgotPasswordForm = ({
           <div className="w-full rounded-xl px-4 py-2.5 border border-[var(--border)] bg-[var(--bg)]">
             <label className="block text-[11px] font-semibold text-[var(--text-muted)] mb-0.5">
               {lang === 'vi'
-                ? `Mã xác thực OTP (thử ${DEMO_OTP_CODE})`
-                : `OTP Code (demo: ${DEMO_OTP_CODE})`}
+                ? 'Mã / Token xác thực từ Email'
+                : 'Verification Code / Token from Email'}
             </label>
             <input
               type="text"
               value={forgotOtp}
               onChange={(e) => setForgotOtp(e.target.value)}
-              placeholder={DEMO_OTP_CODE}
-              className="w-full bg-transparent text-[15px] font-bold tracking-widest text-center text-[var(--text)] outline-none"
+              placeholder={
+                lang === 'vi'
+                  ? 'Dán mã token nhận được trong email'
+                  : 'Paste reset token from your email'
+              }
+              className="w-full bg-transparent text-[14px] font-bold text-[var(--text)] outline-none"
             />
           </div>
 
@@ -116,9 +132,17 @@ export const AuthForgotPasswordForm = ({
 
           <button
             type="submit"
-            className="btn-primary w-full h-[48px] !rounded-xl font-heading text-[15px] font-bold shadow-md cursor-pointer"
+            disabled={isResettingPassword}
+            className="btn-primary w-full h-[48px] !rounded-xl font-heading text-[15px] font-bold shadow-md cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60"
           >
-            {t.resetPassBtn}
+            {isResettingPassword && <Loader2 className="w-4 h-4 animate-spin" />}
+            <span>
+              {isResettingPassword
+                ? lang === 'vi'
+                  ? 'Đang cập nhật...'
+                  : 'Updating...'
+                : t.resetPassBtn}
+            </span>
           </button>
 
           <button

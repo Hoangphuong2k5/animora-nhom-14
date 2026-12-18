@@ -3,6 +3,13 @@
 
 import React from "react";
 import { Award, CheckCircle2, XCircle } from "lucide-react";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { ExpertCertificate } from "@/types/expert.type";
 
 interface CertificateModalProps {
@@ -12,8 +19,7 @@ interface CertificateModalProps {
   onClose: () => void;
 }
 
-const DEFAULT_SCAN_PLACEHOLDER =
-  "https://images.unsplash.com/photo-1589330694653-ded6df03f754?w=800&auto=format&fit=crop&q=80";
+const DEFAULT_SCAN_PLACEHOLDER = "/assets/certificates/cert-dvm-degree.png";
 
 /**
  * Modal xem chi tiết văn bằng & bản scan lưu trữ (chỉ đọc theo nghiệp vụ Animora v1.5).
@@ -27,31 +33,42 @@ export function CertificateModal({
   if (!isOpen || !certificate) return null;
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto flex items-center justify-center p-4">
-      <div
-        onClick={onClose}
-        className="fixed inset-0 bg-black/50 backdrop-blur-xs transition-opacity"
-      />
-      <div className="relative z-10 w-full max-w-lg rounded-3xl border border-zinc-200/80 dark:border-border bg-white dark:bg-card p-6 shadow-2xl space-y-4">
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <DialogContent
+        showCloseButton={false}
+        className="sm:max-w-lg rounded-3xl border border-zinc-200/80 dark:border-border bg-white dark:bg-card p-6 shadow-2xl gap-4 max-h-[90vh] overflow-y-auto"
+      >
         {/* Header */}
-        <div className="flex items-center justify-between pb-3 border-b border-zinc-200/80 dark:border-border">
-          <div className="flex items-center gap-2">
-            <Award className="w-5 h-5 text-[#6B1F2E] dark:text-[#FF7F6B]" />
-            <h3 className="font-heading font-extrabold text-base text-zinc-900 dark:text-foreground">
-              {lang === "en"
-                ? "Certificate details"
-                : "Chi tiết bằng cấp và chứng chỉ"}
-            </h3>
+        <DialogHeader className="pb-3 border-b border-zinc-200/80 dark:border-border text-left gap-0">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Award className="w-5 h-5 text-[#6B1F2E] dark:text-[#FF7F6B]" />
+              <DialogTitle className="font-heading font-extrabold text-base text-zinc-900 dark:text-foreground">
+                {lang === "en"
+                  ? "Certificate details"
+                  : "Chi tiết bằng cấp và chứng chỉ"}
+              </DialogTitle>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label={lang === "en" ? "Close" : "Đóng"}
+              className="p-1 rounded-lg text-zinc-400 hover:text-zinc-800 dark:text-muted-foreground dark:hover:text-foreground cursor-pointer"
+            >
+              <XCircle className="w-5 h-5" />
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={lang === "en" ? "Close" : "Đóng"}
-            className="p-1 rounded-lg text-zinc-400 hover:text-zinc-800 dark:text-muted-foreground dark:hover:text-foreground cursor-pointer"
-          >
-            <XCircle className="w-5 h-5" />
-          </button>
-        </div>
+          <DialogDescription className="sr-only">
+            {lang === "en"
+              ? "Verified credential information and archived scan copy."
+              : "Thông tin văn bằng đã xác minh và bản scan lưu trữ."}
+          </DialogDescription>
+        </DialogHeader>
 
         {/* Body (Read-only) */}
         <div className="space-y-4 text-xs">
@@ -121,7 +138,7 @@ export function CertificateModal({
             </button>
           </div>
         </div>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

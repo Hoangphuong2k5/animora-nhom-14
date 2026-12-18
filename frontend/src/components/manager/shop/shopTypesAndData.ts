@@ -13,6 +13,14 @@ export interface ExtendedProduct extends Product {
   requiresPrescription?: boolean;
   isHidden?: boolean;
   costPrice?: number;
+  minStockThreshold?: number;
+  leadTimeDays?: number;
+  safetyStockDays?: number;
+  defaultSupplierId?: number | null;
+  supplierName?: string;
+  supplierAvailableStock?: number;
+  supplyStatus?: "AVAILABLE" | "LOW_STOCK" | "DISCONTINUED" | "UNASSIGNED";
+  defectiveQuantity?: number;
 }
 
 export interface ShopOrder {
@@ -36,6 +44,7 @@ export interface ShopOrder {
   }[];
   totalAmount: number;
   paymentMethod: "COD" | "Banking";
+  paymentStatus?: "UNPAID" | "PAID" | "REFUNDED";
   note?: string;
   status:
     | "pending"

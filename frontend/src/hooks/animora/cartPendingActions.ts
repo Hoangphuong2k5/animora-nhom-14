@@ -1,12 +1,11 @@
 import type { CartItem, Language, Product } from '@/types/animora.type';
-import { SHOP_PRODUCTS } from '@/data/shopData';
 import {
   buildBuyNowCartItem,
   clampQuantity,
   getCartItemKey,
   mergeGuestCartIntoUserCart,
   resolveProductSpecDetails,
-} from '@/utils/cartLogic';
+} from '@/policies/cartLogic';
 import {
   buildAuthUrlWithContinue,
   sanitizeInternalUrl,
@@ -98,11 +97,7 @@ export function findLiveCatalogProduct(
   products: Product[],
   productId: string
 ): Product | null {
-  return (
-    products.find((p) => p.id === productId) ||
-    SHOP_PRODUCTS.find((p) => p.id === productId) ||
-    null
-  );
+  return products.find((p) => p.id === productId) || null;
 }
 
 export function isProductSpecOutOfStock(
@@ -137,7 +132,7 @@ export function buildGuestAddToCartRedirect(
       selectedSpec: resolved.specLabelVi,
       returnUrl,
     },
-    authUrl: buildAuthUrlWithContinue('/dang-nhap', returnUrl),
+    authUrl: buildAuthUrlWithContinue('/login', returnUrl),
   };
 }
 
@@ -171,7 +166,7 @@ export function buildGuestBuyNowRedirect(
       selectedSpec: resolved.specLabelVi,
       sourceUrl,
     },
-    authUrl: buildAuthUrlWithContinue('/dang-nhap', '/thanh-toan?mode=buy-now'),
+    authUrl: buildAuthUrlWithContinue('/login', '/thanh-toan?mode=buy-now'),
   };
 }
 

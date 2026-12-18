@@ -160,3 +160,79 @@ export function generateBurstParticles(color: string): BurstParticle[] {
     { id: 3, dx: 0, dy: 16, size: 3, color },
   ];
 }
+
+export const INTERNAL_PORTAL_PREFIXES = [
+  '/admin',
+  '/manager',
+  '/expert',
+  '/supplier',
+  '/receptionist',
+  '/staff',
+  '/doctor',
+  '/vet',
+] as const;
+
+export const CONTENT_DENSE_CUSTOMER_PREFIXES = [
+  '/cua-hang',
+  '/gio-hang',
+  '/thanh-toan',
+  '/dat-lich',
+  '/lich-hen',
+  '/don-hang',
+  '/ho-so-thu-cung',
+  '/tai-khoan',
+  '/dang-nhap',
+  '/dang-ky',
+  '/login',
+  '/reset-password',
+] as const;
+
+export const INTERACTIVE_OR_CONTENT_SELECTOR =
+  'button, a, input, select, textarea, label, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="dialog"], [data-slot="dialog-content"], [data-slot="sheet-content"], article, form, header, footer, nav, img, h1, h2, h3, h4, p, blockquote, li, .animora-card, .glass-card, .dark-glass-card';
+
+export function isInternalPortalRoute(pathname: string | null | undefined): boolean {
+  if (!pathname) return false;
+  return INTERNAL_PORTAL_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
+  );
+}
+
+export function isContentDenseCustomerRoute(pathname: string | null | undefined): boolean {
+  if (!pathname) return false;
+  return CONTENT_DENSE_CUSTOMER_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
+  );
+}
+
+export function getBubbleLayerOpacity(options: {
+  pathname?: string | null;
+  darkMode?: boolean;
+  reducedOpacity?: boolean;
+  inFooter?: boolean;
+}): number {
+  const { pathname, darkMode = false, reducedOpacity = false, inFooter = false } = options;
+  if (inFooter) return 0.7;
+  if (reducedOpacity || isContentDenseCustomerRoute(pathname)) {
+    return darkMode ? 0.28 : 0.32;
+  }
+  return darkMode ? 0.45 : 0.52;
+}
+
+interface ClosestCapableTarget {
+  closest?: (selector: string) => unknown;
+}
+
+/**
+ * Only pop background bubbles when clicking empty canvas background,
+ * never when interacting with controls, text, forms, headers, footers, or cards.
+ */
+export function shouldPopBubbleFromTarget(target: unknown): boolean {
+  if (!target || typeof target !== 'object') {
+    return true;
+  }
+  const el = target as ClosestCapableTarget;
+  if (typeof el.closest !== 'function') {
+    return true;
+  }
+  return !el.closest(INTERACTIVE_OR_CONTENT_SELECTOR);
+}

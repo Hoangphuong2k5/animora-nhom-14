@@ -8,30 +8,25 @@ import {
   Eye,
   Info,
   ShieldAlert,
-  ShieldCheck,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/hooks/useAuth";
 import { formatDateTimeDdMmYyyy, getTodayLocalIso } from "@/utils/dateFormat";
-import { evaluateMonthlyLeaveQuota } from "@/utils/expertPolicy";
 import {
   ADMIN_BOOKINGS_SYNC_EVENT,
   EXPERT_SYNC_EVENT,
   SALARY_SYNC_EVENT,
   canManagerEditSalary,
-  countStaffMonthlyBookings,
-  readExpertStore,
-  readSalaryAuditLogs,
-  readStaffSalaries,
-  updateStaffSalaryWithAudit,
   type SalaryAuditLogEntry,
   type StaffSalaryRecord,
-} from "@/utils/clinicalSync";
+} from "@/sync/clinicalSync";
+import { RECEPTIONIST_SYNC_EVENT } from "@/data/receptionistOpsData";
 import {
-  RECEPTIONIST_SYNC_EVENT,
-  evaluateReceptionistMonthlyLeaveQuota,
-  readReceptionistLeaveRequests,
-} from "@/data/receptionistOpsData";
+  fetchManagerAllSalaryHistoryApi,
+  fetchManagerLeavesApi,
+  fetchManagerStaffApi,
+  updateManagerStaffSalaryApi,
+} from "@/services/animora/managerApi";
 import {
   Dialog,
   DialogContent,
@@ -67,69 +62,95 @@ interface StaffSalaryPanelProps {
 export function StaffSalaryPanel({ readOnly = false }: StaffSalaryPanelProps) {
   const { user: currentUser } = useAuth();
   const currentMonthYm = useMemo(() => getTodayLocalIso().slice(0, 7), []);
-  const currentMonthAnchor = `${currentMonthYm}-01`;
 
-  const [salaries, setSalaries] = useState<StaffSalaryRecord[]>(() =>
-    readStaffSalaries()
-  );
-  const [logs, setLogs] = useState<SalaryAuditLogEntry[]>(() =>
-    readSalaryAuditLogs()
-  );
+  const [salaries, setSalaries] = useState<StaffSalaryRecord[]>([]);
+  const [logs, setLogs] = useState<SalaryAuditLogEntry[]>([]);
   const [vetCasesById, setVetCasesById] = useState<Record<string, number>>({});
   const [overLimitDaysById, setOverLimitDaysById] = useState<
     Record<string, number>
   >({});
 
-  const refreshAll = useCallback(() => {
-    const nextSalaries = readStaffSalaries();
-    setSalaries(nextSalaries);
-    setLogs(readSalaryAuditLogs());
+  const refreshAll = useCallback(async () => {
+    try {
+      const [staffRows, leaveRows] = await Promise.all([
+        fetchManagerStaffApi(),
+        fetchManagerLeavesApi().catch(() => []),
+      ]);
 
-    const recReqs = readReceptionistLeaveRequests();
-    const casesMap: Record<string, number> = {};
-    const overMap: Record<string, number> = {};
+      const nextSalaries: StaffSalaryRecord[] = staffRows.map((s) => ({
+        userId: String(s.user_id),
+        fullName: s.full_name,
+        role:
+          s.staff_role === "BS"
+            ? "vet"
+            : s.staff_role === "LT"
+              ? "receptionist"
+              : "care",
+        roleLabel:
+          s.staff_role === "BS"
+            ? "Bác sĩ thú y"
+            : s.staff_role === "LT"
+              ? "Lễ tân"
+              : "NV Chăm sóc thú cưng",
+        baseSalary: Number(s.current_salary ?? 0),
+        updatedAt: s.created_at || new Date().toISOString(),
+        updatedBy: "AnimoraDB",
+      }));
+      setSalaries(nextSalaries);
 
-    for (const s of nextSalaries) {
-      if (s.role === "vet") {
-        casesMap[s.userId] = countStaffMonthlyBookings(s.userId, currentMonthYm, {
-          completedOnly: true,
-        });
+      const casesMap: Record<string, number> = {};
+      const overMap: Record<string, number> = {};
+      for (const s of staffRows) {
+        const uid = String(s.user_id);
+        if (s.staff_role === "BS") {
+          casesMap[uid] = Number(s.current_month_completed_shifts ?? 0);
+        }
+        overMap[uid] = leaveRows.filter(
+          (l) =>
+            String(l.staff_user_id) === uid &&
+            String(l.leave_status || "").toUpperCase() === "APPROVED" &&
+            Boolean(l.is_over_quota_unpaid) &&
+            String(l.leave_date || "").startsWith(currentMonthYm)
+        ).length;
       }
-      if (s.role === "receptionist") {
-        const q = evaluateReceptionistMonthlyLeaveQuota(
-          recReqs,
-          s.userId,
-          currentMonthAnchor
-        );
-        overMap[s.userId] = Math.max(0, q.usedDays - q.maxDays);
-      } else {
-        const store = readExpertStore(s.userId);
-        const q = evaluateMonthlyLeaveQuota(
-          store.shiftRequests,
-          store.shifts,
-          s.userId,
-          currentMonthAnchor
-        );
-        overMap[s.userId] = Math.max(0, q.usedDays - q.maxDays);
-      }
+      setVetCasesById(casesMap);
+      setOverLimitDaysById(overMap);
+
+      const historyRows = await fetchManagerAllSalaryHistoryApi().catch(() => []);
+      const mappedLogs: SalaryAuditLogEntry[] = historyRows
+        .map((h) => ({
+          id: String(h.salary_log_id),
+          targetUserId: String(h.target_user_id),
+          targetName: h.target_name || `User #${h.target_user_id}`,
+          oldSalary: Number(h.old_salary ?? 0),
+          newSalary: Number(h.new_salary ?? 0),
+          reason: h.reason,
+          changedBy: h.changed_by_name || `User #${h.changed_by_user_id}`,
+          changedAt: h.created_at,
+        }))
+        .sort((a, b) => b.changedAt.localeCompare(a.changedAt));
+      setLogs(mappedLogs);
+    } catch {
+      // handled gracefully
     }
-    setVetCasesById(casesMap);
-    setOverLimitDaysById(overMap);
-  }, [currentMonthAnchor, currentMonthYm]);
+  }, [currentMonthYm]);
 
   useEffect(() => {
-    queueMicrotask(refreshAll);
-    window.addEventListener(SALARY_SYNC_EVENT, refreshAll);
-    window.addEventListener(EXPERT_SYNC_EVENT, refreshAll);
-    window.addEventListener(RECEPTIONIST_SYNC_EVENT, refreshAll);
-    window.addEventListener(ADMIN_BOOKINGS_SYNC_EVENT, refreshAll);
-    window.addEventListener("storage", refreshAll);
+    let cancelled = false;
+    const triggerRefresh = () => {
+      if (!cancelled) void refreshAll();
+    };
+    queueMicrotask(triggerRefresh);
+    window.addEventListener(SALARY_SYNC_EVENT, triggerRefresh);
+    window.addEventListener(EXPERT_SYNC_EVENT, triggerRefresh);
+    window.addEventListener(RECEPTIONIST_SYNC_EVENT, triggerRefresh);
+    window.addEventListener(ADMIN_BOOKINGS_SYNC_EVENT, triggerRefresh);
     return () => {
-      window.removeEventListener(SALARY_SYNC_EVENT, refreshAll);
-      window.removeEventListener(EXPERT_SYNC_EVENT, refreshAll);
-      window.removeEventListener(RECEPTIONIST_SYNC_EVENT, refreshAll);
-      window.removeEventListener(ADMIN_BOOKINGS_SYNC_EVENT, refreshAll);
-      window.removeEventListener("storage", refreshAll);
+      cancelled = true;
+      window.removeEventListener(SALARY_SYNC_EVENT, triggerRefresh);
+      window.removeEventListener(EXPERT_SYNC_EVENT, triggerRefresh);
+      window.removeEventListener(RECEPTIONIST_SYNC_EVENT, triggerRefresh);
+      window.removeEventListener(ADMIN_BOOKINGS_SYNC_EVENT, triggerRefresh);
     };
   }, [refreshAll]);
 
@@ -174,55 +195,41 @@ export function StaffSalaryPanel({ readOnly = false }: StaffSalaryPanelProps) {
     setReason("");
   };
 
-  const handleSaveSalary = (e: React.FormEvent) => {
+  const handleSaveSalary = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingRecord) return;
+    if (!editingRecord || readOnly) return;
 
     const parsedSalary = parseInt(newSalaryStr.replace(/\D/g, ""), 10) || 0;
-    const actorName = currentUser?.fullName?.trim() || "Animora Manager";
-    const res = updateStaffSalaryWithAudit({
-      currentUserId: currentUser?.id,
-      currentUserRole: currentUser?.role,
-      actorName,
-      targetUserId: editingRecord.userId,
-      newSalary: parsedSalary,
-      reason,
-      readOnly,
-    });
-
-    if (!res.ok) {
-      toast.error(res.error || "Không thể lưu mức lương.");
+    if (reason.trim().length < 3) {
+      toast.error("Vui lòng nhập lý do điều chỉnh lương (tối thiểu 3 ký tự).");
       return;
     }
-    if (res.salaries) setSalaries(res.salaries);
-    if (res.salaryLogs) setLogs(res.salaryLogs);
-    setEditingRecord(null);
-    toast.success(
-      `Đã cập nhật mức lương cho ${editingRecord.fullName} và ghi Audit Log bất biến!`
-    );
+    try {
+      await updateManagerStaffSalaryApi(editingRecord.userId, {
+        newSalary: parsedSalary,
+        reason: reason.trim(),
+      });
+      await refreshAll();
+      setEditingRecord(null);
+      toast.success(
+        `Đã cập nhật mức lương cho ${editingRecord.fullName} và ghi Audit Log!`
+      );
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Không thể lưu mức lương."
+      );
+    }
   };
 
   const monthLabel = `Tháng ${Number(currentMonthYm.slice(5, 7))}/${currentMonthYm.slice(0, 4)}`;
 
   return (
     <div className="space-y-5">
-      {/* Banner quy tắc & bảo vệ bảo mật v1.5 */}
-      <div className="p-3.5 rounded-2xl bg-sky-50/70 dark:bg-sky-950/20 border border-sky-200/80 dark:border-sky-900/40 text-xs text-sky-900 dark:text-sky-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-start gap-2.5">
-          <Info className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0 mt-0.5" />
-          <div className="space-y-0.5">
-            <div className="font-bold">
-              Quy tắc quản lý lương — Chỉ ghi nhận mức lương cơ bản, KHÔNG tự tính lương
-            </div>
-            <p className="text-[11px] opacity-90">
-              Quản lý xem &amp; điều chỉnh mức lương cấp dưới (BS, NVCS, LT) kèm lý do &amp; Audit Log bất biến. Lương QL/AD và việc tính lương thực lĩnh do kế toán xử lý ngoài hệ thống (Số ca BS &amp; Ngày vượt quỹ chỉ hiển thị để đối chiếu).
-            </p>
-          </div>
-        </div>
-        <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-emerald-100/90 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 text-[11px] font-bold shrink-0 w-fit">
-          <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-          <span>Guard chặn tự sửa lương: BẬT</span>
-        </div>
+      <div className="p-3.5 rounded-2xl bg-sky-50/70 dark:bg-sky-950/20 border border-sky-200/80 dark:border-sky-900/40 text-xs text-sky-900 dark:text-sky-200 flex items-center gap-2.5">
+        <Info className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
+        <p className="text-[11px] opacity-95 leading-relaxed">
+          <strong className="font-bold">Lưu ý:</strong> Bảng này ghi nhận mức lương cơ bản của nhân sự; việc tính lương thực lĩnh do bộ phận kế toán xử lý riêng.
+        </p>
       </div>
 
       {/* Bảng lương nhân sự cấp dưới */}
@@ -248,9 +255,18 @@ export function StaffSalaryPanel({ readOnly = false }: StaffSalaryPanelProps) {
             <div className="inline-flex flex-wrap items-center gap-1 bg-[#FBF6F7] dark:bg-muted/80 p-1 rounded-xl text-xs">
               {[
                 { id: "all", label: `Tất cả (${salaries.length})` },
-                { id: "vet", label: "Bác sĩ (3)" },
-                { id: "care", label: "NV Chăm sóc (2)" },
-                { id: "receptionist", label: "Lễ tân (1)" },
+                {
+                  id: "vet",
+                  label: `Bác sĩ (${salaries.filter((s) => s.role === "vet").length})`,
+                },
+                {
+                  id: "care",
+                  label: `NV Chăm sóc (${salaries.filter((s) => s.role === "care").length})`,
+                },
+                {
+                  id: "receptionist",
+                  label: `Lễ tân (${salaries.filter((s) => s.role === "receptionist").length})`,
+                },
               ].map((tab) => (
                 <button
                   key={tab.id}

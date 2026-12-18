@@ -1,38 +1,164 @@
-import React from 'react';
-import { Plus, X } from 'lucide-react';
+'use client';
+
+import React, { useEffect, useRef, useState } from 'react';
+import { Loader2 } from 'lucide-react';
 import { AuthMode, Language } from '@/types';
-import { GMAIL_QUICK_ACCOUNTS, GoogleLogoIcon } from './authConstants';
+import { GoogleLogoIcon } from './authConstants';
+
+interface GoogleCredentialResponse {
+  credential?: string;
+  select_by?: string;
+}
+
+interface GoogleRenderButtonOptions {
+  type?: 'standard' | 'icon';
+  theme?: 'outline' | 'filled_blue' | 'filled_black';
+  size?: 'large' | 'medium' | 'small';
+  text?: 'signin_with' | 'signup_with' | 'continue_with' | 'signin';
+  shape?: 'rectangular' | 'pill' | 'circle' | 'square';
+  logo_alignment?: 'left' | 'center';
+  width?: number;
+  locale?: string;
+}
+
+interface GoogleIdentityAccountsId {
+  initialize: (config: {
+    client_id: string;
+    callback: (response: GoogleCredentialResponse) => void;
+    auto_select?: boolean;
+    cancel_on_tap_outside?: boolean;
+  }) => void;
+  renderButton: (parent: HTMLElement, options: GoogleRenderButtonOptions) => void;
+}
+
+interface WindowWithGoogle extends Window {
+  google?: {
+    accounts?: {
+      id?: GoogleIdentityAccountsId;
+    };
+  };
+}
+
+const GOOGLE_GSI_SCRIPT_ID = 'animora-google-gsi-client';
+const GOOGLE_GSI_SRC = 'https://accounts.google.com/gsi/client';
+const PUBLIC_GOOGLE_CLIENT_ID = (
+  process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || ''
+).trim();
 
 interface GoogleQuickLoginSectionProps {
   lang: Language;
   mode: AuthMode;
-  gmailPickerOpen: boolean;
-  setGmailPickerOpen: React.Dispatch<React.SetStateAction<boolean>>;
-  customGmailMode: boolean;
-  setCustomGmailMode: React.Dispatch<React.SetStateAction<boolean>>;
-  customGmailName: string;
-  setCustomGmailName: (val: string) => void;
-  customGmailAddress: string;
-  setCustomGmailAddress: (val: string) => void;
-  onSelectAccount: (account: { fullName: string; email: string; phone: string }) => void;
-  onSubmitCustomGmail: (e: React.FormEvent) => void;
+  isSubmittingGoogle?: boolean;
+  onGoogleCredential?: (credential: string) => void;
 }
 
-/** Shared Google / Gmail quick account picker and custom Gmail form. */
+/**
+ * Google OAuth 2.0 (Google Identity Services) Sign-In section calling real `POST /api/v1/auth/google`.
+ */
 export const GoogleQuickLoginSection = ({
   lang,
   mode,
-  gmailPickerOpen,
-  setGmailPickerOpen,
-  customGmailMode,
-  setCustomGmailMode,
-  customGmailName,
-  setCustomGmailName,
-  customGmailAddress,
-  setCustomGmailAddress,
-  onSelectAccount,
-  onSubmitCustomGmail,
+  isSubmittingGoogle = false,
+  onGoogleCredential,
 }: GoogleQuickLoginSectionProps) => {
+  const gsiContainerRef = useRef<HTMLDivElement | null>(null);
+  const onCredentialRef = useRef(onGoogleCredential);
+  const [gsiLoadFailed, setGsiLoadFailed] = useState(false);
+
+  const hasLiveGoogleOAuth = Boolean(PUBLIC_GOOGLE_CLIENT_ID && onGoogleCredential);
+
+  useEffect(() => {
+    onCredentialRef.current = onGoogleCredential;
+  }, [onGoogleCredential]);
+
+  useEffect(() => {
+    if (!hasLiveGoogleOAuth || typeof window === 'undefined') {
+      return;
+    }
+
+    let cancelled = false;
+    const win = window as WindowWithGoogle;
+
+    const renderGsiButton = () => {
+      if (cancelled) return;
+      const accountsId = win.google?.accounts?.id;
+      const container = gsiContainerRef.current;
+      if (!accountsId || !container) return;
+
+      accountsId.initialize({
+        client_id: PUBLIC_GOOGLE_CLIENT_ID,
+        callback: (response) => {
+          if (response?.credential && onCredentialRef.current) {
+            onCredentialRef.current(response.credential);
+          }
+        },
+        auto_select: false,
+        cancel_on_tap_outside: true,
+      });
+
+      while (container.firstChild) {
+        container.removeChild(container.firstChild);
+      }
+      const measuredWidth = Math.min(
+        Math.max(Math.floor(container.clientWidth || 320), 240),
+        400
+      );
+      accountsId.renderButton(container, {
+        type: 'standard',
+        theme: 'outline',
+        size: 'large',
+        shape: 'pill',
+        width: measuredWidth,
+        text: mode === 'register' ? 'signup_with' : 'signin_with',
+        locale: lang === 'vi' ? 'vi' : 'en',
+      });
+
+      setGsiLoadFailed(false);
+    };
+
+    if (win.google?.accounts?.id) {
+      queueMicrotask(renderGsiButton);
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    let script = document.getElementById(
+      GOOGLE_GSI_SCRIPT_ID
+    ) as HTMLScriptElement | null;
+
+    const handleLoad = () => renderGsiButton();
+    const handleError = () => {
+      if (!cancelled) {
+        setGsiLoadFailed(true);
+      }
+    };
+
+    if (!script) {
+      script = document.createElement('script');
+      script.id = GOOGLE_GSI_SCRIPT_ID;
+      script.src = GOOGLE_GSI_SRC;
+      script.async = true;
+      script.defer = true;
+      document.head.appendChild(script);
+    }
+
+    script.addEventListener('load', handleLoad);
+    script.addEventListener('error', handleError);
+
+    return () => {
+      cancelled = true;
+      script?.removeEventListener('load', handleLoad);
+      script?.removeEventListener('error', handleError);
+    };
+  }, [hasLiveGoogleOAuth, lang, mode]);
+
+  if (!hasLiveGoogleOAuth) {
+    return null;
+  }
+
+  const showLiveGoogleButton = !gsiLoadFailed;
+
   return (
     <div className="space-y-2 pt-0.5">
       <div className="flex items-center gap-2.5 my-1.5">
@@ -43,130 +169,39 @@ export const GoogleQuickLoginSection = ({
         <div className="flex-1 border-t border-[var(--border)]" />
       </div>
 
-      <button
-        type="button"
-        data-testid="google-auth-trigger-btn"
-        onClick={() => setGmailPickerOpen((prev) => !prev)}
-        className="w-full h-[40px] px-4 rounded-xl border border-[var(--border)] hover:border-[var(--coral)] bg-[var(--bg)] hover:bg-black/[0.02] dark:hover:bg-white/[0.03] flex items-center justify-center gap-2.5 text-[13px] font-bold text-[var(--text)] transition-all duration-200 shadow-sm hover:shadow active:scale-[0.99] cursor-pointer"
-      >
-        <GoogleLogoIcon className="w-4.5 h-4.5 shrink-0" />
-        <span>
-          {mode === 'login'
-            ? lang === 'vi'
-              ? 'Đăng nhập bằng Google'
-              : 'Sign in with Google'
-            : lang === 'vi'
-            ? 'Đăng ký nhanh bằng Google'
-            : 'Sign up with Google'}
-        </span>
-      </button>
-
-      {gmailPickerOpen && (
-        <div
-          data-testid="gmail-account-chooser"
-          className="p-4 rounded-2xl border border-[var(--border)] bg-[var(--bg)] space-y-3 shadow-lg animate-fadeIn"
-        >
-          <div className="flex items-center justify-between pb-1">
-            <div className="flex items-center gap-2">
-              <GoogleLogoIcon className="w-4 h-4 shrink-0" />
-              <span className="text-xs font-bold text-[var(--text)]">
-                {lang === 'vi' ? 'Chọn tài khoản Google' : 'Choose a Google account'}
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setGmailPickerOpen(false)}
-              className="p-1 rounded-md text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-
-          <div className="space-y-2">
-            {GMAIL_QUICK_ACCOUNTS.map((acc) => (
-              <button
-                key={acc.email}
-                type="button"
-                data-testid={`gmail-quick-account-${acc.email}`}
-                onClick={() => onSelectAccount(acc)}
-                className="w-full p-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] text-left flex items-center justify-between gap-3 transition-all hover:border-[var(--coral)] hover:shadow-sm cursor-pointer"
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div
-                    className="w-8 h-8 rounded-full flex items-center justify-center font-extrabold text-xs shrink-0 text-white shadow-sm"
-                    style={{ backgroundColor: 'var(--primary)' }}
-                  >
-                    {acc.fullName.charAt(0).toUpperCase()}
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-xs font-bold truncate text-[var(--text)]">
-                      {acc.fullName}
-                    </div>
-                    <div className="text-[11px] truncate text-[var(--text-muted)]">
-                      {acc.email}
-                    </div>
-                  </div>
-                </div>
-                <span className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-[var(--primary)] text-[var(--on-primary)] shrink-0">
-                  {lang === 'vi' ? 'Tiếp tục' : 'Continue'}
-                </span>
-              </button>
-            ))}
-          </div>
-
-          {!customGmailMode ? (
-            <button
-              type="button"
-              data-testid="use-another-gmail-btn"
-              onClick={() => setCustomGmailMode(true)}
-              className="w-full py-2 px-3 rounded-xl border border-dashed border-[var(--border)] hover:border-[var(--coral)] text-xs font-bold text-[var(--primary)] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" />
+      {showLiveGoogleButton ? (
+        <div className="space-y-1.5">
+          {isSubmittingGoogle && (
+            <div className="w-full h-[40px] px-4 rounded-xl border border-[var(--border)] bg-[var(--bg)] flex items-center justify-center gap-2 text-[13px] font-bold text-[var(--text)]">
+              <Loader2 className="w-4 h-4 animate-spin text-[var(--primary)]" />
               <span>
                 {lang === 'vi'
-                  ? 'Sử dụng địa chỉ Google khác'
-                  : 'Use another Google account'}
+                  ? 'Đang xác thực với Google...'
+                  : 'Verifying with Google...'}
               </span>
-            </button>
-          ) : (
-            <form
-              onSubmit={onSubmitCustomGmail}
-              className="space-y-2.5 pt-2 border-t border-[var(--border)]"
-            >
-              <input
-                type="text"
-                value={customGmailName}
-                onChange={(e) => setCustomGmailName(e.target.value)}
-                placeholder={lang === 'vi' ? 'Họ và tên hiển thị' : 'Display name'}
-                className="w-full px-3 py-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] text-xs text-[var(--text)] outline-none focus:border-[var(--coral)]"
-              />
-              <input
-                type="email"
-                required
-                data-testid="custom-gmail-input"
-                value={customGmailAddress}
-                onChange={(e) => setCustomGmailAddress(e.target.value)}
-                placeholder="tenban@gmail.com"
-                className="w-full px-3 py-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] text-xs text-[var(--text)] outline-none focus:border-[var(--coral)]"
-              />
-              <div className="flex items-center gap-2">
-                <button
-                  type="submit"
-                  data-testid="custom-gmail-submit-btn"
-                  className="btn-primary flex-1 py-2 px-3 !rounded-xl text-xs font-bold cursor-pointer"
-                >
-                  {lang === 'vi' ? 'Xác nhận' : 'Confirm'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCustomGmailMode(false)}
-                  className="py-2 px-3 rounded-xl text-xs font-semibold border border-[var(--border)] text-[var(--text-muted)] cursor-pointer"
-                >
-                  {lang === 'vi' ? 'Hủy' : 'Cancel'}
-                </button>
-              </div>
-            </form>
+            </div>
           )}
+          <div
+            ref={gsiContainerRef}
+            data-testid="google-gsi-button-container"
+            className={
+              isSubmittingGoogle
+                ? 'hidden'
+                : 'w-full flex items-center justify-center min-h-[40px]'
+            }
+          />
+        </div>
+      ) : (
+        <div
+          data-testid="google-oauth-unavailable"
+          className="w-full px-3.5 py-2.5 rounded-xl border border-dashed border-[var(--border)] bg-[var(--bg)] flex items-center justify-center gap-2 text-[11.5px] font-semibold text-[var(--text-muted)] text-center"
+        >
+          <GoogleLogoIcon className="w-4 h-4 shrink-0 opacity-70" />
+          <span>
+            {lang === 'vi'
+              ? 'Tạm thời không thể tải đăng nhập Google. Vui lòng đăng nhập bằng Email hoặc Số điện thoại.'
+              : 'Unable to load Google Sign-In right now. Please sign in with Email or Phone.'}
+          </span>
         </div>
       )}
     </div>

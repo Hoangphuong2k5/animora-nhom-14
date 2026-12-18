@@ -1,7 +1,8 @@
-import React from 'react';
-import { Store, Truck } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { CalendarClock, Store, Truck } from 'lucide-react';
 import type { Language } from '@/types';
 import { useLiveClinicSettings } from '@/hooks/portal/useLiveClinicSettings';
+import { resolveOrderDeliveryEstimate } from '@/policies/orderDeliveryEstimate';
 
 export type OrderFulfillmentMethod = 'delivery' | 'pickup';
 
@@ -24,6 +25,24 @@ export const FulfillmentMethodSelector = ({
   const isVi = lang === 'vi';
   const { clinic, openingHoursShortVi, openingHoursShortEn } =
     useLiveClinicSettings();
+  const [todayRef, setTodayRef] = useState<Date | null>(null);
+
+  useEffect(() => {
+    queueMicrotask(() => setTodayRef(new Date()));
+  }, []);
+
+  const deliveryEstimate = todayRef
+    ? resolveOrderDeliveryEstimate(
+        { status: 'pending', fulfillmentMethod: 'delivery', createdAt: todayRef },
+        lang
+      )
+    : null;
+  const pickupEstimate = todayRef
+    ? resolveOrderDeliveryEstimate(
+        { status: 'pending', fulfillmentMethod: 'pickup', createdAt: todayRef },
+        lang
+      )
+    : null;
 
   return (
     <div data-testid="fulfillment-method-selector" className="space-y-2.5">
@@ -52,6 +71,15 @@ export const FulfillmentMethodSelector = ({
                 ? 'Giao qua đơn vị vận chuyển bên ngoài theo địa chỉ của bạn.'
                 : 'Delivered via external courier to your shipping address.'}
             </p>
+            {deliveryEstimate && (
+              <p
+                className="text-[11px] font-bold mt-1.5 inline-flex items-center gap-1"
+                style={{ color: 'var(--primary)' }}
+              >
+                <CalendarClock className="w-3 h-3 shrink-0" />
+                <span>{deliveryEstimate.headline}</span>
+              </p>
+            )}
           </div>
         </button>
 
@@ -71,7 +99,7 @@ export const FulfillmentMethodSelector = ({
             <div className="font-bold text-sm flex items-center gap-1.5" style={{ color: 'var(--text)' }}>
               <span>{isVi ? 'Nhận tại quầy Animora' : 'Pickup at clinic counter'}</span>
               <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
-                0₫
+                0đ
               </span>
             </div>
             <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
@@ -79,6 +107,15 @@ export const FulfillmentMethodSelector = ({
                 ? `Miễn phí vận chuyển · ${openingHoursShortVi}`
                 : `Free shipping · ${openingHoursShortEn}`}
             </p>
+            {pickupEstimate && (
+              <p
+                className="text-[11px] font-bold mt-1.5 inline-flex items-center gap-1"
+                style={{ color: 'var(--primary)' }}
+              >
+                <CalendarClock className="w-3 h-3 shrink-0" />
+                <span>{pickupEstimate.headline}</span>
+              </p>
+            )}
           </div>
         </button>
       </div>

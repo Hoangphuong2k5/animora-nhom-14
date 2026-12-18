@@ -1,5 +1,5 @@
 import React from 'react';
-import { AlertCircle, LogIn, Search } from 'lucide-react';
+import { AlertCircle, Loader2, LogIn, Search } from 'lucide-react';
 import { Booking, Language, PageId } from '@/types';
 import {
   cleanBookingPhoneDigits,
@@ -18,6 +18,7 @@ interface VisitorBookingLookupCardProps {
   lookupCodeTouched: boolean;
   lookupPhoneTouched: boolean;
   lookupError: string | null;
+  isLookingUp?: boolean;
   honeypotRef: React.RefObject<HTMLInputElement | null>;
   onChangeCode: (value: string) => void;
   onBlurCode: () => void;
@@ -40,6 +41,7 @@ export const VisitorBookingLookupCard = ({
   lookupCodeTouched,
   lookupPhoneTouched,
   lookupError,
+  isLookingUp = false,
   honeypotRef,
   onChangeCode,
   onBlurCode,
@@ -179,7 +181,7 @@ export const VisitorBookingLookupCard = ({
                 }}
                 onFocus={onFocusPhone}
                 onBlur={onBlurPhone}
-                placeholder="0337 203 332"
+                placeholder="0901 234 567"
                 className="form-input w-full font-bold tabular-nums"
               />
               {lookupPhoneTouched &&
@@ -220,10 +222,23 @@ export const VisitorBookingLookupCard = ({
             <button
               type="submit"
               data-testid="lookup-submit-btn"
-              className="btn-primary min-h-[48px] px-7 py-3 text-sm font-bold inline-flex items-center justify-center gap-2 shadow-md cursor-pointer focus-visible:outline-2 focus-visible:outline-[#FF7F6B]"
+              disabled={isLookingUp}
+              className="btn-primary min-h-[48px] px-7 py-3 text-sm font-bold inline-flex items-center justify-center gap-2 shadow-md cursor-pointer disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[#FF7F6B]"
             >
-              <Search className="w-4 h-4" />
-              <span>{isVi ? 'Tra cứu lịch hẹn' : 'Look up booking'}</span>
+              {isLookingUp ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Search className="w-4 h-4" />
+              )}
+              <span>
+                {isLookingUp
+                  ? isVi
+                    ? 'Đang tra cứu...'
+                    : 'Looking up...'
+                  : isVi
+                    ? 'Tra cứu lịch hẹn'
+                    : 'Look up booking'}
+              </span>
             </button>
 
             <button

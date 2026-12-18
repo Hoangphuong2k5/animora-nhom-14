@@ -7,9 +7,6 @@ export const CONFIG = {
     "http://localhost:5000/api/v1",
   // Dùng cho Client (Axios/Fetch) gọi qua Next.js rewrite (/api/v1 -> http://localhost:5000/api/v1) để đồng bộ HttpOnly Cookie
   PUBLIC_API_URL: process.env.NEXT_PUBLIC_SERVER_API || "/api/v1",
-  // Dùng cho trang mẫu Posts (Cache Components + Infinite Scroll)
-  POSTS_API_URL:
-    process.env.NEXT_PUBLIC_POSTS_API || "https://dummyjson.com",
 } as const;
 
 const DEFAULT_COOKIE_NAMES = ["accessToken", "refreshToken", "NEXT_LOCALE"] as const;
@@ -22,9 +19,9 @@ export const COOKIE_KEYS = {
 
 export const ROUTES = {
   HOME: "/",
-  LOGIN: "/dang-nhap",
+  LOGIN: "/login",
+  REGISTER: "/register",
   PROFILE: "/profile",
-  POSTS: "/posts",
   ADMIN: "/admin",
   ADMIN_BOOKINGS: "/admin/bookings",
   ADMIN_CUSTOMERS: "/admin/customers",

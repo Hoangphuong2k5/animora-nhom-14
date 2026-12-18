@@ -63,9 +63,7 @@ export default function ExpertOverviewPage() {
 
   const [chartPeriod, setChartPeriod] = useState<"week" | "month">("week");
   const [activeAppointment, setActiveAppointment] = useState<ExpertAppointment | null>(null);
-  const [todayStr] = useState<string>(() =>
-    typeof window !== "undefined" ? getTodayLocalIso() : "2026-11-17"
-  );
+  const [todayStr] = useState<string>(() => getTodayLocalIso());
 
   const {
     todayAppointments,
@@ -74,6 +72,8 @@ export default function ExpertOverviewPage() {
     completedAppointmentsCount,
     sortedToday,
     pendingAppointments,
+    pendingActionTab,
+    rescheduleRequests,
     completedNoRecord,
     pendingShifts,
     exhaustedPrescriptions,
@@ -220,6 +220,7 @@ export default function ExpertOverviewPage() {
           changePeriodLabel="so với hôm qua"
           icon={<CalendarCheck className="w-5 h-5" />}
           variant="primary"
+          href={`${ROUTES.EXPERT_APPOINTMENTS}?date=today`}
         />
         <KpiCard
           label="Lịch hẹn sắp tới trong tuần"
@@ -229,6 +230,7 @@ export default function ExpertOverviewPage() {
           changePeriodLabel="so với tuần trước"
           icon={<Calendar className="w-5 h-5" />}
           variant="coral"
+          href={`${ROUTES.EXPERT_APPOINTMENTS}?tab=upcoming&date=week`}
         />
         <KpiCard
           label="Điểm đánh giá trung bình"
@@ -238,6 +240,7 @@ export default function ExpertOverviewPage() {
           changePeriodLabel="so với tháng trước"
           icon={<Star className="w-5 h-5 fill-amber-400 text-amber-400" />}
           variant="amber"
+          href={ROUTES.EXPERT_REVIEWS}
         />
         <KpiCard
           label="Ca đã hoàn thành"
@@ -247,12 +250,15 @@ export default function ExpertOverviewPage() {
           changePeriodLabel="so với tháng trước"
           icon={<CheckCircle2 className="w-5 h-5" />}
           variant="emerald"
+          href={`${ROUTES.EXPERT_APPOINTMENTS}?tab=completed`}
         />
       </div>
 
       <ActionNeededGrid
         isVet={isVet}
         pendingCount={pendingAppointments.length}
+        pendingTab={pendingActionTab}
+        rescheduleCount={rescheduleRequests.length}
         completedNoRecordCount={completedNoRecord.length}
         pendingShiftCount={pendingShifts.length}
         exhaustedRxCount={exhaustedPrescriptions.length}

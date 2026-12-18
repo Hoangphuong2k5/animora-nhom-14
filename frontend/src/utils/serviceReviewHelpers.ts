@@ -1,6 +1,6 @@
 import type { Booking, ReviewStaffRole, UserAccount } from '@/types/animora.type';
 import { resolveServiceBySlugOrName } from '@/data/serviceBookingData';
-import { resolveBookingStaffInfo } from '@/data/doctorsDirectory';
+import { resolveLiveBookingStaffInfo } from '@/sync/liveBookingStaff';
 import {
   doesBookingBelongToUser,
   isBookingEligibleForReview,
@@ -43,7 +43,7 @@ export const SERVICE_SEED_REVIEWS: ServicePublicReviewItem[] = [
     petInfoEn: 'Rocky · 3yo Corgi',
     serviceRating: 5,
     staffRating: 5,
-    staffName: 'BS. Lê Huy Hoàng',
+    staffName: 'BS. Nguyễn Văn Tuấn Anh',
     staffRole: 'vet',
     serviceTags: ['Quy trình chuyên nghiệp', 'Không gian sạch sẽ'],
     staffTags: ['Khám kỹ lưỡng', 'Tư vấn rõ ràng'],
@@ -62,7 +62,7 @@ export const SERVICE_SEED_REVIEWS: ServicePublicReviewItem[] = [
     petInfoEn: 'Mochi · British Shorthair',
     serviceRating: 5,
     staffRating: 5,
-    staffName: 'BS. Ngô Phước Toàn',
+    staffName: 'BS. Phan Thị Đình Thùy',
     staffRole: 'vet',
     serviceTags: ['Đúng giờ hẹn', 'Bé rất thoải mái'],
     staffTags: ['Nhẹ nhàng với bé', 'Tận tâm'],
@@ -81,7 +81,7 @@ export const SERVICE_SEED_REVIEWS: ServicePublicReviewItem[] = [
     petInfoEn: 'Bong · 2yo Poodle',
     serviceRating: 4,
     staffRating: 5,
-    staffName: 'BS. Nguyễn Thúc Hoàng Phương',
+    staffName: 'BS. Ngô Phước Toàn',
     staffRole: 'vet',
     serviceTags: ['Chi phí minh bạch', 'Quy trình chuyên nghiệp'],
     staffTags: ['Chẩn đoán chính xác'],
@@ -138,7 +138,7 @@ export const SERVICE_SEED_REVIEWS: ServicePublicReviewItem[] = [
     petInfoEn: 'Milo · 4yo Pomeranian',
     serviceRating: 5,
     staffRating: 5,
-    staffName: 'BS. Nguyễn Thúc Hoàng Phương',
+    staffName: 'BS. Ngô Phước Toàn',
     staffRole: 'vet',
     serviceTags: ['Quy trình chuyên nghiệp', 'Chi phí minh bạch'],
     staffTags: ['Khám kỹ lưỡng', 'Chẩn đoán chính xác'],
@@ -157,7 +157,7 @@ export const SERVICE_SEED_REVIEWS: ServicePublicReviewItem[] = [
     petInfoEn: 'Kem · Persian Cat',
     serviceRating: 5,
     staffRating: 5,
-    staffName: 'BS. Lê Huy Hoàng',
+    staffName: 'BS. Nguyễn Văn Tuấn Anh',
     staffRole: 'vet',
     serviceTags: ['Không gian sạch sẽ', 'Bé rất thoải mái'],
     staffTags: ['Nhẹ nhàng với bé', 'Tận tâm'],
@@ -176,7 +176,7 @@ export const SERVICE_SEED_REVIEWS: ServicePublicReviewItem[] = [
     petInfoEn: 'Chibi · Munchkin Cat',
     serviceRating: 5,
     staffRating: 5,
-    staffName: 'BS. Ngô Phước Toàn',
+    staffName: 'BS. Phan Thị Đình Thùy',
     staffRole: 'vet',
     serviceTags: ['Đúng giờ hẹn', 'Quy trình chuyên nghiệp'],
     staffTags: ['Nhẹ nhàng với bé', 'Tư vấn rõ ràng'],
@@ -195,7 +195,7 @@ export const SERVICE_SEED_REVIEWS: ServicePublicReviewItem[] = [
     petInfoEn: 'Su · Shiba Inu',
     serviceRating: 4,
     staffRating: 5,
-    staffName: 'BS. Lê Huy Hoàng',
+    staffName: 'BS. Nguyễn Văn Tuấn Anh',
     staffRole: 'vet',
     serviceTags: ['Chi phí minh bạch', 'Không gian sạch sẽ'],
     staffTags: ['Tận tâm'],
@@ -214,7 +214,7 @@ export const SERVICE_SEED_REVIEWS: ServicePublicReviewItem[] = [
     petInfoEn: 'Nam · Holland Lop Rabbit',
     serviceRating: 5,
     staffRating: 5,
-    staffName: 'BS. Ngô Phước Toàn',
+    staffName: 'BS. Phan Thị Đình Thùy',
     staffRole: 'vet',
     serviceTags: ['Chi phí minh bạch', 'Đúng giờ hẹn'],
     staffTags: ['Nhẹ nhàng với bé', 'Tư vấn rõ ràng'],
@@ -292,7 +292,7 @@ export function getServicePublicReviews(
 
   for (const b of bookings) {
     if (!b.review || !doesBookingMatchServiceSlug(b, targetSlug)) continue;
-    const staffInfo = resolveBookingStaffInfo(b);
+    const staffInfo = resolveLiveBookingStaffInfo(b);
     const serviceRating = (b.review.serviceRating ?? b.review.rating) as
       | 1
       | 2
@@ -327,14 +327,9 @@ export function getServicePublicReviews(
     });
   }
 
-  const seedForService = SERVICE_SEED_REVIEWS.filter(
-    (r) => r.serviceSlug === targetSlug
+  return customerReviews.sort((a, b) =>
+    (b.date || '').localeCompare(a.date || '')
   );
-
-  return [
-    ...customerReviews.sort((a, b) => (b.date || '').localeCompare(a.date || '')),
-    ...seedForService,
-  ];
 }
 
 /**

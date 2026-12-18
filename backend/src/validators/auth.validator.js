@@ -4,7 +4,7 @@ import Joi from 'joi';
  * [ACC-01] Đăng ký tài khoản khách hàng mới - Chuẩn camelCase thống nhất
  */
 export const registerSchema = Joi.object({
-  email: Joi.string().trim().email().required().messages({
+  email: Joi.string().trim().email({ tlds: { allow: false } }).required().messages({
     'string.email': 'Email không đúng định dạng',
     'any.required': 'Email là bắt buộc',
   }),
@@ -54,9 +54,10 @@ export const loginSchema = Joi.object({
  */
 export const googleLoginSchema = Joi.object({
   idToken: Joi.string().trim().required().messages({
+    'string.empty': 'Mã Google ID Token (idToken hoặc credential) không được để trống',
     'any.required': 'Mã Google ID Token (idToken hoặc credential) là bắt buộc',
   }),
-}).rename('credential', 'idToken', { ignoreUndefined: true });
+}).rename('credential', 'idToken', { ignoreUndefined: true, override: true });
 
 /**
  * [ACC-06] Đổi mật khẩu tài khoản
@@ -82,7 +83,7 @@ export const changePasswordSchema = Joi.object({
  * [ACC-07] Quên mật khẩu
  */
 export const forgotPasswordSchema = Joi.object({
-  email: Joi.string().trim().email().required().messages({
+  email: Joi.string().trim().email({ tlds: { allow: false } }).required().messages({
     'string.email': 'Email không đúng định dạng',
     'any.required': 'Email là bắt buộc',
   }),

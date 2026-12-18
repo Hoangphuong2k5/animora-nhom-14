@@ -81,6 +81,8 @@ export const StaffProfileEntity = new EntitySchema({
     staff_role: { type: 'nvarchar', length: 10, nullable: false }, // BS, NVCS, LT, QL
     employment_type: { type: 'nvarchar', length: 20, default: 'FULL_TIME' },
     specialization: { type: 'nvarchar', length: 200, nullable: true },
+    license_number: { type: 'nvarchar', length: 50, nullable: true },
+    license_verified: { type: 'bit', default: false },
     biography: { type: 'nvarchar', length: 2000, nullable: true },
     hire_date: { type: 'date', nullable: true },
     current_salary: { type: 'decimal', precision: 15, scale: 2, nullable: true },
@@ -154,17 +156,6 @@ export const OtpVerificationEntity = new EntitySchema({
 
 export const PasswordResetTokenEntity = OtpVerificationEntity;
 
-/**
- * Tương thích ngược
- */
-export const RescueStationProfileEntity = new EntitySchema({
-  name: 'RescueStationProfilePlaceholder',
-  tableName: 'roles', // dummy trỏ về bảng có sẵn
-  columns: {
-    role_id: { type: 'int', primary: true },
-  },
-});
-
 export default {
   RoleEntity,
   UserEntity,
@@ -175,5 +166,4 @@ export default {
   UserSessionEntity,
   OtpVerificationEntity,
   PasswordResetTokenEntity,
-  RescueStationProfileEntity,
 };

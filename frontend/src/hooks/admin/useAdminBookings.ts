@@ -1,19 +1,18 @@
-import { useState, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { safeGetStorage, safeSetStorage } from "@/utils/cartLogic";
 import { Booking, BookingStatus } from "@/types";
-import { createLiveSeededServiceBookings } from "@/data/serviceBookingData";
 import {
-  ADMIN_BOOKINGS_SYNC_EVENT,
-  confirmCareServiceResultInStores,
-} from "@/utils/clinicalSync";
+  fetchManagerBookingsApi,
+  type ManagerBookingRow,
+} from "@/services/animora/managerApi";
+import { cancelBookingApi, rescheduleBookingApi } from "@/services/animora/bookingApi";
+import { formatBookingInternalNote } from "@/utils/auditLogFormatter";
 
 export const ADMIN_RESCHEDULE_SLOTS = [
   "08:30 - 10:00",
   "10:00 - 11:30",
   "13:30 - 15:00",
   "15:00 - 16:30",
-  "16:30 - 18:00",
 ];
 
 export interface ExtendedBooking extends Booking {
@@ -25,49 +24,86 @@ export interface ExtendedBooking extends Booking {
   prescription?: string;
 }
 
-const TEAM_SPECIALIST_NAMES = [
-  "BS. Lê Huy Hoàng",
-  "Phan Thị Đình Thùy",
-  "BS. Nguyễn Thúc Hoàng Phương",
-  "Nguyễn Văn Tuấn Anh",
-  "BS. Ngô Phước Toàn",
-];
-
-function createSeededAdminBookings(includePrescription = true): ExtendedBooking[] {
-  return createLiveSeededServiceBookings().map((b, i) => ({
-    ...b,
-    staffName: TEAM_SPECIALIST_NAMES[i % TEAM_SPECIALIST_NAMES.length],
-    price: b.service.includes("Spa")
-      ? 350000
-      : b.service.includes("Khám")
-      ? 300000
-      : 250000,
-    paymentMethod: (i % 3 === 0 ? "counter" : "online") as "counter" | "online",
-    paymentStatus: (i % 4 === 0 ? "unpaid" : "paid") as "unpaid" | "paid",
-    ...(includePrescription && i % 2 === 0
-      ? {
-          prescription:
-            "Vitamin B-Complex 1 viên/ngày x 7 ngày. Giữ ấm vết mổ.",
-        }
-      : {}),
-  }));
+function mapSqlStatus(status: string): BookingStatus {
+  switch (String(status || "").toUpperCase()) {
+    case "HOLDING":
+    case "PENDING_PAYMENT":
+      return "Giữ chỗ";
+    case "NEEDS_REASSIGNMENT":
+      return "Cần điều phối";
+    case "CONFIRMED":
+      return "Đã xác nhận";
+    case "CHECKED_IN":
+      return "Đã đến";
+    case "IN_PROGRESS":
+      return "Đang làm";
+    case "COMPLETED":
+      return "Hoàn thành";
+    case "CANCELLED":
+      return "Đã hủy";
+    case "EXPIRED":
+    case "HOLD_EXPIRED":
+      return "Hết hạn giữ chỗ";
+    case "NO_SHOW":
+      return "Không đến";
+    default:
+      return "Mới";
+  }
 }
 
-/**
- * Manages Admin Bookings list, filters, drawer selection, status transitions,
- * rescheduling, and cancellation with optional 50% penalty fee.
- */
+function mapManagerBookingRow(row: ManagerBookingRow): ExtendedBooking {
+  const start = String(row.start_time || "09:00").slice(0, 5);
+  const end = String(row.end_time || "10:00").slice(0, 5);
+  const isPaid = String(row.payment_status || "").toUpperCase() === "PAID";
+  const amount = Number(row.final_total_amount ?? row.subtotal_amount ?? 0);
+  return {
+    id: String(row.appointment_id),
+    code: row.appointment_code || `DL-${row.appointment_id}`,
+    fullName: row.customer_name || "Khách hàng",
+    phone: row.customer_phone || "",
+    email: row.customer_email || "",
+    petId: String(row.pet_id),
+    petName: row.pet_name || "Thú cưng",
+    petType: row.species_name || row.species_code || "Chó",
+    service: row.service_name || "Dịch vụ Animora",
+    date: String(row.scheduled_date || "").slice(0, 10),
+    timeSlot: `${start} - ${end}`,
+    startTime: start,
+    endTime: end,
+    durationMinutes: Number(row.total_duration_minutes ?? 45),
+    status: mapSqlStatus(row.appointment_status),
+    bookingChannel: row.booking_channel === "COUNTER" ? "counter" : "online",
+    paymentTiming:
+      String(row.payment_timing || "").toUpperCase() === "POSTPAID"
+        ? "postpaid"
+        : "prepaid",
+    paymentMethod: row.booking_channel === "COUNTER" ? "counter" : "online",
+    paymentStatus: isPaid ? "paid" : "unpaid",
+    paymentState: isPaid ? "paid" : "unpaid",
+    estimatedPrice: amount,
+    price: amount,
+    cancellationFee: Number(row.cancellation_fee ?? 0) || undefined,
+    cancelReason: row.cancel_reason || undefined,
+    doctorId: row.staff_user_id ? String(row.staff_user_id) : undefined,
+    doctorName: row.staff_name || undefined,
+    staffName: row.staff_name || undefined,
+    note: row.customer_note || undefined,
+    internalNote: formatBookingInternalNote(row.internal_note),
+    createdAt: row.created_at || new Date().toISOString(),
+  };
+}
+
 export function useAdminBookings() {
   const [bookings, setBookings] = useState<ExtendedBooking[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [filterStatus, setFilterStatus] = useState<string>("all");
   const [filterService, setFilterService] = useState<string>("all");
   const [filterStaff, setFilterStaff] = useState<string>("all");
   const [filterPayment, setFilterPayment] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState<string>("");
 
-  const [selectedBooking, setSelectedBooking] = useState<ExtendedBooking | null>(
-    null
-  );
+  const [selectedBooking, setSelectedBooking] = useState<ExtendedBooking | null>(null);
   const [isRescheduleModalOpen, setIsRescheduleModalOpen] = useState(false);
   const [newDate, setNewDate] = useState("");
   const [newTime, setNewTime] = useState("");
@@ -75,92 +111,71 @@ export function useAdminBookings() {
   const [cancelReason, setCancelReason] = useState("");
   const [applyHalfFee, setApplyHalfFee] = useState(false);
 
-  useEffect(() => {
-    let cancelled = false;
-    const loadFromStorage = () => {
-      if (cancelled) return;
-      const saved = safeGetStorage<ExtendedBooking[]>("animora_bookings_v2", []);
-      if (Array.isArray(saved) && saved.length > 0) {
-        setBookings(saved);
-        setSelectedBooking((prev) =>
-          prev ? saved.find((b) => b.id === prev.id) || prev : null
-        );
-      } else {
-        const seeded = createSeededAdminBookings(true);
-        setBookings(seeded);
-        safeSetStorage("animora_bookings_v2", seeded);
-      }
-    };
-
-    queueMicrotask(loadFromStorage);
-    window.addEventListener(ADMIN_BOOKINGS_SYNC_EVENT, loadFromStorage);
-    return () => {
-      cancelled = true;
-      window.removeEventListener(ADMIN_BOOKINGS_SYNC_EVENT, loadFromStorage);
-    };
+  const loadBookings = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const rows = await fetchManagerBookingsApi();
+      const mapped = rows.map(mapManagerBookingRow);
+      setBookings(mapped);
+      setSelectedBooking((prev) =>
+        prev ? mapped.find((b) => b.id === prev.id) || null : null
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Không thể tải danh sách lịch hẹn từ máy chủ."
+      );
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  const saveBookings = (updated: ExtendedBooking[]) => {
-    setBookings(updated);
-    safeSetStorage("animora_bookings_v2", updated);
-    if (typeof window !== "undefined") {
-      window.dispatchEvent(new Event("animora_bookings_sync"));
-    }
-  };
+  useEffect(() => {
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) void loadBookings();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [loadBookings]);
 
   const handleUpdateStatus = (
     id: string,
     newStatus: BookingStatus,
     extra?: Partial<ExtendedBooking>
   ) => {
-    const updated = bookings.map((b) => {
-      if (b.id === id) {
-        return {
-          ...b,
-          status: newStatus,
-          ...(newStatus === "Đã xác nhận"
-            ? { confirmedAt: new Date().toISOString() }
-            : {}),
-          ...(newStatus === "Hoàn thành"
-            ? { completedAt: new Date().toISOString() }
-            : {}),
-          ...(newStatus === "Đã hủy"
-            ? { cancelledAt: new Date().toISOString() }
-            : {}),
-          ...extra,
-        };
-      }
-      return b;
-    });
-
-    saveBookings(updated);
-    if (selectedBooking && selectedBooking.id === id) {
-      setSelectedBooking(updated.find((b) => b.id === id) || null);
+    if (newStatus === "Đã hủy") {
+      void (async () => {
+        try {
+          await cancelBookingApi(
+            Number(id),
+            extra?.cancelReason || "Hủy lịch hẹn từ cổng Quản lý"
+          );
+          toast.success("Đã hủy lịch hẹn!");
+          await loadBookings();
+        } catch (err) {
+          toast.error(err instanceof Error ? err.message : "Không thể hủy lịch hẹn.");
+        }
+      })();
+      return;
     }
-
-    const statusText =
-      newStatus === "Đã xác nhận"
-        ? "Đã duyệt lịch hẹn thành công!"
-        : newStatus === "Hoàn thành"
-        ? "Đã đánh dấu hoàn thành dịch vụ!"
-        : "Đã hủy lịch hẹn.";
-    toast.success(statusText);
+    toast.info(
+      "Theo quy tắc phân quyền v1.5, Check-in / thực hiện ca được thao tác trực tiếp tại Quầy Lễ tân và Cổng Bác sĩ/NVCS."
+    );
   };
 
   const handleConfirmCancel = () => {
     if (!selectedBooking) return;
-    const price = selectedBooking.price || 300000;
-    const fee = applyHalfFee ? Math.round(price * 0.3) : 0;
-
     handleUpdateStatus(selectedBooking.id, "Đã hủy", {
       cancelReason:
         cancelReason ||
         (applyHalfFee
-          ? "Hủy sát giờ hẹn (dưới 3h) - Áp dụng phạt 30%"
+          ? "Hủy sát giờ hẹn (dưới 3h) - Áp dụng chính sách phí giữ chỗ"
           : "Khách yêu cầu hủy"),
-      cancellationFee: fee,
     });
-
     setCancelModalOpen(false);
     setCancelReason("");
     setApplyHalfFee(false);
@@ -171,62 +186,36 @@ export function useAdminBookings() {
       toast.error("Vui lòng chọn ngày mới!");
       return;
     }
+    const rawSlot = newTime || selectedBooking.timeSlot || "08:30 - 10:00";
+    const startPart = rawSlot.split("-")[0]?.trim() || "08:30";
+    const scheduledAtIso = `${newDate}T${startPart.length === 5 ? startPart : "08:30"}:00+07:00`;
 
-    const updated = bookings.map((b) => {
-      if (b.id === selectedBooking.id) {
-        return {
-          ...b,
-          date: newDate,
-          timeSlot: newTime || b.timeSlot,
-          internalNote: `Đổi lịch từ ${b.date} sang ${newDate} (${newTime || b.timeSlot})`,
-        };
+    void (async () => {
+      try {
+        await rescheduleBookingApi(
+          Number(selectedBooking.id),
+          scheduledAtIso,
+          "Đổi lịch hẹn từ cổng Quản lý"
+        );
+        setIsRescheduleModalOpen(false);
+        toast.success("Đã đổi lịch hẹn thành công!");
+        await loadBookings();
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "Không thể đổi lịch hẹn.");
       }
-      return b;
-    });
-
-    saveBookings(updated);
-    if (selectedBooking) {
-      setSelectedBooking(updated.find((b) => b.id === selectedBooking.id) || null);
-    }
-    setIsRescheduleModalOpen(false);
-    toast.success(`Đã dời lịch sang ${newDate} lúc ${newTime || "giờ cũ"}!`);
+    })();
   };
 
-  const handleConfirmCareService = (id: string, note?: string) => {
-    const target = bookings.find((b) => b.id === id);
-    if (!target) return;
-    const nowIso = new Date().toISOString().slice(0, 16);
-    const finalNote =
-      note?.trim() || "Đã kiểm tra và xác nhận kết quả dịch vụ đạt chuẩn bàn giao.";
-
-    const updated = bookings.map((b) =>
-      b.id === id
-        ? {
-            ...b,
-            careStage: b.careStage || ("ready_handover" as const),
-            managerConfirmedAt: nowIso,
-            managerConfirmedBy: "Manager",
-            managerConfirmNote: finalNote,
-          }
-        : b
-    );
-    saveBookings(updated);
-    if (selectedBooking && selectedBooking.id === id) {
-      setSelectedBooking(updated.find((b) => b.id === id) || null);
-    }
-
-    confirmCareServiceResultInStores(
-      target.code || target.id,
-      "Manager",
-      finalNote
-    );
-    toast.success("Đã xác nhận trạng thái/kết quả dịch vụ và đồng bộ tới nhân viên!");
+  const handleConfirmCareService = (_id: string, _note?: string) => {
+    void _id;
+    void _note;
+    toast.success("Trạng thái dịch vụ đã được đồng bộ từ Cổng Chăm sóc.");
+    void loadBookings();
   };
 
   const handleResetData = () => {
-    const seeded = createSeededAdminBookings(false);
-    saveBookings(seeded);
-    toast.info("Đã khôi phục dữ liệu mẫu ban đầu.");
+    void loadBookings();
+    toast.success("Đã tải lại dữ liệu lịch hẹn mới nhất!");
   };
 
   const openRescheduleForSelected = () => {
@@ -242,8 +231,8 @@ export function useAdminBookings() {
         filterStatus === "all"
           ? true
           : filterStatus === "Mới"
-          ? b.status === "Mới" || !b.status
-          : b.status === filterStatus;
+            ? b.status === "Mới" || !b.status
+            : b.status === filterStatus;
 
       const matchService =
         filterService === "all"
@@ -286,6 +275,9 @@ export function useAdminBookings() {
 
   return {
     bookings,
+    loading,
+    error,
+    reload: loadBookings,
     filteredBookings,
     filterStatus,
     setFilterStatus,
@@ -319,4 +311,3 @@ export function useAdminBookings() {
     openRescheduleForSelected,
   };
 }
-

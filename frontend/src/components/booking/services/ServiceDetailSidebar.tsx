@@ -12,7 +12,7 @@ import {
   Star,
 } from 'lucide-react';
 import type { Language } from '@/types';
-import { CONTACT_INFO } from '@/constants/contact.constant';
+import { useLiveClinicSettings } from '@/hooks/portal/useLiveClinicSettings';
 import {
   ServiceEntity,
   ServicePriceRow,
@@ -37,6 +37,7 @@ export const ServiceDetailSidebar = ({
   onBookFromDetail,
 }: ServiceDetailSidebarProps) => {
   const isVi = lang === 'vi';
+  const liveSettings = useLiveClinicSettings();
   const displayPriceValue = selectedWeightRow?.price ?? activeService.priceFrom;
   const priceFormatted = formatServicePrice(displayPriceValue);
   const priceWithUnit = activeService.priceUnit
@@ -45,7 +46,10 @@ export const ServiceDetailSidebar = ({
   const paymentTiming = resolveServicePaymentTiming(activeService);
 
   return (
-    <aside className="hidden lg:block lg:col-span-4 sticky top-28 space-y-4">
+    <aside
+      className="hidden lg:block lg:col-span-4 sticky space-y-4"
+      style={{ top: 'calc(var(--nav-h) + 68px)' }}
+    >
       <div
         className="rounded-[24px] border p-6 sm:p-7 space-y-5"
         style={{
@@ -206,14 +210,14 @@ export const ServiceDetailSidebar = ({
           </button>
 
           <a
-            href={CONTACT_INFO.phoneHref}
+            href={liveSettings.phoneHref}
             className="btn-secondary w-full min-h-[46px] py-2.5 px-5 text-sm font-bold flex items-center justify-center gap-2 cursor-pointer"
           >
             <Phone className="w-4 h-4" />
             <span>
               {isVi
-                ? `Tư vấn nhanh: ${CONTACT_INFO.phoneDisplay}`
-                : `Call hotline: ${CONTACT_INFO.phoneDisplay}`}
+                ? `Tư vấn nhanh: ${liveSettings.clinic.hotline}`
+                : `Call hotline: ${liveSettings.clinic.hotline}`}
             </span>
           </a>
         </div>

@@ -40,6 +40,8 @@ const formatProfileResponse = (user) => {
     is_postpaid_locked: Boolean(user.is_postpaid_locked),
     postpaid_lock_reason: user.postpaid_lock_reason || null,
     is_walk_in: Boolean(user.is_walk_in),
+    is_oauth: Boolean(user.is_oauth),
+    has_password: Boolean(user.has_password ?? password_hash ?? PasswordHash),
   };
 };
 
@@ -120,6 +122,11 @@ const updateProfile = async (userId, payload) => {
 
   const defaultAddress = payload.defaultAddress !== undefined ? payload.defaultAddress : payload.default_address;
   if (defaultAddress !== undefined) allowedUpdates.default_address = defaultAddress;
+
+  const biography = payload.biography !== undefined ? payload.biography : payload.bio;
+  if (biography !== undefined) allowedUpdates.biography = biography;
+
+  if (payload.specialization !== undefined) allowedUpdates.specialization = payload.specialization;
 
   const updatedUser = await userRepository.updateProfile(userId, allowedUpdates);
   return formatProfileResponse(updatedUser);

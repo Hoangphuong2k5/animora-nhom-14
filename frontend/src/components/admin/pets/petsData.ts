@@ -2,7 +2,7 @@ import type {
   PetCareItemRecord,
   PetMedicalExamEntry,
   UnifiedPetRecord,
-} from "@/utils/petDirectoryPolicy";
+} from "@/policies/petDirectoryPolicy";
 
 export type AdminPetItem = UnifiedPetRecord;
 export type VaccineRecord = PetCareItemRecord;

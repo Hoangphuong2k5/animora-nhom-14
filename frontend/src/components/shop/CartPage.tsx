@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -18,8 +18,10 @@ import {
   getCartItemKey,
   resolveProductSpecDetails,
   validateCartForCheckout,
-} from '@/utils/cartLogic';
+} from '@/policies/cartLogic';
 import { FREE_SHIPPING_THRESHOLD } from '@/constants/cart.constant';
+import { validateVoucherApi } from '@/services/animora/orderApi';
+import { canUseVoucherRole } from '@/sync/voucherSync';
 import { CartEmptyState } from './cart/CartEmptyState';
 import { CartItemRow } from './cart/CartItemRow';
 import { SavedForLaterSection } from './cart/SavedForLaterSection';
@@ -95,6 +97,11 @@ export const CartPage = ({
   const [openSpecSelectorKey, setOpenSpecSelectorKey] = useState<string | null>(null);
   const [addedItemIds, setAddedItemIds] = useState<Record<string, boolean>>({});
   const [wishlistedIds, setWishlistedIds] = useState<Record<string, boolean>>({});
+  const [liveCouponEval, setLiveCouponEval] = useState<{
+    key: string;
+    code: string;
+    discountAmount: number;
+  }>({ key: '', code: '', discountAmount: 0 });
 
   const allCartKeys = cart.map((item) =>
     getCartItemKey(item.productId, item.selectedSpec)
@@ -107,9 +114,67 @@ export const CartPage = ({
     selectedItems.length > 0 && selectedItems.length < cart.length;
   const totalCartQuantity = cart.reduce((acc, item) => acc + item.quantity, 0);
 
-  const summary = calculateCartSummary(selectedItems, appliedCoupon, products, {
+  const baseSummary = calculateCartSummary(selectedItems, '', products);
+  const normalizedAppliedCoupon = (appliedCoupon || '').trim().toUpperCase();
+  const couponEvalKey = `${normalizedAppliedCoupon}|${baseSummary.subtotal}|${currentUser?.id || ''}`;
+
+  useEffect(() => {
+    if (
+      !normalizedAppliedCoupon ||
+      selectedItems.length === 0 ||
+      baseSummary.subtotal <= 0 ||
+      !currentUser ||
+      !canUseVoucherRole(currentUser)
+    ) {
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await validateVoucherApi({
+          code: normalizedAppliedCoupon,
+          subtotal: baseSummary.subtotal,
+          scope: 'shop',
+        });
+        if (cancelled) return;
+        setLiveCouponEval({
+          key: couponEvalKey,
+          code: res.voucher?.code || normalizedAppliedCoupon,
+          discountAmount: Number(res.discountAmount || 0),
+        });
+      } catch {
+        if (cancelled) return;
+        setLiveCouponEval({ key: couponEvalKey, code: '', discountAmount: 0 });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    baseSummary.subtotal,
+    couponEvalKey,
     currentUser,
-  });
+    normalizedAppliedCoupon,
+    selectedItems.length,
+  ]);
+
+  const effectiveDiscount =
+    normalizedAppliedCoupon && liveCouponEval.key === couponEvalKey
+      ? liveCouponEval.discountAmount
+      : 0;
+  const effectiveCouponCode =
+    normalizedAppliedCoupon && liveCouponEval.key === couponEvalKey
+      ? liveCouponEval.code
+      : '';
+  const summary = {
+    ...baseSummary,
+    discountAmount: effectiveDiscount,
+    appliedCouponCode: effectiveCouponCode,
+    total:
+      selectedItems.length === 0
+        ? 0
+        : Math.max(0, baseSummary.subtotal - effectiveDiscount + baseSummary.shippingFee),
+  };
 
   const productSavings = selectedItems.reduce((acc, item) => {
     const catalogProd =

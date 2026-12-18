@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   MessageSquareText,
@@ -10,10 +10,11 @@ import {
 } from 'lucide-react';
 import type { Booking, Language } from '@/types';
 import type { ServiceEntity } from '@/data/servicesData';
+import type { DoctorDirectoryItem } from '@/data/doctorsDirectory';
 import {
-  DoctorDirectoryItem,
-  getDoctorsWithLiveRatings,
-} from '@/data/doctorsDirectory';
+  fetchPublicDoctors,
+  type LiveDoctorDirectoryItem,
+} from '@/services/animora/doctorApi';
 import { StaffRoleBadge } from '../shared/ReviewUiPrimitives';
 import { StaffReviewsModal } from '../shared/StaffReviewsModal';
 
@@ -21,6 +22,7 @@ interface PreferredStaffSelectorProps {
   lang: Language;
   selectedService: ServiceEntity;
   bookings: Booking[];
+  liveDoctors?: LiveDoctorDirectoryItem[];
   doctorId: string;
   isPreferredStaff: boolean;
   onSelectAutoAssign: () => void;
@@ -35,6 +37,7 @@ export const PreferredStaffSelector = ({
   lang,
   selectedService,
   bookings,
+  liveDoctors,
   doctorId,
   isPreferredStaff,
   onSelectAutoAssign,
@@ -45,22 +48,51 @@ export const PreferredStaffSelector = ({
   const [doctorQuery, setDoctorQuery] = useState('');
   const [minDoctorRating, setMinDoctorRating] = useState<number>(0);
   const [viewingStaff, setViewingStaff] = useState<DoctorDirectoryItem | null>(null);
+  const [fetchedDoctors, setFetchedDoctors] = useState<LiveDoctorDirectoryItem[]>([]);
+  const [hasLoadedDoctors, setHasLoadedDoctors] = useState(false);
+
+  useEffect(() => {
+    if (Array.isArray(liveDoctors)) return;
+    let cancelled = false;
+    fetchPublicDoctors()
+      .then((rows) => {
+        if (!cancelled) setFetchedDoctors(rows);
+      })
+      .catch(() => {
+        if (!cancelled) setFetchedDoctors([]);
+      })
+      .finally(() => {
+        if (!cancelled) setHasLoadedDoctors(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [liveDoctors]);
+
+  const isLoadingDoctors = !Array.isArray(liveDoctors) && !hasLoadedDoctors;
 
   const isPickerOpen = expandedPicker || isPreferredStaff;
 
   const matchingDoctors = useMemo(() => {
+    const source = Array.isArray(liveDoctors) ? liveDoctors : fetchedDoctors;
+    const isSpaCategory = selectedService.category === 'spa';
     const q = doctorQuery.trim().toLowerCase();
-    return getDoctorsWithLiveRatings(bookings, selectedService.category).filter((d) => {
-      if (d.rating < minDoctorRating) return false;
-      if (!q) return true;
-      return (
-        d.name.toLowerCase().includes(q) ||
-        d.specialtyVi.toLowerCase().includes(q) ||
-        d.specialtyEn.toLowerCase().includes(q) ||
-        d.roleTitleVi.toLowerCase().includes(q)
-      );
-    });
-  }, [bookings, selectedService.category, doctorQuery, minDoctorRating]);
+    return source
+      .filter((d) =>
+        isSpaCategory ? d.staffRole === 'care_staff' : d.staffRole === 'vet'
+      )
+      .filter((d) => {
+        if (d.rating < minDoctorRating) return false;
+        if (!q) return true;
+        return (
+          d.name.toLowerCase().includes(q) ||
+          d.specialtyVi.toLowerCase().includes(q) ||
+          d.specialtyEn.toLowerCase().includes(q) ||
+          d.roleTitleVi.toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => b.rating - a.rating || b.reviewCount - a.reviewCount);
+  }, [liveDoctors, fetchedDoctors, selectedService.category, doctorQuery, minDoctorRating]);
 
   return (
     <div className="space-y-3" data-testid="doctor-finder-section">
@@ -101,7 +133,7 @@ export const PreferredStaffSelector = ({
             </div>
           </div>
           <span className="px-2 py-0.5 rounded-full text-[10.5px] font-extrabold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 shrink-0">
-            0₫
+            0đ
           </span>
         </button>
 
@@ -204,7 +236,13 @@ export const PreferredStaffSelector = ({
             </div>
           </div>
 
-          {matchingDoctors.length === 0 ? (
+          {isLoadingDoctors ? (
+            <p className="text-xs text-center py-3" style={{ color: 'var(--text-muted)' }}>
+              {isVi
+                ? 'Đang tải danh sách chuyên viên trực tiếp từ hệ thống...'
+                : 'Loading live specialists...'}
+            </p>
+          ) : matchingDoctors.length === 0 ? (
             <p className="text-xs text-center py-3" style={{ color: 'var(--text-muted)' }}>
               {isVi
                 ? 'Không tìm thấy chuyên viên phù hợp với bộ lọc.'
@@ -213,13 +251,16 @@ export const PreferredStaffSelector = ({
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               {matchingDoctors.map((doc) => {
-                const isDocSelected = isPreferredStaff && doctorId === doc.id;
+                const resolvedUserId = String(doc.userId || doc.id);
+                const isDocSelected =
+                  isPreferredStaff &&
+                  (doctorId === resolvedUserId || doctorId === doc.id);
                 const handleToggleSelect = () => {
                   if (isDocSelected) {
                     setExpandedPicker(false);
                     onSelectAutoAssign();
                   } else {
-                    onSelectPreferredDoctor(doc.id, doc.name);
+                    onSelectPreferredDoctor(resolvedUserId, doc.name);
                   }
                 };
                 return (
@@ -347,7 +388,10 @@ export const PreferredStaffSelector = ({
         primaryActionLabel={
           isVi ? 'Chọn chuyên viên này (+10%)' : 'Select this specialist (+10%)'
         }
-        onPrimaryAction={(doc) => onSelectPreferredDoctor(doc.id, doc.name)}
+        onPrimaryAction={(doc) => {
+          const liveDoc = doc as LiveDoctorDirectoryItem;
+          onSelectPreferredDoctor(String(liveDoc.userId || doc.id), doc.name);
+        }}
       />
     </div>
   );

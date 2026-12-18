@@ -6,7 +6,7 @@ import {
   getIsoDateLocal,
   LUNCH_SLOT,
   type ShiftSlot,
-  STAFF_PROFILES,
+  type StaffScheduleProfile,
   type StaffScheduleRole,
   TIME_SLOTS,
 } from "./scheduleData";
@@ -19,6 +19,7 @@ export interface MatrixDayInfo {
 
 interface ScheduleWeeklyMatrixProps {
   shifts: ShiftSlot[];
+  staffProfiles?: StaffScheduleProfile[];
   filterStaff: string;
   onSelectFilterStaff: (staffId: string) => void;
   filterRole?: "all" | StaffScheduleRole;
@@ -40,6 +41,7 @@ function formatShortStaffName(name: string): string {
 /** Staff role & color legend + 7-day real-date weekly shift matrix grid with coverage alerts. */
 export function ScheduleWeeklyMatrix({
   shifts,
+  staffProfiles,
   filterStaff,
   onSelectFilterStaff,
   filterRole = "all",
@@ -49,8 +51,9 @@ export function ScheduleWeeklyMatrix({
   onSelectShift,
 }: ScheduleWeeklyMatrixProps) {
   const todayIso = getIsoDateLocal(new Date());
+  const resolvedStaffProfiles = staffProfiles ?? [];
 
-  const visibleStaffProfiles = STAFF_PROFILES.filter(
+  const visibleStaffProfiles = resolvedStaffProfiles.filter(
     (st) => filterRole === "all" || st.role === filterRole
   );
 
@@ -74,18 +77,18 @@ export function ScheduleWeeklyMatrix({
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="font-bold text-zinc-500 mr-1">Nhóm nhân sự:</span>
               {[
-                { id: "all", label: `Tất cả (${STAFF_PROFILES.length})` },
+                { id: "all", label: `Tất cả (${resolvedStaffProfiles.length})` },
                 {
                   id: "vet",
-                  label: `Bác sĩ (${STAFF_PROFILES.filter((s) => s.role === "vet").length})`,
+                  label: `Bác sĩ (${resolvedStaffProfiles.filter((s) => s.role === "vet").length})`,
                 },
                 {
                   id: "care",
-                  label: `NV Chăm sóc (${STAFF_PROFILES.filter((s) => s.role === "care").length})`,
+                  label: `NV Chăm sóc (${resolvedStaffProfiles.filter((s) => s.role === "care").length})`,
                 },
                 {
                   id: "receptionist",
-                  label: `Lễ tân (${STAFF_PROFILES.filter((s) => s.role === "receptionist").length})`,
+                  label: `Lễ tân (${resolvedStaffProfiles.filter((s) => s.role === "receptionist").length})`,
                 },
               ].map((tab) => (
                 <button

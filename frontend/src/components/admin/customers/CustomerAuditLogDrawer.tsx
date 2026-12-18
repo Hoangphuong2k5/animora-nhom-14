@@ -17,7 +17,7 @@ import {
 import type {
   CustomerAuditCategory,
   CustomerAuditLogEntry,
-} from "@/utils/customerPolicy";
+} from "@/policies/customerPolicy";
 import { formatDateTimeDdMmYyyy } from "@/utils/dateFormat";
 
 interface CustomerAuditLogDrawerProps {
@@ -95,7 +95,7 @@ export function CustomerAuditLogDrawer({
       <SheetContent
         side="right"
         showCloseButton={true}
-        className="w-full data-[side=right]:w-full data-[side=right]:sm:max-w-xl p-0 gap-0 flex flex-col h-full bg-popover text-popover-foreground border-l border-border shadow-2xl"
+        className="w-full data-[side=right]:w-full data-[side=right]:sm:max-w-3xl p-0 gap-0 flex flex-col h-full bg-popover text-popover-foreground border-l border-border shadow-2xl"
       >
         <SheetHeader className="px-6 py-4 border-b border-border shrink-0 pr-12">
           <SheetTitle className="text-base font-heading font-extrabold flex items-center gap-2">
@@ -198,20 +198,20 @@ export function CustomerAuditLogDrawer({
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto_1fr] items-center gap-2 text-[11px]">
-                      <div className="p-2 rounded-xl bg-white dark:bg-card border border-zinc-200/70 dark:border-border/70">
-                        <span className="text-[9px] uppercase font-bold text-zinc-400 block">
+                      <div className="p-2.5 rounded-xl bg-white dark:bg-card border border-zinc-200/70 dark:border-border/70 min-w-0">
+                        <span className="text-[9px] uppercase font-bold text-zinc-400 block mb-0.5">
                           Trước thay đổi
                         </span>
-                        <span className="text-zinc-600 dark:text-muted-foreground">
+                        <span className="text-zinc-600 dark:text-muted-foreground break-words">
                           {entry.beforeState}
                         </span>
                       </div>
-                      <ArrowRight className="w-3.5 h-3.5 text-zinc-400 hidden sm:block" />
-                      <div className="p-2 rounded-xl bg-white dark:bg-card border border-emerald-500/25">
-                        <span className="text-[9px] uppercase font-bold text-emerald-600 dark:text-emerald-400 block">
+                      <ArrowRight className="w-3.5 h-3.5 text-zinc-400 hidden sm:block shrink-0" />
+                      <div className="p-2.5 rounded-xl bg-white dark:bg-card border border-emerald-500/25 min-w-0">
+                        <span className="text-[9px] uppercase font-bold text-emerald-600 dark:text-emerald-400 block mb-0.5">
                           Sau thay đổi
                         </span>
-                        <span className="font-semibold text-zinc-800 dark:text-foreground">
+                        <span className="font-semibold text-zinc-800 dark:text-foreground break-words">
                           {entry.afterState}
                         </span>
                       </div>

@@ -13,7 +13,7 @@ import { useLiveClinicSettings } from "@/hooks/portal/useLiveClinicSettings";
 import {
   POLICY_GROUP_META,
   POLICY_PARAMETER_SPECS,
-} from "@/utils/systemSettingsPolicy";
+} from "@/policies/systemSettingsPolicy";
 
 interface PolicyReferenceModalProps {
   open: boolean;
@@ -43,7 +43,7 @@ export function PolicyReferenceModal({
             </span>
           </DialogTitle>
           <DialogDescription className="text-xs text-muted-foreground">
-            Đồng bộ trực tiếp từ Cài đặt hệ thống (Admin). Thay đổi chính sách thuộc thẩm quyền Quản trị viên tại <code>/admin/settings</code>.
+            Đồng bộ trực tiếp từ cấu hình chính sách hệ thống do Quản trị viên thiết lập.
           </DialogDescription>
         </DialogHeader>
 

@@ -99,7 +99,7 @@ export function resolveContinueUrlFromSearch(search: string): string | null {
 }
 
 export function buildAuthUrlWithContinue(
-  authPath: '/dang-nhap' | '/dang-ky',
+  authPath: '/login' | '/register' | '/dang-nhap' | '/dang-ky',
   continueUrl?: string | null
 ): string {
   const safeContinue = sanitizeInternalUrl(continueUrl);

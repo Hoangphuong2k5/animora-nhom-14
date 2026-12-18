@@ -1,6 +1,9 @@
 import customerRepository from "../repositories/customer.repository.js";
+import adminRepository from "../repositories/admin.repository.js";
+import { AppDataSource } from "../config/data-source.js";
 import ApiError from "../utils/ApiError.js";
 import { USER_STATUS } from "../utils/constants.js";
+import { invalidateUserAuthCache } from "../middlewares/auth.middleware.js";
 
 /**
  * [MGR-CUS-01] Lấy danh sách khách hàng phân trang & tìm kiếm cho Manager/Admin
@@ -76,6 +79,14 @@ const updateCustomerStatus = async (
     );
   }
 
+  if (existingCustomer.isWalkIn || existingCustomer.is_walk_in || String(existingCustomer.accountStatus || "").toUpperCase() === "WALK_IN") {
+    throw new ApiError(
+      400,
+      "Khách vãng lai chưa có tài khoản Web nên không áp dụng thao tác khóa/mở khóa tài khoản.",
+      "CANNOT_LOCK_WALK_IN",
+    );
+  }
+
   const normalizedStatus =
     status.toLowerCase() === "locked" || status.toLowerCase() === "banned"
       ? USER_STATUS.LOCKED
@@ -85,6 +96,27 @@ const updateCustomerStatus = async (
     customerId,
     normalizedStatus,
   );
+
+  const entityUserId = existingCustomer.user_id ?? existingCustomer.userId ?? targetId;
+  invalidateUserAuthCache(entityUserId);
+
+  if (AppDataSource?.isInitialized) {
+    try {
+      await adminRepository.insertAuditLog({
+        actorUserId: currentManagerId || null,
+        actorRole: "AD",
+        auditGroup: "PROFILE",
+        actionType: "USER_STATUS_CHANGE",
+        entityName: "dbo.users",
+        entityId: String(entityUserId),
+        oldValues: { account_status: existingCustomer.accountStatus || existingCustomer.status || "ACTIVE" },
+        newValues: { account_status: normalizedStatus },
+        reason: reason || (normalizedStatus === USER_STATUS.LOCKED ? "Admin khóa tài khoản Web khách hàng" : "Admin mở khóa tài khoản Web khách hàng"),
+      });
+    } catch {
+      // Không chặn luồng chính nếu audit phụ gặp lỗi kết nối trong test
+    }
+  }
 
   return {
     customer: updatedCustomer,

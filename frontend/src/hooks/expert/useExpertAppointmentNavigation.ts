@@ -34,11 +34,17 @@ export function useExpertAppointmentNavigation(
   const openPrescriptionWizard = useCallback(
     (appt?: ExpertAppointment) => {
       const target = appt || fallbackAppointment;
-      router.push(
-        target
-          ? `${ROUTES.EXPERT_PRESCRIPTIONS_NEW}?appointmentId=${target.id}&petId=${target.petId}`
-          : ROUTES.EXPERT_PRESCRIPTIONS_NEW
-      );
+      if (!target) {
+        router.push(ROUTES.EXPERT_PRESCRIPTIONS_NEW);
+        return;
+      }
+      const qs = new URLSearchParams();
+      qs.set("appointmentId", target.id);
+      qs.set("petId", target.petId);
+      if (target.medicalRecordId) {
+        qs.set("medicalRecordId", target.medicalRecordId);
+      }
+      router.push(`${ROUTES.EXPERT_PRESCRIPTIONS_NEW}?${qs.toString()}`);
     },
     [fallbackAppointment, router]
   );

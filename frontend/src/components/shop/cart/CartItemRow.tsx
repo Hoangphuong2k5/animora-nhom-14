@@ -15,7 +15,7 @@ import {
   formatVnd,
   getCartItemKey,
   resolveProductSpecDetails,
-} from '@/utils/cartLogic';
+} from '@/policies/cartLogic';
 import { handleSpaLinkClick } from '@/utils/spaNavigation';
 
 interface CartItemRowProps {
@@ -199,7 +199,7 @@ export const CartItemRow = ({
             }
             className="group w-20 h-20 sm:w-24 sm:h-24 rounded-2xl border p-2 shrink-0 flex items-center justify-center overflow-hidden focus-visible:outline-2 focus-visible:outline-[#FF7F6B] transition-shadow hover:shadow-sm"
             style={{
-              backgroundColor: '#FFFFFF',
+              backgroundColor: 'var(--surface-2)',
               borderColor: isSelected
                 ? 'color-mix(in srgb, var(--primary) 22%, var(--border))'
                 : 'var(--border)',
@@ -313,7 +313,7 @@ export const CartItemRow = ({
                       style={{
                         backgroundColor:
                           'color-mix(in srgb, var(--coral) 18%, var(--surface))',
-                        color: 'var(--coral)',
+                        color: 'var(--coral-text)',
                       }}
                     >
                       -{discountPercent}%

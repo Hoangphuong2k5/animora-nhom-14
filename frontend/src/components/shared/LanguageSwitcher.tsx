@@ -3,7 +3,7 @@
 import React from "react";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { useTranslation } from "@/components/providers/I18nProvider";
-import { getLanguageToggleMeta } from "@/utils/petLogic";
+import { getLanguageToggleMeta } from "@/policies/petLogic";
 import { Language } from "@/types";
 
 interface LanguageSwitcherProps {

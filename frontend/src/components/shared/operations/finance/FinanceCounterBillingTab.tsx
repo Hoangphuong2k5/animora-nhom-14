@@ -26,7 +26,7 @@ import { formatDateTimeDdMmYyyy } from "@/utils/dateFormat";
 import {
   type FinanceWorkspaceMode,
   normalizePaymentMethodV15,
-} from "@/utils/financePolicy";
+} from "@/policies/financePolicy";
 
 interface FinanceCounterBillingTabProps {
   invoices: ServiceInvoiceRecord[];

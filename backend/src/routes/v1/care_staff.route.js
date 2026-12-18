@@ -7,6 +7,7 @@ import { ROLES } from '../../utils/constants.js';
 import { careStaffController } from '../../controllers/care_staff.controller.js';
 import {
   careStepSchema,
+  completeCareTaskSchema,
   updateStaffNotesSchema,
   careStaffLeaveSchema,
 } from '../../validators/care_staff.validator.js';
@@ -21,13 +22,14 @@ router.use(verifyToken, authorizeRoles(ROLES.NVCS, ROLES.CARE_STAFF, ROLES.QL, R
 // ==========================================
 router.get('/tasks', careStaffController.getCareTasks);
 router.get('/tasks/:id', careStaffController.getCareTaskDetail);
-router.post('/tasks/:id/step', validate(careStepSchema), careStaffController.updateCareStep);
-router.put('/tasks/:id/notes', validate(updateStaffNotesSchema), careStaffController.updateStaffNotes);
+router.post('/tasks/:id/step', authorizeRoles(ROLES.NVCS, ROLES.CARE_STAFF), validate(careStepSchema), careStaffController.updateCareStep);
+router.post('/tasks/:id/complete', authorizeRoles(ROLES.NVCS, ROLES.CARE_STAFF), validate(completeCareTaskSchema), careStaffController.completeCareTask);
+router.put('/tasks/:id/notes', authorizeRoles(ROLES.NVCS, ROLES.CARE_STAFF), validate(updateStaffNotesSchema), careStaffController.updateStaffNotes);
 
 // ==========================================
 // MODULE 2: LEAVE REQUESTS
 // ==========================================
 router.get('/leaves', careStaffController.getLeaves);
-router.post('/leaves', validate(careStaffLeaveSchema), careStaffController.requestLeave);
+router.post('/leaves', authorizeRoles(ROLES.NVCS, ROLES.CARE_STAFF), validate(careStaffLeaveSchema), careStaffController.requestLeave);
 
 export default router;

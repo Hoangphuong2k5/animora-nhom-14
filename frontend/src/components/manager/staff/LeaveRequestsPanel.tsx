@@ -18,26 +18,33 @@ import {
 import { toast } from "sonner";
 import { useAuth } from "@/hooks/useAuth";
 import { formatDateDdMmYyyy } from "@/utils/dateFormat";
-import { getLeaveTypeLabel } from "@/utils/expertPolicy";
+import {
+  getLeaveTypeLabel,
+  isQuotaLimitedLeaveType,
+  mapBackendReasonGroupToLeaveType,
+} from "@/policies/expertPolicy";
 import {
   ADMIN_BOOKINGS_SYNC_EVENT,
   EXPERT_SYNC_EVENT,
   STAFF_AUDIT_SYNC_EVENT,
-  approveOrRejectExpertLeaveWithResult,
-  previewRegularLeaveApproval,
-  readAllExpertProfiles,
-  readAllExpertShiftRequests,
-  readLiveBookingsSnapshot,
-  readStaffAuditLogs,
   type AggregatedShiftRequest,
   type RegularLeaveApprovalPreview,
-} from "@/utils/clinicalSync";
+} from "@/sync/clinicalSync";
 import {
   RECEPTIONIST_SYNC_EVENT,
-  readReceptionistLeaveRequests,
-  reviewReceptionistLeaveRequest,
   type ReceptionistLeaveRequest,
 } from "@/data/receptionistOpsData";
+import {
+  fetchManagerBookingsApi,
+  fetchManagerExtraShiftsApi,
+  fetchManagerLeavesApi,
+  fetchManagerStaffApi,
+  reviewManagerLeaveApi,
+  type ExtraShiftRow,
+  type ManagerBookingRow,
+  type ManagerLeaveRow,
+  type SubordinateStaffRow,
+} from "@/services/animora/managerApi";
 import {
   Dialog,
   DialogContent,
@@ -151,15 +158,13 @@ export function LeaveRequestsPanel({ readOnly = false }: LeaveRequestsPanelProps
   const managerDisplayName =
     currentManager?.fullName?.trim() || "Quản lý phòng khám";
 
-  const [expertItems, setExpertItems] = useState<AggregatedShiftRequest[]>(() =>
-    typeof window !== "undefined" ? readAllExpertShiftRequests() : []
-  );
-  const [recItems, setRecItems] = useState<ReceptionistLeaveRequest[]>(() =>
-    typeof window !== "undefined" ? readReceptionistLeaveRequests() : []
-  );
-  const [expertProfiles, setExpertProfiles] = useState<ExpertProfile[]>(() =>
-    typeof window !== "undefined" ? readAllExpertProfiles() : []
-  );
+  const [expertItems, setExpertItems] = useState<AggregatedShiftRequest[]>([]);
+  const [recItems, setRecItems] = useState<ReceptionistLeaveRequest[]>([]);
+  const [expertProfiles, setExpertProfiles] = useState<ExpertProfile[]>([]);
+  const [rawBookings, setRawBookings] = useState<ManagerBookingRow[]>([]);
+  const [rawStaff, setRawStaff] = useState<SubordinateStaffRow[]>([]);
+  const [rawLeaves, setRawLeaves] = useState<ManagerLeaveRow[]>([]);
+  const [rawExtraShifts, setRawExtraShifts] = useState<ExtraShiftRow[]>([]);
   const [pendingCoordQueue, setPendingCoordQueue] = useState<
     PendingEmergencyBookingItem[]
   >([]);
@@ -190,50 +195,154 @@ export function LeaveRequestsPanel({ readOnly = false }: LeaveRequestsPanelProps
   const [approveNote, setApproveNote] = useState<string>("");
   const [approveCoverStaff, setApproveCoverStaff] = useState<string>("");
 
-  const refreshRequests = useCallback(() => {
-    setExpertItems(readAllExpertShiftRequests());
-    setRecItems(readReceptionistLeaveRequests());
-    setExpertProfiles(readAllExpertProfiles());
-    const bookings = readLiveBookingsSnapshot();
-    const coordItems: PendingEmergencyBookingItem[] = bookings
-      .filter(
-        (b) =>
-          String(b.status || "") === "Cần điều phối" ||
-          Boolean(b.needsEmergencyReassign)
-      )
-      .filter((b) => {
-        const st = String(b.status || "");
-        return st !== "Đã hủy" && st !== "Hoàn thành" && st !== "Không đến";
-      })
-      .map((b) => ({
-        id: String(b.id || ""),
-        code: String(b.code || b.id || ""),
-        date: String(b.date || ""),
-        startTime: String(b.startTime || b.timeSlot || "09:00").slice(0, 5),
-        staffName: String(b.doctorName || b.staffName || "Nhân sự"),
-        petName: String(b.petName || "Thú cưng"),
-        serviceName: String(b.service || "Dịch vụ"),
-        isPreferredStaff: Boolean(b.isPreferredStaff),
-      }));
-    setPendingCoordQueue(coordItems);
-    setLeaveAuditCount(
-      readStaffAuditLogs().filter((l) => l.category !== "salary").length
-    );
+  const refreshRequests = useCallback(async () => {
+    try {
+      const [leaveRows, staffRows, bookingRows, extraShiftRows] = await Promise.all([
+        fetchManagerLeavesApi(),
+        fetchManagerStaffApi(),
+        fetchManagerBookingsApi().catch(() => []),
+        fetchManagerExtraShiftsApi().catch(() => []),
+      ]);
+      setRawLeaves(leaveRows);
+      setRawStaff(staffRows);
+      setRawBookings(bookingRows);
+      setRawExtraShifts(extraShiftRows);
+
+      const profiles: ExpertProfile[] = staffRows
+        .filter((s) => s.staff_role !== "LT")
+        .map((s) => ({
+          id: String(s.user_id),
+          fullName: s.full_name,
+          email: s.email,
+          phone: s.phone_number || "",
+          avatar: "",
+          expertType: s.staff_role === "BS" ? "vet" : "groomer",
+          employmentType: "full_time",
+          bio: s.specialization || "",
+          yearsOfExperience: 3,
+          specialties: s.specialization ? [s.specialization] : [],
+          certificates: [],
+          joinedAt: (s.created_at || "2026-01-01").slice(0, 10),
+        }));
+      setExpertProfiles(profiles);
+
+      const profileById = new Map(profiles.map((p) => [p.id, p]));
+
+      const mappedExpertReqs: AggregatedShiftRequest[] = leaveRows
+        .filter((l) => l.staff_role !== "LT")
+        .map((l) => {
+          const st = String(l.leave_status || "").toUpperCase();
+          const uid = String(l.staff_user_id);
+          const prof = profileById.get(uid) || {
+            id: uid,
+            fullName: l.staff_name,
+            email: l.staff_email || "",
+            phone: "",
+            avatar: "",
+            expertType: l.staff_role === "BS" ? "vet" : "groomer",
+            employmentType: "full_time" as const,
+            bio: "",
+            specialties: [],
+            certificates: [],
+            joinedAt: "2026-01-01",
+          };
+          return {
+            expertId: uid,
+            profile: prof,
+            request: {
+              id: String(l.leave_request_id),
+              expertId: uid,
+              kind: "leave",
+              leaveType: mapBackendReasonGroupToLeaveType(
+                l.leave_category,
+                l.leave_reason_group
+              ),
+              date: String(l.leave_date || "").slice(0, 10),
+              reason: l.reason_detail || l.leave_reason_group,
+              status:
+                st === "APPROVED"
+                  ? "approved"
+                  : st === "REJECTED" || st === "CANCELLED"
+                    ? "rejected"
+                    : "pending",
+              createdAt: l.created_at || new Date().toISOString(),
+              exceedsMonthlyLeaveLimit: Boolean(l.is_over_quota_unpaid),
+              adminNote: l.review_note || undefined,
+            },
+          };
+        });
+      setExpertItems(mappedExpertReqs);
+
+      const mappedRecReqs: ReceptionistLeaveRequest[] = leaveRows
+        .filter((l) => l.staff_role === "LT")
+        .map((l) => {
+          const st = String(l.leave_status || "").toUpperCase();
+          return {
+            id: String(l.leave_request_id),
+            staffId: String(l.staff_user_id),
+            staffName: l.staff_name,
+            staffEmail: l.staff_email || "",
+            date: String(l.leave_date || "").slice(0, 10),
+            leaveType: mapBackendReasonGroupToLeaveType(
+              l.leave_category,
+              l.leave_reason_group
+            ),
+            reason: l.reason_detail || l.leave_reason_group,
+            status:
+              st === "APPROVED"
+                ? "approved"
+                : st === "REJECTED" || st === "CANCELLED"
+                  ? "rejected"
+                  : "pending",
+            createdAt: l.created_at || new Date().toISOString(),
+            managerNote: l.review_note || undefined,
+            coverStaffName: l.replacement_staff_note || undefined,
+            exceedsMonthlyLeaveLimit: Boolean(l.is_over_quota_unpaid),
+          };
+        });
+      setRecItems(mappedRecReqs);
+
+      const coordItems: PendingEmergencyBookingItem[] = bookingRows
+        .filter(
+          (b) =>
+            String(b.appointment_status || "").toUpperCase() === "NEEDS_REASSIGNMENT"
+        )
+        .map((b) => ({
+          id: String(b.appointment_id),
+          code: b.appointment_code || `DL-${b.appointment_id}`,
+          date: String(b.scheduled_date || "").slice(0, 10),
+          startTime: String(b.start_time || "09:00").slice(0, 5),
+          staffName: b.staff_name || "Nhân sự",
+          petName: b.pet_name || "Thú cưng",
+          serviceName: b.service_name || "Dịch vụ",
+          isPreferredStaff: Number(b.preferred_surcharge_total ?? 0) > 0,
+        }));
+      setPendingCoordQueue(coordItems);
+      setLeaveAuditCount(
+        leaveRows.filter((l) => String(l.leave_status || "").toUpperCase() !== "PENDING")
+          .length
+      );
+    } catch {
+      // handled gracefully without crashing render
+    }
   }, []);
 
   useEffect(() => {
-    queueMicrotask(refreshRequests);
-    window.addEventListener(EXPERT_SYNC_EVENT, refreshRequests);
-    window.addEventListener(RECEPTIONIST_SYNC_EVENT, refreshRequests);
-    window.addEventListener(ADMIN_BOOKINGS_SYNC_EVENT, refreshRequests);
-    window.addEventListener(STAFF_AUDIT_SYNC_EVENT, refreshRequests);
-    window.addEventListener("storage", refreshRequests);
+    let cancelled = false;
+    const triggerRefresh = () => {
+      if (!cancelled) void refreshRequests();
+    };
+    queueMicrotask(triggerRefresh);
+    window.addEventListener(EXPERT_SYNC_EVENT, triggerRefresh);
+    window.addEventListener(RECEPTIONIST_SYNC_EVENT, triggerRefresh);
+    window.addEventListener(ADMIN_BOOKINGS_SYNC_EVENT, triggerRefresh);
+    window.addEventListener(STAFF_AUDIT_SYNC_EVENT, triggerRefresh);
     return () => {
-      window.removeEventListener(EXPERT_SYNC_EVENT, refreshRequests);
-      window.removeEventListener(RECEPTIONIST_SYNC_EVENT, refreshRequests);
-      window.removeEventListener(ADMIN_BOOKINGS_SYNC_EVENT, refreshRequests);
-      window.removeEventListener(STAFF_AUDIT_SYNC_EVENT, refreshRequests);
-      window.removeEventListener("storage", refreshRequests);
+      cancelled = true;
+      window.removeEventListener(EXPERT_SYNC_EVENT, triggerRefresh);
+      window.removeEventListener(RECEPTIONIST_SYNC_EVENT, triggerRefresh);
+      window.removeEventListener(ADMIN_BOOKINGS_SYNC_EVENT, triggerRefresh);
+      window.removeEventListener(STAFF_AUDIT_SYNC_EVENT, triggerRefresh);
     };
   }, [refreshRequests]);
 
@@ -313,90 +422,152 @@ export function LeaveRequestsPanel({ readOnly = false }: LeaveRequestsPanelProps
     setApproveNote("");
     setApproveCoverStaff("");
     if (item.source === "expert") {
-      const preview = previewRegularLeaveApproval(item.staffId, item.reqId);
-      setApprovePreview(preview);
+      const targetRoleCode = item.role === "vet" ? "BS" : "NVCS";
+      const leaveDate = String(item.date || "").slice(0, 10);
+      const dayBookings = rawBookings.filter(
+        (b) =>
+          String(b.scheduled_date || "").slice(0, 10) === leaveDate &&
+          !["CANCELLED", "NO_SHOW", "HOLD_EXPIRED"].includes(
+            String(b.appointment_status || "").toUpperCase()
+          )
+      );
+      const staffDayBookings = dayBookings.filter(
+        (b) => String(b.staff_user_id ?? "") === String(item.staffId)
+      );
+
+      const approvedLeaveIdsOnDate = new Set(
+        rawLeaves
+          .filter(
+            (l) =>
+              String(l.leave_date || "").slice(0, 10) === leaveDate &&
+              String(l.leave_status || "").toUpperCase() === "APPROVED"
+          )
+          .map((l) => String(l.staff_user_id))
+      );
+
+      const availablePeers = rawStaff.filter(
+        (s) =>
+          s.staff_role === targetRoleCode &&
+          Boolean(s.is_active) &&
+          String(s.user_id) !== String(item.staffId) &&
+          !approvedLeaveIdsOnDate.has(String(s.user_id))
+      );
+
+      const preferredConflicts: RegularLeaveApprovalPreview["preferredConflicts"] = [];
+      const plannedReassignments: RegularLeaveApprovalPreview["plannedReassignments"] = [];
+      const unassignableBookings: RegularLeaveApprovalPreview["unassignableBookings"] = [];
+
+      for (const b of staffDayBookings) {
+        const isPref =
+          Boolean(b.is_preferred_staff) || Number(b.preferred_surcharge_total ?? 0) > 0;
+        const bStart = String(b.start_time || "09:00").slice(0, 5);
+        const bEnd = String(b.end_time || "10:00").slice(0, 5);
+        const baseInfo = {
+          bookingId: String(b.appointment_id),
+          bookingCode: b.appointment_code || `DL-${b.appointment_id}`,
+          customerName: b.customer_name || "Khách hàng",
+          petName: b.pet_name || "Thú cưng",
+          serviceName: b.service_name || "Dịch vụ",
+          timeSlot: `${bStart} - ${bEnd}`,
+          startTime: bStart,
+          endTime: bEnd,
+          fromStaffId: item.staffId,
+          fromStaffName: item.staffName,
+          isPreferredStaff: isPref,
+        };
+        if (isPref) {
+          preferredConflicts.push(baseInfo);
+        } else {
+          const freePeer = availablePeers.find((peer) => {
+            const peerBusy = dayBookings.some(
+              (pb) =>
+                String(pb.staff_user_id ?? "") === String(peer.user_id) &&
+                String(pb.start_time || "").slice(0, 5) < bEnd &&
+                String(pb.end_time || "").slice(0, 5) > bStart
+            );
+            return !peerBusy;
+          });
+          if (freePeer) {
+            plannedReassignments.push({
+              ...baseInfo,
+              toStaffId: String(freePeer.user_id),
+              toStaffName: freePeer.full_name,
+            });
+          } else {
+            unassignableBookings.push(baseInfo);
+          }
+        }
+      }
+
+      const willLeaveZeroVets =
+        targetRoleCode === "BS" && availablePeers.length === 0;
+      const invalidatedSupplementalCount = rawExtraShifts.filter(
+        (es) =>
+          String(es.staff_user_id) === String(item.staffId) &&
+          String(es.work_date || "").slice(0, 10) === leaveDate
+      ).length;
+
+      setApprovePreview({
+        expertId: item.staffId,
+        staffName: item.staffName,
+        role: item.role === "vet" ? "vet" : "care",
+        reqId: item.reqId,
+        date: item.date,
+        canApprove:
+          preferredConflicts.length === 0 && unassignableBookings.length === 0,
+        preferredConflicts,
+        plannedReassignments,
+        unassignableBookings,
+        willLeaveZeroVets,
+        invalidatedSupplementalCount,
+      });
     } else {
       setApprovePreview(null);
     }
     setApproveModalItem(item);
   };
 
-  const handleConfirmApprove = () => {
+  const handleConfirmApprove = async () => {
     if (!approveModalItem || readOnly) return;
-
-    if (approveModalItem.source === "receptionist") {
-      const res = reviewReceptionistLeaveRequest(
-        approveModalItem.reqId,
-        "approved",
-        managerDisplayName,
-        approveNote,
-        approveCoverStaff
-      );
-      if (!res) {
-        toast.error("Không tìm thấy đơn xin nghỉ phép của Lễ tân.");
-        return;
-      }
-      refreshRequests();
+    const noteParts = [approveNote.trim()];
+    if (approveModalItem.source === "receptionist" && approveCoverStaff.trim()) {
+      noteParts.push(`Trực quầy thay: ${approveCoverStaff.trim()}`);
+    }
+    try {
+      await reviewManagerLeaveApi(approveModalItem.reqId, {
+        leaveStatus: "APPROVED",
+        reviewNote: noteParts.filter(Boolean).join(" • ") || undefined,
+      });
+      await refreshRequests();
       setApproveModalItem(null);
       toast.success(
-        approveCoverStaff.trim()
-          ? `Đã duyệt đơn Lễ tân (Trực quầy thay: ${approveCoverStaff.trim()}, không khóa slot khách)!`
-          : "Đã duyệt đơn nghỉ phép Lễ tân (không khóa slot khách hàng)!"
+        approveModalItem.source === "receptionist"
+          ? "Đã duyệt đơn nghỉ phép Lễ tân!"
+          : "Đã phê duyệt đơn nghỉ phép và cập nhật lịch trực!"
       );
-      return;
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Không thể phê duyệt đơn nghỉ phép."
+      );
     }
-
-    const res = approveOrRejectExpertLeaveWithResult(
-      approveModalItem.staffId,
-      approveModalItem.reqId,
-      "approved",
-      approveNote,
-      managerDisplayName
-    );
-    if (!res.ok) {
-      toast.error(res.error || "Không thể duyệt đơn nghỉ phép.");
-      return;
-    }
-    refreshRequests();
-    setApproveModalItem(null);
-    toast.success(
-      res.reassignedCount > 0
-        ? `Đã duyệt đơn & tự động chuyển ${res.reassignedCount} lịch tự gán sang đồng nghiệp rảnh!`
-        : "Đã phê duyệt đơn nghỉ phép và khóa slot trên lịch chuyên viên!"
-    );
   };
 
-  const handleRejectConfirmed = (reason: string) => {
+  const handleRejectConfirmed = async (reason: string) => {
     if (!rejectTarget || readOnly) return;
-    if (rejectTarget.source === "receptionist") {
-      const res = reviewReceptionistLeaveRequest(
-        rejectTarget.reqId,
-        "rejected",
-        managerDisplayName,
-        reason
+    try {
+      await reviewManagerLeaveApi(rejectTarget.reqId, {
+        leaveStatus: "REJECTED",
+        reviewNote: reason.trim(),
+      });
+      await refreshRequests();
+      toast.success("Đã từ chối đơn nghỉ phép.");
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Không thể từ chối đơn nghỉ phép."
       );
-      if (!res) {
-        toast.error("Không tìm thấy đơn xin nghỉ phép của Lễ tân.");
-      } else {
-        refreshRequests();
-        toast.success("Đã từ chối đơn nghỉ phép Lễ tân và gửi phản hồi.");
-      }
-    } else {
-      const res = approveOrRejectExpertLeaveWithResult(
-        rejectTarget.staffId,
-        rejectTarget.reqId,
-        "rejected",
-        reason,
-        managerDisplayName
-      );
-      if (!res.ok) {
-        toast.error(res.error || "Không thể từ chối đơn đăng ký.");
-      } else {
-        refreshRequests();
-        toast.success("Đã từ chối đơn và nhả trạng thái hold slot cho chuyên viên.");
-      }
+    } finally {
+      setRejectTarget(null);
     }
-    setRejectTarget(null);
   };
 
   return (
@@ -634,7 +805,7 @@ export function LeaveRequestsPanel({ readOnly = false }: LeaveRequestsPanelProps
             <TableHeader className="bg-[#FBF6F7] dark:bg-muted/60">
               <TableRow className="hover:bg-transparent">
                 <TableHead className={thClass}>Nhân sự</TableHead>
-                <TableHead className={thClass}>Loại nghỉ</TableHead>
+                <TableHead className={thClass}>Loại đơn nghỉ</TableHead>
                 <TableHead className={thClass}>Ngày nghỉ</TableHead>
                 <TableHead className={thClass}>Thời lượng</TableHead>
                 <TableHead className={thClass}>Lý do &amp; Cảnh báo chính sách</TableHead>
@@ -675,18 +846,26 @@ export function LeaveRequestsPanel({ readOnly = false }: LeaveRequestsPanelProps
                       </div>
                     </TableCell>
 
-                    <TableCell className="py-3 px-3">
+                    <TableCell className="py-3 px-3 space-y-1">
                       <div className="font-bold text-zinc-900 dark:text-foreground">
                         {item.leaveType === "emergency"
                           ? item.role === "receptionist"
                             ? "Nghỉ gấp LT (QL tạo hộ)"
                             : "Nghỉ đột xuất (QL tạo)"
-                          : "Nghỉ phép thường"}
+                          : getLeaveTypeLabel(item.leaveType)}
                       </div>
                       {item.leaveType && (
-                        <div className="text-[10px] text-zinc-500">
-                          Loại: {getLeaveTypeLabel(item.leaveType)}
-                        </div>
+                        <span
+                          className={`inline-block px-1.5 py-0.5 rounded-md text-[10px] font-bold ${
+                            isQuotaLimitedLeaveType(item.leaveType)
+                              ? "bg-zinc-100 dark:bg-muted text-zinc-600 dark:text-zinc-300"
+                              : "bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300"
+                          }`}
+                        >
+                          {isQuotaLimitedLeaveType(item.leaveType)
+                            ? "Trừ quỹ 4N/tháng"
+                            : "Không trừ quỹ tháng"}
+                        </span>
                       )}
                     </TableCell>
 

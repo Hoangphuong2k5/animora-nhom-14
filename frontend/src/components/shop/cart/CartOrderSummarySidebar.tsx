@@ -12,7 +12,7 @@ import {
   Truck,
 } from 'lucide-react';
 import { Language, UserAccount } from '@/types';
-import { calculateCartSummary, formatVnd } from '@/utils/cartLogic';
+import { calculateCartSummary, formatVnd } from '@/policies/cartLogic';
 import { STANDARD_SHIPPING_FEE } from '@/constants/cart.constant';
 import { Textarea } from '@/components/ui/textarea';
 import { ShopVoucherPicker } from '../shared/ShopVoucherPicker';

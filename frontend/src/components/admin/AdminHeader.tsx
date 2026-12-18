@@ -1,11 +1,10 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   Calendar,
   CalendarCheck,
-  Clock,
   Dog,
   ExternalLink,
   LayoutDashboard,
@@ -21,39 +20,20 @@ import {
 import { devLogoutAction } from "@/actions/auth.action";
 import { ROUTES } from "@/constants/config.constant";
 import { toast } from "sonner";
+import { useAuth } from "@/contexts/AuthContext";
 import {
   PortalHeader,
-  PortalNotificationItem,
   PortalNotificationPopover,
   PortalQuickSearch,
   PortalSearchResultItem,
   PortalUserMenu,
 } from "@/components/shared/portal";
-import { safeGetStorage, safeSetStorage } from "@/utils/cartLogic";
-import {
-  MANAGER_NOTIF_STORAGE_KEY,
-  MANAGER_NOTIF_SYNC_EVENT,
-  readManagerNotifications,
-  type ManagerNotificationRecord,
-} from "@/utils/clinicalSync";
+import { useOperationalNotifications } from "@/hooks/portal/useOperationalNotifications";
 import { useLiveDashboardSnapshot } from "@/hooks/portal/useLiveDashboardSnapshot";
 import {
-  ADMIN_NOTIF_READ_IDS_KEY,
-  remapPortalHrefForAdmin,
   searchPortalEntities,
   type PortalEntitySearchHit,
-} from "@/utils/dashboardPolicy";
-
-function getAdminNotifIcon(type: ManagerNotificationRecord["type"]) {
-  switch (type) {
-    case "booking":
-      return <Clock className="size-4 text-sky-500" />;
-    case "stock":
-      return <Package className="size-4 text-amber-500" />;
-    case "staff":
-      return <UserCheck className="size-4 text-indigo-500" />;
-  }
-}
+} from "@/policies/dashboardPolicy";
 
 function getEntityIcon(category: PortalEntitySearchHit["category"]) {
   switch (category) {
@@ -78,35 +58,20 @@ function getEntityIcon(category: PortalEntitySearchHit["category"]) {
 
 export default function AdminHeader() {
   const router = useRouter();
-  const { entities } = useLiveDashboardSnapshot("30d");
+  const { currentUser } = useAuth();
+  const { entities } = useLiveDashboardSnapshot("30d", { portal: "admin" });
 
   const [searchQuery, setSearchQuery] = useState("");
-  const [showNotifications, setShowNotifications] = useState(false);
-  const [rawNotifs, setRawNotifs] = useState<ManagerNotificationRecord[]>([]);
-  const [readIds, setReadIds] = useState<string[]>([]);
-
-  useEffect(() => {
-    const sync = () => {
-      setRawNotifs(readManagerNotifications());
-      const storedRead = safeGetStorage<string[]>(ADMIN_NOTIF_READ_IDS_KEY, []);
-      setReadIds(Array.isArray(storedRead) ? storedRead : []);
-    };
-    sync();
-    const handleStorage = (e: StorageEvent) => {
-      if (
-        e.key === MANAGER_NOTIF_STORAGE_KEY ||
-        e.key === ADMIN_NOTIF_READ_IDS_KEY
-      ) {
-        sync();
-      }
-    };
-    window.addEventListener(MANAGER_NOTIF_SYNC_EVENT, sync);
-    window.addEventListener("storage", handleStorage);
-    return () => {
-      window.removeEventListener(MANAGER_NOTIF_SYNC_EVENT, sync);
-      window.removeEventListener("storage", handleStorage);
-    };
-  }, []);
+  const {
+    showNotifications,
+    popoverItems,
+    unreadCount,
+    isRefreshing,
+    handleNotificationsOpenChange,
+    refreshNotifications,
+    markAllAsRead,
+    handleSelectNotification,
+  } = useOperationalNotifications("admin");
 
   const adminQuickLinks: PortalSearchResultItem[] = useMemo(
     () => [
@@ -208,6 +173,7 @@ export default function AdminHeader() {
       vouchers: entities.vouchers,
       customers: entities.customers,
       pets: entities.pets,
+      staff: entities.staff,
     }).map((hit) => ({
       id: hit.id,
       title: hit.title,
@@ -232,39 +198,14 @@ export default function AdminHeader() {
     }
   };
 
-  const popoverItems: PortalNotificationItem[] = useMemo(() => {
-    const readSet = new Set(readIds);
-    return rawNotifs.map((n) => ({
-      id: n.id,
-      title: n.title,
-      description: n.desc,
-      time: n.time,
-      unread: n.unread && !readSet.has(n.id),
-      icon: getAdminNotifIcon(n.type),
-      href: remapPortalHrefForAdmin(n.href),
-    }));
-  }, [rawNotifs, readIds]);
-
-  const unreadCount = popoverItems.filter((n) => n.unread).length;
-
-  const markAllAsRead = () => {
-    const allIds = Array.from(new Set([...readIds, ...rawNotifs.map((n) => n.id)]));
-    setReadIds(allIds);
-    safeSetStorage(ADMIN_NOTIF_READ_IDS_KEY, allIds);
-    toast.success("Đã đánh dấu tất cả thông báo hệ thống là đã đọc!");
-  };
-
-  const handleSelectNotification = (item: PortalNotificationItem) => {
-    if (!readIds.includes(item.id)) {
-      const next = [...readIds, item.id];
-      setReadIds(next);
-      safeSetStorage(ADMIN_NOTIF_READ_IDS_KEY, next);
-    }
-    if (item.href) {
-      setShowNotifications(false);
-      router.push(item.href);
-    }
-  };
+  const displayName = currentUser?.fullName || "Quản trị viên";
+  const displayEmail = currentUser?.email || "admin@animora.vn";
+  const initials = displayName
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(-2)
+    .map((part) => part.charAt(0).toUpperCase())
+    .join("") || "AD";
 
   return (
     <PortalHeader
@@ -288,8 +229,10 @@ export default function AdminHeader() {
           items={popoverItems}
           unreadCount={unreadCount}
           open={showNotifications}
-          onOpenChange={setShowNotifications}
-          title="Thông báo hệ thống (Chỉ xem)"
+          onOpenChange={handleNotificationsOpenChange}
+          onRefresh={refreshNotifications}
+          isRefreshing={isRefreshing}
+          title="Thông báo hệ thống"
           markAllReadLabel="Đọc tất cả"
           emptyLabel="Không có thông báo mới."
           tooltipLabel="Thông báo hệ thống"
@@ -300,10 +243,10 @@ export default function AdminHeader() {
       showThemeToggle={true}
       userSlot={
         <PortalUserMenu
-          name="Quản trị viên"
-          subtitle="admin@animora.vn"
-          menuTitle="Quản trị viên Animora"
-          initials="AD"
+          name={displayName}
+          subtitle={displayEmail}
+          menuTitle={displayName}
+          initials={initials}
           roleBadge={{
             label: "Super Admin",
             icon: ShieldCheck,

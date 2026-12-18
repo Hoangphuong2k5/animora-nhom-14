@@ -3,18 +3,7 @@
 
 import React from "react";
 import Link from "next/link";
-import {
-  CheckCircle2,
-  FileHeart,
-  History,
-  Lock,
-  Mail,
-  PawPrint,
-  Pencil,
-  Phone,
-  Plus,
-  UserRound,
-} from "lucide-react";
+import { CheckCircle2, FileHeart, History, Lock, Pencil, Plus } from "lucide-react";
 import { ExpertAppointment, ExpertPet, ExpertPetOwner, ExpertServiceDef } from "@/types/expert.type";
 import {
   Sheet,
@@ -28,11 +17,9 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 interface ClientPetDrawerProps {
   pet: ExpertPet | null;
   owner: ExpertPetOwner | null | undefined;
-  siblingPets?: ExpertPet[];
   appointments: ExpertAppointment[];
   services: ExpertServiceDef[];
   isVet?: boolean;
-  onSelectPet?: (petId: string) => void;
   onEdit?: (pet: ExpertPet) => void;
   onConfirmCustomerNote?: (
     petId: string,
@@ -45,11 +32,9 @@ interface ClientPetDrawerProps {
 export function ClientPetDrawer({
   pet,
   owner,
-  siblingPets = [],
   appointments,
   services,
   isVet = false,
-  onSelectPet,
   onEdit,
   onConfirmCustomerNote,
   onClose,
@@ -118,72 +103,6 @@ export function ClientPetDrawer({
                     </p>
                   </div>
                 </div>
-
-                {/* Chủ nuôi đi kèm trực tiếp với hồ sơ thú cưng */}
-                {owner && (
-                  <div className="p-3.5 rounded-2xl bg-[#FFF4E8]/80 dark:bg-[#4D1B2A]/35 border border-[#EBCFC6] dark:border-[#6E2E40] space-y-2.5 text-xs">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-[#6B1F2E] dark:text-[#FF7F6B]">
-                        <UserRound className="w-3.5 h-3.5" />
-                        <span>Chủ nuôi đi kèm hồ sơ</span>
-                      </span>
-                      <span className="text-[10px] font-semibold text-zinc-500 dark:text-zinc-400">
-                        {siblingPets.length + 1} thú cưng
-                      </span>
-                    </div>
-                    <div className="space-y-1">
-                      <div className="font-extrabold text-sm text-zinc-900 dark:text-foreground">
-                        {owner.fullName}
-                      </div>
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-zinc-600 dark:text-zinc-300">
-                        {owner.phone && (
-                          <a
-                            href={`tel:${owner.phone.replace(/\s+/g, "")}`}
-                            className="inline-flex items-center gap-1 font-semibold hover:text-[#6B1F2E] dark:hover:text-[#FF7F6B] transition-colors"
-                          >
-                            <Phone className="w-3 h-3 text-[#6B1F2E] dark:text-[#FF7F6B]" />
-                            <span>{owner.phone}</span>
-                          </a>
-                        )}
-                        {owner.email && (
-                          <span className="inline-flex items-center gap-1 text-zinc-500 dark:text-zinc-400">
-                            <Mail className="w-3 h-3" />
-                            <span>{owner.email}</span>
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    {siblingPets.length > 0 && (
-                      <div className="pt-2 border-t border-[#EBCFC6]/70 dark:border-[#6E2E40]/70 space-y-1.5">
-                        <div className="text-[10px] font-bold text-zinc-500 dark:text-zinc-400 flex items-center gap-1">
-                          <PawPrint className="w-3 h-3 text-[#6B1F2E] dark:text-[#FF7F6B]" />
-                          <span>Thú cưng khác cùng chủ nuôi ({siblingPets.length}):</span>
-                        </div>
-                        <div className="flex flex-wrap gap-1.5">
-                          {siblingPets.map((sib) => (
-                            <button
-                              key={sib.id}
-                              type="button"
-                              onClick={() => onSelectPet?.(sib.id)}
-                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-white dark:bg-card border border-zinc-200 dark:border-border hover:border-[#6B1F2E]/50 dark:hover:border-[#FF7F6B]/60 text-[11px] font-bold text-zinc-800 dark:text-foreground transition-colors cursor-pointer"
-                            >
-                              <img
-                                src={sib.photo}
-                                alt={sib.name}
-                                className="w-4 h-4 rounded-full object-cover shrink-0"
-                              />
-                              <span>{sib.name}</span>
-                              <span className="text-[10px] font-normal text-zinc-400">
-                                ({sib.breed})
-                              </span>
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
 
                 {/* Thông tin chuyên môn & hành vi (Chỉ xem cho NVCS theo v1.4 Mục 3.1) */}
                 <div className="p-3.5 rounded-2xl bg-zinc-50 dark:bg-card border border-zinc-200 dark:border-border space-y-2 text-xs">
@@ -305,6 +224,20 @@ export function ClientPetDrawer({
                   </div>
                 )}
 
+                {/* Owner info */}
+                {owner && (
+                  <div className="p-3.5 rounded-2xl bg-zinc-50 dark:bg-card border border-zinc-200 dark:border-border space-y-1 text-xs">
+                    <span className="text-[10px] font-bold uppercase text-zinc-400">
+                      Chủ sở hữu
+                    </span>
+                    <div className="font-bold text-zinc-900 dark:text-foreground">
+                      {owner.fullName}
+                    </div>
+                    <div className="text-zinc-500">{owner.phone}</div>
+                    <div className="text-zinc-400 text-[11px]">{owner.email}</div>
+                  </div>
+                )}
+
                 {/* Past Sessions with this Expert */}
                 <div className="space-y-2">
                   <span className="text-xs font-bold text-zinc-700 dark:text-foreground/80">
@@ -364,7 +297,7 @@ export function ClientPetDrawer({
                 </>
               ) : (
                 <div className="p-2.5 rounded-xl bg-zinc-50 dark:bg-muted/40 border border-zinc-200/70 dark:border-border text-[11px] text-zinc-500 text-center">
-                  Nhân viên chăm sóc có quyền <strong>Chỉ xem</strong> thông tin hồ sơ thú cưng (không chỉnh sửa cân nặng, dị ứng, hành vi và không truy cập Sổ sức khỏe/Kê đơn).
+                  Thông tin y tế và sổ sức khỏe do Bác sĩ phụ trách cập nhật.
                 </div>
               )}
             </div>

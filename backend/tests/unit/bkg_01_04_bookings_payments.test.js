@@ -65,9 +65,17 @@ describe('[BKG-01..04] Unit Tests - Đặt lịch, Hủy/Đổi lịch & Thanh t
     paymentService = new PaymentService(mockPaymentRepo, mockNotificationRepo);
   });
 
+  const getValidFutureSlot = (daysOffset = 2) => {
+    let dt = dayjs().add(daysOffset, 'day').hour(9).minute(0).second(0).millisecond(0);
+    while (dt.day() === 0) {
+      dt = dt.add(1, 'day');
+    }
+    return dt.format('YYYY-MM-DDTHH:mm:ss');
+  };
+
   describe('BookingService', () => {
     test('TC-1: createBooking() tạo lịch hẹn thành công và gửi thông báo cho Bác sĩ', async () => {
-      const futureAt = dayjs().add(3, 'day').toISOString();
+      const futureAt = getValidFutureSlot(3);
       mockBookingRepo.resolveCustomerByUserId.mockResolvedValue({ CustomerID: 5, UserID: 10 });
       mockBookingRepo.findPetById.mockResolvedValue({ PetID: 2, CustomerID: 5, PetName: 'Milo' });
       mockBookingRepo.findServicesByIds.mockResolvedValue([
@@ -121,7 +129,7 @@ describe('[BKG-01..04] Unit Tests - Đặt lịch, Hủy/Đổi lịch & Thanh t
     });
 
     test('TC-2: createBooking() chặn gán CareStaff cho dịch vụ y tế (medical)', async () => {
-      const futureAt = dayjs().add(2, 'day').toISOString();
+      const futureAt = getValidFutureSlot(2);
       mockBookingRepo.resolveCustomerByUserId.mockResolvedValue({ CustomerID: 5, UserID: 10 });
       mockBookingRepo.findPetById.mockResolvedValue({ PetID: 2, CustomerID: 5 });
       mockBookingRepo.findServicesByIds.mockResolvedValue([
@@ -158,7 +166,7 @@ describe('[BKG-01..04] Unit Tests - Đặt lịch, Hủy/Đổi lịch & Thanh t
       ).rejects.toMatchObject({ statusCode: 400, errorCode: 'EXCEED_MAX_ADVANCE_DAYS' });
     });
 
-    test('TC-4: cancelBooking() tính phí 50% khi hủy dưới 3 giờ và hoàn 50% nếu đã trả trước', async () => {
+    test('TC-4: cancelBooking() tính phí 30% khi hủy dưới 3 giờ và hoàn 70% nếu đã trả trước (v2.0)', async () => {
       const inTwoHours = dayjs().add(2, 'hour').toDate();
       mockBookingRepo.findAppointmentById.mockResolvedValue({
         AppointmentID: 301,
@@ -172,14 +180,14 @@ describe('[BKG-01..04] Unit Tests - Đặt lịch, Hủy/Đổi lịch & Thanh t
         customer: { CustomerID: 5, UserID: 10 },
       });
       mockBookingRepo.findLastPaidPaymentByAppointment.mockResolvedValue({ PaymentID: 55 });
-      mockBookingRepo.createCancelRefund.mockResolvedValue({ RefundID: 9, RefundAmount: 100000 });
+      mockBookingRepo.createCancelRefund.mockResolvedValue({ RefundID: 9, RefundAmount: 140000 });
       mockBookingRepo.updateAppointment.mockResolvedValue({
         AppointmentID: 301,
         AppointmentCode: 'BKG-TEST-301',
         CustomerID: 5,
         PetID: 2,
         AppointmentStatus: 'Cancelled',
-        PaymentStatus: 'Refunded',
+        PaymentStatus: 'PARTIAL_FEE',
         TotalAmount: 200000,
       });
 
@@ -189,23 +197,24 @@ describe('[BKG-01..04] Unit Tests - Đặt lịch, Hủy/Đổi lịch & Thanh t
         { reason: 'Bận đột xuất' }
       );
 
-      expect(result.cancel_fee).toBe(100000);
+      expect(result.cancel_fee).toBe(60000);
+      expect(result.refunded_amount).toBe(140000);
       expect(mockBookingRepo.createCancelRefund).toHaveBeenCalledWith(
         expect.objectContaining({
           PaymentID: 55,
           ReturnRequestID: null,
           RefundType: 'AppointmentCancel',
-          RefundAmount: 100000,
+          RefundAmount: 140000,
         }),
         expect.anything()
       );
       expect(result.booking.status).toBe('Cancelled');
     });
 
-    test('TC-5: rescheduleBooking() chặn đổi lịch nếu còn dưới 24 giờ', async () => {
+    test('TC-5: rescheduleBooking() chặn đổi lịch nếu còn dưới 3 giờ (v2.0)', async () => {
       mockBookingRepo.findAppointmentById.mockResolvedValue({
         AppointmentID: 302,
-        AppointmentAt: dayjs().add(10, 'hour').toDate(),
+        AppointmentAt: dayjs().add(2, 'hour').toDate(),
         AppointmentStatus: 'Confirmed',
         customer: { CustomerID: 5, UserID: 10 },
       });
@@ -214,7 +223,7 @@ describe('[BKG-01..04] Unit Tests - Đặt lịch, Hủy/Đổi lịch & Thanh t
         bookingService.rescheduleBooking(
           { id: 10, role: 'customer' },
           302,
-          { scheduled_at: dayjs().add(3, 'day').toISOString() }
+          { scheduled_at: getValidFutureSlot(3) }
         )
       ).rejects.toMatchObject({ statusCode: 400, errorCode: 'RESCHEDULE_TOO_LATE' });
     });
@@ -252,7 +261,7 @@ describe('[BKG-01..04] Unit Tests - Đặt lịch, Hủy/Đổi lịch & Thanh t
     });
 
     test('TC-7: createBooking() chặn khi chuyên viên không có ca làm việc / đang nghỉ phép hoặc thú cưng trùng lịch bàn giao', async () => {
-      const futureAt = dayjs().add(2, 'day').toISOString();
+      const futureAt = getValidFutureSlot(2);
       mockBookingRepo.resolveCustomerByUserId.mockResolvedValue({ CustomerID: 5, UserID: 10 });
       mockBookingRepo.findPetById.mockResolvedValue({ PetID: 2, CustomerID: 5, PetName: 'Milo' });
       mockBookingRepo.findServicesByIds.mockResolvedValue([

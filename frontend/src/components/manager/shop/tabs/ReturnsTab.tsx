@@ -47,8 +47,8 @@ import type {
   ReturnRequestItem,
   ShopOrder,
 } from "@/components/manager/shop/shopTypesAndData";
-import { evaluateOrderReturnEligibility } from "@/utils/orderReturnPolicy";
-import { evaluateReturnStockPreview } from "@/utils/shopInventoryPolicy";
+import { evaluateOrderReturnEligibility } from "@/policies/orderReturnPolicy";
+import { evaluateReturnStockPreview } from "@/policies/shopInventoryPolicy";
 import { formatDateTimeDdMmYyyy } from "@/utils/dateFormat";
 
 type ReturnStatusFilter = "all" | "pending" | "approved" | "rejected";

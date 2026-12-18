@@ -14,10 +14,17 @@ const bookingAvailabilityQuerySchema = Joi.object({
   pet_id: Joi.number().integer().positive().optional(),
   expert_id: Joi.number().integer().positive().optional(),
   service_id: Joi.number().integer().positive().optional(),
+  service_ids: Joi.alternatives()
+    .try(
+      Joi.string().pattern(/^\d+(,\d+)*$/),
+      Joi.array().items(Joi.number().integer().positive())
+    )
+    .optional(),
 })
   .rename('petId', 'pet_id', { ignoreUndefined: true })
   .rename('expertId', 'expert_id', { ignoreUndefined: true })
-  .rename('serviceId', 'service_id', { ignoreUndefined: true });
+  .rename('serviceId', 'service_id', { ignoreUndefined: true })
+  .rename('serviceIds', 'service_ids', { ignoreUndefined: true });
 
 const bookingQuerySchema = Joi.object({
   page: Joi.number().integer().min(1).default(1),
@@ -105,6 +112,19 @@ const confirmCashPaymentSchema = Joi.object({
   note: Joi.string().trim().max(500).allow('', null).optional(),
 });
 
+const bookingLookupSchema = Joi.object({
+  code: Joi.string().trim().min(3).max(50).required().messages({
+    'any.required': 'Vui lòng nhập mã đặt lịch',
+    'string.empty': 'Vui lòng nhập mã đặt lịch',
+  }),
+  phone: Joi.string().trim().min(9).max(20).required().messages({
+    'any.required': 'Vui lòng nhập số điện thoại đã đăng ký',
+    'string.empty': 'Vui lòng nhập số điện thoại đã đăng ký',
+  }),
+})
+  .rename('bookingCode', 'code', { ignoreUndefined: true })
+  .rename('phoneNumber', 'phone', { ignoreUndefined: true });
+
 export {
   bookingIdParamSchema,
   bookingAvailabilityQuerySchema,
@@ -113,6 +133,7 @@ export {
   cancelBookingSchema,
   rescheduleBookingSchema,
   confirmCashPaymentSchema,
+  bookingLookupSchema,
 };
 
 export default {
@@ -123,4 +144,5 @@ export default {
   cancelBookingSchema,
   rescheduleBookingSchema,
   confirmCashPaymentSchema,
+  bookingLookupSchema,
 };

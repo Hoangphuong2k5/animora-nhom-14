@@ -31,12 +31,19 @@ const updateProfileSchema = Joi.object({
   defaultAddress: Joi.string().trim().max(500).allow(null, '').messages({
     'string.max': 'Địa chỉ mặc định không được vượt quá 500 ký tự',
   }),
+  biography: Joi.string().trim().max(2000).allow(null, '').messages({
+    'string.max': 'Giới thiệu chuyên môn không được vượt quá 2000 ký tự',
+  }),
+  specialization: Joi.string().trim().max(200).allow(null, '').messages({
+    'string.max': 'Chuyên môn không được vượt quá 200 ký tự',
+  }),
 })
   .rename('full_name', 'fullName', { ignoreUndefined: true })
   .rename('phone_number', 'phone', { ignoreUndefined: true })
   .rename('avatar_url', 'avatar', { ignoreUndefined: true })
   .rename('date_of_birth', 'dateOfBirth', { ignoreUndefined: true })
   .rename('default_address', 'defaultAddress', { ignoreUndefined: true })
+  .rename('bio', 'biography', { ignoreUndefined: true })
   .min(1)
   .messages({
     'object.min': 'Vui lòng cung cấp ít nhất một thông tin cần cập nhật',
@@ -119,7 +126,7 @@ const updateAddressSchema = Joi.object({
  * [ACC-08] Admin Validation Schemas
  */
 const adminCreateUserSchema = Joi.object({
-  email: Joi.string().trim().email().required().messages({
+  email: Joi.string().trim().email({ tlds: { allow: false } }).required().messages({
     'string.email': 'Email không đúng định dạng',
     'any.required': 'Email là bắt buộc',
   }),

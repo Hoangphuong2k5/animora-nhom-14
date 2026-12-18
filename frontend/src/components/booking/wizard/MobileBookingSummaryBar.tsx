@@ -8,10 +8,12 @@ import {
   getPetTypeLabel,
 } from '@/data/serviceBookingData';
 import { ServiceBookingDraft } from '@/hooks/booking/useServiceBookingWizard';
+import type { WizardMultiServicePlan } from '@/hooks/booking/bookingWizardPricing';
 
 interface MobileBookingSummaryBarProps {
   lang: Language;
   selectedService: ServiceEntity;
+  multiServicePlan?: WizardMultiServicePlan;
   formState: ServiceBookingDraft;
   estimatedPriceDisplay: string;
   mobileSummaryOpen: boolean;
@@ -21,21 +23,31 @@ interface MobileBookingSummaryBarProps {
 export const MobileBookingSummaryBar = ({
   lang,
   selectedService,
+  multiServicePlan,
   formState,
   estimatedPriceDisplay,
   mobileSummaryOpen,
   onToggleMobileSummary,
 }: MobileBookingSummaryBarProps) => {
   const isVi = lang === 'vi';
-  const durationMinutes = selectedService.durationMinutes || 45;
+  const serviceList =
+    multiServicePlan && multiServicePlan.services.length > 0
+      ? multiServicePlan.services
+      : [selectedService];
+  const durationMinutes =
+    multiServicePlan?.totalDurationMinutes || selectedService.durationMinutes || 45;
   const timeSlotFormatted = formState.timeSlot
     ? `· ${formState.timeSlot} – ${calculateServiceEndTime(formState.timeSlot, durationMinutes)}`
     : '';
+  const serviceTitle =
+    serviceList.length > 1
+      ? `${selectedService.name[lang]} (+${serviceList.length - 1})`
+      : selectedService.name[lang];
 
   return (
     <div
       data-testid="mobile-booking-summary-bar"
-      className="min-[960px]:hidden mt-8 rounded-2xl border p-4 space-y-3"
+      className="min-[960px]:hidden mt-6 rounded-2xl border p-4 space-y-3"
       style={{
         backgroundColor: 'var(--surface-2)',
         borderColor: 'var(--border)',
@@ -44,15 +56,16 @@ export const MobileBookingSummaryBar = ({
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
           <span
+            suppressHydrationWarning
             className="block text-xs font-bold truncate"
             style={{ color: 'var(--text-muted)' }}
           >
-            {selectedService.name[lang]} ·{' '}
-            {formatIsoDateForDisplay(formState.date, lang)}{' '}
+            {serviceTitle} · {formatIsoDateForDisplay(formState.date, lang)}{' '}
             {timeSlotFormatted}
           </span>
           <span
-            className="font-heading text-lg font-extrabold"
+            suppressHydrationWarning
+            className="font-heading text-lg font-extrabold tabular-nums"
             style={{ color: 'var(--primary)' }}
           >
             {estimatedPriceDisplay}
@@ -77,8 +90,8 @@ export const MobileBookingSummaryBar = ({
                 ? 'Ẩn tóm tắt'
                 : 'Hide summary'
               : isVi
-              ? 'Xem tóm tắt'
-              : 'View summary'}
+                ? 'Xem tóm tắt'
+                : 'View summary'}
           </span>
           {mobileSummaryOpen ? (
             <ChevronUp className="w-4 h-4" />
@@ -93,13 +106,23 @@ export const MobileBookingSummaryBar = ({
           className="pt-3 border-t space-y-2 text-xs"
           style={{ borderColor: 'var(--border)', color: 'var(--text)' }}
         >
-          <div className="flex justify-between">
+          <div className="flex justify-between gap-2">
             <span style={{ color: 'var(--text-muted)' }}>
-              {isVi ? 'Thời lượng:' : 'Duration:'}
+              {isVi ? 'Dịch vụ:' : 'Services:'}
             </span>
-            <span className="font-bold">{selectedService.duration[lang]}</span>
+            <span className="font-bold text-right">
+              {serviceList.map((s) => s.name[lang]).join(' + ')}
+            </span>
           </div>
-          <div className="flex justify-between">
+          <div className="flex justify-between gap-2">
+            <span style={{ color: 'var(--text-muted)' }}>
+              {isVi ? 'Tổng thời lượng:' : 'Total duration:'}
+            </span>
+            <span className="font-bold tabular-nums">
+              {durationMinutes} {isVi ? 'phút' : 'min'}
+            </span>
+          </div>
+          <div className="flex justify-between gap-2">
             <span style={{ color: 'var(--text-muted)' }}>
               {isVi ? 'Thú cưng:' : 'Pet:'}
             </span>
@@ -109,8 +132,8 @@ export const MobileBookingSummaryBar = ({
           </div>
           <p className="text-[11px] pt-1" style={{ color: 'var(--text-muted)' }}>
             {isVi
-              ? 'Giá cuối cùng phụ thuộc cân nặng và tình trạng của bé'
-              : "Final price depends on your pet's weight and condition"}
+              ? 'Giá cuối cùng xác nhận theo cân nặng thực tế của bé tại quầy.'
+              : "Final price is confirmed by your pet's actual weight at check-in."}
           </p>
         </div>
       )}

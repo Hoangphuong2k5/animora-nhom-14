@@ -1,19 +1,22 @@
 "use client";
 
-import React, { Suspense, useEffect, useMemo, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import {
+  AlertCircle,
   Calendar,
   Copy,
   CopyPlus,
   Download,
   Eye,
   History,
+  Loader2,
   Pause,
   Pencil,
   Play,
   Plus,
   ReceiptText,
+  RefreshCw,
   RotateCcw,
   Search,
   ShieldAlert,
@@ -25,24 +28,33 @@ import {
 import { toast } from "sonner";
 import { formatDateDdMmYyyy } from "@/utils/dateFormat";
 import {
+  createVoucherApi,
+  deleteVoucherApi,
+  fetchVoucherAuditLogsApi,
+  fetchVouchersApi,
+  fetchVoucherUsageHistoryApi,
+  toggleVoucherStatusApi,
+  updateVoucherApi,
+  type ManagerAuditLogRow,
+  type ManagerVoucherRow,
+  type ManagerVoucherUsageRow,
+} from "@/services/animora/managerApi";
+import {
   type ShopVoucher,
+  type VoucherAuditAction,
   type VoucherAuditLogEntry,
   type VoucherScope,
   type VoucherUsageRecord,
-  VOUCHERS_SYNC_EVENT,
   VOUCHER_SCOPE_LABELS,
-  appendVoucherAuditLog,
-  ensureSeededVoucherUsageHistory,
   getEffectiveVoucherStatus,
   getLocalDateIso,
-  readVoucherAuditLogs,
-  readVoucherUsageHistory,
-  readVouchersFromStorage,
-  updateVoucherWithSafetyLock,
   validateVoucherFormInput,
-  writeVouchersToStorage,
-} from "@/utils/voucherSync";
+} from "@/sync/voucherSync";
 import { downloadVouchersCsv } from "@/utils/voucherReportExport";
+import {
+  formatAuditActionLabel,
+  formatAuditDiffPair,
+} from "@/utils/auditLogFormatter";
 import {
   Dialog,
   DialogContent,
@@ -113,8 +125,120 @@ const STATUS_SELECT_OPTIONS: Array<{ value: string; label: string }> = [
   { value: "expired", label: "Hết hạn" },
 ];
 
-function createVoucherEntityId(): string {
-  return `vouch-${Date.now()}`;
+function mapSqlVoucherRow(row: ManagerVoucherRow): ShopVoucher {
+  const scopeRaw = String(row.scope ?? row.voucher_scope ?? "ALL").toUpperCase();
+  const applicableScope: VoucherScope =
+    scopeRaw === "SHOP" ? "shop" : scopeRaw === "SERVICE" ? "service" : "all";
+  const isPercent =
+    String(row.discountType || "").toLowerCase().includes("percent");
+  const isEmergencyComp = Boolean(row.isEmergencyComp ?? row.is_emergency_comp);
+  const targetCustomerPhone =
+    (row.targetCustomerPhone ?? row.target_customer_phone) || undefined;
+  const sourceBookingCode =
+    (row.sourceBookingCode ?? row.source_booking_code) || undefined;
+
+  return {
+    id: String(row.id ?? row.voucher_id ?? ""),
+    code: row.code,
+    discountType: isPercent ? "percent" : "fixed",
+    discountValue: Number(row.discountValue ?? 0),
+    minOrderValue: Number(row.minOrderValue ?? 0),
+    maxDiscount:
+      row.maxDiscount !== null && row.maxDiscount !== undefined
+        ? Number(row.maxDiscount)
+        : undefined,
+    applicableTo: row.name || VOUCHER_SCOPE_LABELS[applicableScope],
+    applicableScope,
+    startDate: String(row.startAt || "").slice(0, 10),
+    endDate: String(row.endAt || "").slice(0, 10),
+    usedCount: Number(row.usedCount ?? 0),
+    maxUsage: Number(row.usageLimit ?? 100),
+    status: row.isActive ? "active" : "paused",
+    isEmergencyComp,
+    targetCustomerPhone,
+    sourceBookingCode,
+  };
+}
+
+function safeJsonRecord(raw?: string | null): Record<string, unknown> | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object"
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function mapSqlUsageRow(row: ManagerVoucherUsageRow): VoucherUsageRecord {
+  return {
+    id: String(row.id),
+    voucherId: String(row.voucher_id),
+    voucherCode: row.voucher_code,
+    customerKey: row.customer_phone || row.customer_name || "Khách hàng",
+    customerName: row.customer_name || undefined,
+    customerPhone: row.customer_phone || undefined,
+    orderCode: row.reference_code,
+    referenceType: row.scope === "service" ? "booking" : "shop_order",
+    discountAmount: Number(row.discount_amount ?? 0),
+    usageStatus: row.status === "reverted" ? "Reverted" : "Used",
+    usedAt: row.used_at || new Date().toISOString(),
+    revertedAt: row.reverted_at || undefined,
+    revertReason: row.note || undefined,
+  };
+}
+
+function mapSqlVoucherAuditAction(actionType: string): VoucherAuditAction {
+  const act = String(actionType || "").toUpperCase();
+  if (act.includes("PA2") || act.includes("COMP")) return "ISSUE_PA2";
+  if (act.includes("CREATE")) return "CREATE";
+  if (act.includes("DELETE")) return "DELETE";
+  if (act.includes("PAUSE") || act.includes("DEACTIVATE")) return "PAUSE";
+  if (act.includes("ACTIVATE")) return "ACTIVATE";
+  if (act.includes("REVERT")) return "REVERT";
+  return "UPDATE";
+}
+
+function mapSqlVoucherAuditRow(
+  row: ManagerAuditLogRow,
+  voucherCodeById: Map<string, string>
+): VoucherAuditLogEntry {
+  const oldValues = safeJsonRecord(row.old_values);
+  const newValues = safeJsonRecord(row.new_values);
+  const eid = String(row.entity_id ?? "").trim();
+  const code =
+    String(
+      newValues?.code ??
+        newValues?.voucher_code ??
+        oldValues?.code ??
+        oldValues?.voucher_code ??
+        voucherCodeById.get(eid) ??
+        (eid ? `Voucher #${eid}` : "Voucher")
+    ) || "Voucher";
+  const { before, after } = formatAuditDiffPair(oldValues, newValues, {
+    entityName: row.entity_name,
+    entityId: row.entity_id,
+    actionType: row.action_type,
+  });
+  const fallbackDetail =
+    before !== "—" && after !== "—"
+      ? `${before} → ${after}`
+      : after !== "—"
+        ? after
+        : formatAuditActionLabel(row.action_type, oldValues, newValues);
+
+  return {
+    id: String(row.audit_log_id),
+    actorLabel: row.actor_name || row.actor_role || "Quản lý",
+    action: mapSqlVoucherAuditAction(row.action_type),
+    voucherCode: code,
+    detail: row.reason || fallbackDetail,
+    oldValues,
+    newValues,
+    timestamp: row.created_at || new Date().toISOString(),
+  };
 }
 
 function buildEmptyForm(today: string): VoucherFormState {
@@ -142,6 +266,8 @@ function VouchersWorkspaceContent({
   const [vouchers, setVouchers] = useState<ShopVoucher[]>([]);
   const [usageHistory, setUsageHistory] = useState<VoucherUsageRecord[]>([]);
   const [auditLogs, setAuditLogs] = useState<VoucherAuditLogEntry[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [scopeFilter, setScopeFilter] = useState<"any" | VoucherScope>("any");
@@ -162,37 +288,47 @@ function VouchersWorkspaceContent({
   const [todayIso, setTodayIso] = useState("");
   const [form, setForm] = useState<VoucherFormState>(() => buildEmptyForm(""));
 
-  // Đồng bộ dữ liệu kho Voucher, lịch sử sử dụng & Audit Log (mở cho cả QL & AD — BR-VCH-09)
+  const loadVouchers = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [rows, usageRows, auditRows] = await Promise.all([
+        fetchVouchersApi({ limit: 100 }),
+        fetchVoucherUsageHistoryApi().catch(() => []),
+        fetchVoucherAuditLogsApi().catch(() => []),
+      ]);
+      const voucherCodeById = new Map<string, string>(
+        rows.map((v) => [String(v.id ?? v.voucher_id ?? ""), v.code])
+      );
+      setVouchers(rows.map(mapSqlVoucherRow));
+      setUsageHistory(usageRows.map(mapSqlUsageRow));
+      setAuditLogs(
+        auditRows.map((r) => mapSqlVoucherAuditRow(r, voucherCodeById))
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Không thể tải danh sách voucher từ máy chủ."
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
-    const syncAll = () => {
-      if (cancelled) return;
-      const latestVouchers = readVouchersFromStorage();
-      setVouchers(latestVouchers);
-      const latestUsage =
-        readVoucherUsageHistory().length > 0
-          ? readVoucherUsageHistory()
-          : ensureSeededVoucherUsageHistory();
-      setUsageHistory(latestUsage);
-      setAuditLogs(readVoucherAuditLogs());
-    };
-
     queueMicrotask(() => {
       if (cancelled) return;
       const today = getLocalDateIso(0);
       setTodayIso(today);
       setForm(buildEmptyForm(today));
-      syncAll();
+      void loadVouchers();
     });
-
-    window.addEventListener(VOUCHERS_SYNC_EVENT, syncAll);
-    window.addEventListener("storage", syncAll);
     return () => {
       cancelled = true;
-      window.removeEventListener(VOUCHERS_SYNC_EVENT, syncAll);
-      window.removeEventListener("storage", syncAll);
     };
-  }, []);
+  }, [loadVouchers]);
 
   // Deep-link URL `?code=ANIMORA15-...` tự mở Drawer Chi tiết mã (BR-VCH-10)
   const urlCodeParam = searchParams?.get("code") || "";
@@ -278,12 +414,6 @@ function VouchersWorkspaceContent({
     };
   }, [vouchers, usageHistory, todayIso]);
 
-  const saveVouchers = (updated: ShopVoucher[]) => {
-    if (isReadOnly) return;
-    setVouchers(updated);
-    writeVouchersToStorage(updated);
-  };
-
   const handleCopyCode = async (code: string) => {
     try {
       if (navigator.clipboard?.writeText) {
@@ -349,63 +479,43 @@ function VouchersWorkspaceContent({
     if (isReadOnly) return;
     const target = vouchers.find((v) => v.id === voucherId);
     if (!target) return;
-    const effectiveStatus = getEffectiveVoucherStatus(target, todayIso);
-    if (effectiveStatus === "exhausted") {
-      toast.error(
-        "Voucher đã hết lượt sử dụng — vui lòng bấm Sửa để tăng giới hạn lượt trước khi kích hoạt lại!"
-      );
-      return;
-    }
-    if (effectiveStatus === "expired") {
-      toast.error(
-        "Voucher đã hết hạn — vui lòng bấm Sửa để gia hạn ngày kết thúc trước khi kích hoạt lại!"
-      );
-      return;
-    }
-    const nextStatus: "active" | "paused" =
-      target.status === "active" ? "paused" : "active";
-    const updated = vouchers.map((v) =>
-      v.id === voucherId ? { ...v, status: nextStatus } : v
-    );
-    saveVouchers(updated);
-    const logs = appendVoucherAuditLog({
-      action: nextStatus === "paused" ? "PAUSE" : "ACTIVATE",
-      voucherCode: target.code,
-      detail:
-        nextStatus === "paused"
-          ? `Tạm dừng voucher ${target.code}`
-          : `Kích hoạt lại voucher ${target.code}`,
-      oldValues: { status: target.status },
-      newValues: { status: nextStatus },
-    });
-    setAuditLogs(logs);
-    toast.success(
-      nextStatus === "paused"
-        ? `Đã tạm dừng voucher ${target.code}`
-        : `Đã kích hoạt lại voucher ${target.code}`
-    );
+    const nextIsActive = target.status !== "active";
+    void (async () => {
+      try {
+        await toggleVoucherStatusApi(
+          voucherId,
+          nextIsActive,
+          nextIsActive ? "Kích hoạt lại voucher" : "Tạm dừng voucher"
+        );
+        toast.success(
+          nextIsActive
+            ? `Đã kích hoạt lại voucher ${target.code}!`
+            : `Đã tạm dừng voucher ${target.code}!`
+        );
+        await loadVouchers();
+      } catch (err) {
+        toast.error(
+          err instanceof Error ? err.message : "Không thể đổi trạng thái voucher."
+        );
+      }
+    })();
   };
 
   const handleDeleteVoucher = (voucherId: string) => {
     if (isReadOnly) return;
     const target = vouchers.find((v) => v.id === voucherId);
     if (!target) return;
-    if (target.usedCount > 0) {
-      toast.error(
-        `Voucher ${target.code} đã có ${target.usedCount} lượt sử dụng, không thể xóa cứng. Vui lòng tạm dừng thay thế.`
-      );
-      return;
-    }
-    saveVouchers(vouchers.filter((v) => v.id !== voucherId));
-    const logs = appendVoucherAuditLog({
-      action: "DELETE",
-      voucherCode: target.code,
-      detail: `Xóa voucher chưa phát sinh lượt dùng ${target.code}`,
-      oldValues: { code: target.code, usedCount: target.usedCount },
-      newValues: null,
-    });
-    setAuditLogs(logs);
-    toast.warning(`Đã xóa voucher ${target.code} khỏi hệ thống!`);
+    void (async () => {
+      try {
+        await deleteVoucherApi(voucherId);
+        toast.warning(`Đã xóa voucher ${target.code}!`);
+        await loadVouchers();
+      } catch (err) {
+        toast.error(
+          err instanceof Error ? err.message : "Không thể xóa voucher."
+        );
+      }
+    })();
   };
 
   const handleSubmitForm = (e: React.FormEvent) => {
@@ -416,37 +526,91 @@ function VouchersWorkspaceContent({
     const parsedMaxDiscount =
       form.discountType === "percent" && trimmedMax !== ""
         ? Number(trimmedMax)
-        : undefined;
+        : null;
 
     if (editingVoucher) {
-      const res = updateVoucherWithSafetyLock({
-        voucherId: editingVoucher.id,
-        patch: {
+      if (editingVoucher.usedCount > 0) {
+        if (!form.endDate || form.endDate < editingVoucher.startDate) {
+          toast.error("Ngày kết thúc phải lớn hơn hoặc bằng ngày bắt đầu.");
+          return;
+        }
+        if (!Number.isFinite(form.maxUsage) || form.maxUsage < editingVoucher.usedCount) {
+          toast.error(
+            `Tổng lượt sử dụng tối đa phải >= số lượt đã dùng (${editingVoucher.usedCount}).`
+          );
+          return;
+        }
+        void (async () => {
+          try {
+            await updateVoucherApi(editingVoucher.id, {
+              name: form.applicableTo.trim() || editingVoucher.applicableTo,
+              endAt: `${form.endDate}T23:59:59.000Z`,
+              usageLimit: form.maxUsage,
+            });
+            setIsFormModalOpen(false);
+            setEditingVoucher(null);
+            toast.success(
+              `Đã gia hạn/cập nhật giới hạn lượt cho mã ${editingVoucher.code}!`
+            );
+            await loadVouchers();
+          } catch (err) {
+            toast.error(
+              err instanceof Error ? err.message : "Không thể cập nhật voucher."
+            );
+          }
+        })();
+        return;
+      }
+
+      const editValidation = validateVoucherFormInput(
+        {
           code: form.code,
           discountType: form.discountType,
           discountValue: form.discountValue,
           minOrderValue: form.minOrderValue,
-          maxDiscount: parsedMaxDiscount,
+          maxDiscount: parsedMaxDiscount ?? undefined,
           applicableTo: form.applicableTo,
           applicableScope: form.applicableScope,
           startDate: form.startDate,
           endDate: form.endDate,
           maxUsage: form.maxUsage,
         },
-        vouchers,
-        todayIso: todayIso || getLocalDateIso(0),
-      });
-      if (!res.ok || !res.vouchers) {
-        toast.error(res.errorMessage || "Không thể cập nhật voucher!");
+        vouchers.filter((v) => v.id !== editingVoucher.id)
+      );
+      if (!editValidation.valid) {
+        toast.error(editValidation.errorMessage || "Dữ liệu voucher không hợp lệ!");
         return;
       }
-      setVouchers(res.vouchers);
-      if (res.auditLogs) setAuditLogs(res.auditLogs);
-      setIsFormModalOpen(false);
-      setEditingVoucher(null);
-      toast.success(
-        `Đã cập nhật mã voucher ${res.updatedVoucher?.code || editingVoucher.code}!`
-      );
+
+      void (async () => {
+        try {
+          await updateVoucherApi(editingVoucher.id, {
+            code: form.code.trim().toUpperCase(),
+            name:
+              form.applicableTo.trim() ||
+              `Voucher ${form.code.trim().toUpperCase()}`,
+            discountType:
+              form.discountType === "percent" ? "Percentage" : "FixedAmount",
+            discountValue: form.discountValue,
+            maxDiscount: parsedMaxDiscount,
+            minOrderValue: form.minOrderValue,
+            startAt: `${form.startDate}T00:00:00.000Z`,
+            endAt: `${form.endDate}T23:59:59.000Z`,
+            usageLimit: form.maxUsage,
+            applicableScope: form.applicableScope,
+          });
+          setIsFormModalOpen(false);
+          setEditingVoucher(null);
+          toast.success(
+            `Đã cập nhật voucher ${form.code.trim().toUpperCase()}!`
+          );
+          await loadVouchers();
+        } catch (err) {
+          toast.error(
+            err instanceof Error ? err.message : "Không thể cập nhật voucher."
+          );
+        }
+      })();
       return;
     }
 
@@ -456,7 +620,7 @@ function VouchersWorkspaceContent({
         discountType: form.discountType,
         discountValue: form.discountValue,
         minOrderValue: form.minOrderValue,
-        maxDiscount: parsedMaxDiscount,
+        maxDiscount: parsedMaxDiscount ?? undefined,
         applicableTo: form.applicableTo,
         applicableScope: form.applicableScope,
         startDate: form.startDate,
@@ -471,48 +635,35 @@ function VouchersWorkspaceContent({
       return;
     }
 
-    const created: ShopVoucher = {
-      id: createVoucherEntityId(),
-      code: form.code.trim().toUpperCase(),
-      discountType: form.discountType,
-      discountValue: form.discountValue,
-      minOrderValue: form.minOrderValue,
-      maxDiscount:
-        form.discountType === "percent" &&
-        parsedMaxDiscount !== undefined &&
-        parsedMaxDiscount > 0
-          ? parsedMaxDiscount
-          : undefined,
-      applicableTo: form.applicableTo.trim(),
-      applicableScope: form.applicableScope,
-      startDate: form.startDate,
-      endDate: form.endDate,
-      usedCount: 0,
-      maxUsage: form.maxUsage,
-      status: "active",
-    };
-
-    saveVouchers([created, ...vouchers]);
-    const logs = appendVoucherAuditLog({
-      action: "CREATE",
-      voucherCode: created.code,
-      detail: `Phát hành voucher (${VOUCHER_SCOPE_LABELS[created.applicableScope]}) ${created.code}`,
-      oldValues: null,
-      newValues: {
-        code: created.code,
-        applicableScope: created.applicableScope,
-        discountType: created.discountType,
-        discountValue: created.discountValue,
-        maxDiscount: created.maxDiscount ?? null,
-        minOrderValue: created.minOrderValue,
-        maxUsage: created.maxUsage,
-      },
-    });
-    setAuditLogs(logs);
-    setCurrentPage(1);
-    setIsFormModalOpen(false);
-    setForm(buildEmptyForm(todayIso || getLocalDateIso(0)));
-    toast.success(`Đã phát hành mã ưu đãi ${created.code} thành công!`);
+    void (async () => {
+      try {
+        await createVoucherApi({
+          code: form.code.trim().toUpperCase(),
+          name: form.applicableTo.trim() || `Voucher ${form.code.trim().toUpperCase()}`,
+          discountType:
+            form.discountType === "percent" ? "Percentage" : "FixedAmount",
+          discountValue: form.discountValue,
+          maxDiscount: parsedMaxDiscount,
+          minOrderValue: form.minOrderValue,
+          startAt: `${form.startDate}T00:00:00.000Z`,
+          endAt: `${form.endDate}T23:59:59.000Z`,
+          usageLimit: form.maxUsage,
+          isActive: true,
+          applicableScope: form.applicableScope,
+        });
+        setCurrentPage(1);
+        setIsFormModalOpen(false);
+        setForm(buildEmptyForm(todayIso || getLocalDateIso(0)));
+        toast.success(
+          `Đã phát hành mã ưu đãi ${form.code.trim().toUpperCase()}!`
+        );
+        await loadVouchers();
+      } catch (err) {
+        toast.error(
+          err instanceof Error ? err.message : "Không thể tạo voucher mới."
+        );
+      }
+    })();
   };
 
   const filtered = useMemo(() => {
@@ -624,6 +775,16 @@ function VouchersWorkspaceContent({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
+            onClick={() => void loadVouchers()}
+            disabled={loading}
+            className="p-2 rounded-xl border border-zinc-200 dark:border-border bg-white dark:bg-card hover:bg-zinc-50 dark:hover:bg-muted text-zinc-700 dark:text-zinc-200 cursor-pointer shadow-xs"
+            title="Làm mới"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
+          </button>
+
+          <button
+            type="button"
             onClick={() => setIsAuditDrawerOpen(true)}
             className="px-3.5 py-2 rounded-xl border border-zinc-200 dark:border-border bg-white dark:bg-card hover:bg-zinc-50 dark:hover:bg-muted text-zinc-700 dark:text-zinc-200 font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
           >
@@ -654,6 +815,29 @@ function VouchersWorkspaceContent({
       </div>
 
       {/* 4 thẻ KPI bấm lọc 1 hàng ngang chuẩn lg:grid-cols-4 */}
+      {error && (
+        <div className="p-4 rounded-2xl border border-rose-500/30 bg-rose-500/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-rose-700 dark:text-rose-300">
+          <div className="flex items-center gap-2 font-semibold">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{error}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void loadVouchers()}
+            className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold cursor-pointer self-start sm:self-auto"
+          >
+            Thử lại
+          </button>
+        </div>
+      )}
+
+      {loading && vouchers.length === 0 ? (
+        <div className="py-12 flex items-center justify-center gap-2 text-xs text-zinc-400">
+          <Loader2 className="w-4 h-4 animate-spin text-[#6B1F2E]" />
+          <span>Đang tải danh sách Voucher từ SQL Server...</span>
+        </div>
+      ) : null}
+
       <VoucherKpiStrip
         metrics={kpiMetrics}
         activeTab={activeTab}
@@ -756,7 +940,10 @@ function VouchersWorkspaceContent({
                     }
                   }}
                 >
-                  <SelectTrigger className="w-44 h-9! rounded-xl bg-zinc-50/80 dark:bg-muted/40 border-zinc-200 dark:border-border text-xs font-semibold px-3">
+                  <SelectTrigger
+                    aria-label="Lọc theo phạm vi áp dụng voucher"
+                    className="w-44 h-9! rounded-xl bg-zinc-50/80 dark:bg-muted/40 border-zinc-200 dark:border-border text-xs font-semibold px-3"
+                  >
                     <SelectValue>{currentScopeLabel}</SelectValue>
                   </SelectTrigger>
                   <SelectContent align="start" className="rounded-xl">
@@ -777,7 +964,10 @@ function VouchersWorkspaceContent({
                     }
                   }}
                 >
-                  <SelectTrigger className="w-44 h-9! rounded-xl bg-zinc-50/80 dark:bg-muted/40 border-zinc-200 dark:border-border text-xs font-semibold px-3">
+                  <SelectTrigger
+                    aria-label="Lọc theo nguồn phát hành voucher"
+                    className="w-44 h-9! rounded-xl bg-zinc-50/80 dark:bg-muted/40 border-zinc-200 dark:border-border text-xs font-semibold px-3"
+                  >
                     <SelectValue>{currentSourceLabel}</SelectValue>
                   </SelectTrigger>
                   <SelectContent align="start" className="rounded-xl">
@@ -798,7 +988,10 @@ function VouchersWorkspaceContent({
                     }
                   }}
                 >
-                  <SelectTrigger className="w-36 h-9! rounded-xl bg-zinc-50/80 dark:bg-muted/40 border-zinc-200 dark:border-border text-xs font-semibold px-3">
+                  <SelectTrigger
+                    aria-label="Lọc theo trạng thái voucher"
+                    className="w-36 h-9! rounded-xl bg-zinc-50/80 dark:bg-muted/40 border-zinc-200 dark:border-border text-xs font-semibold px-3"
+                  >
                     <SelectValue>{currentStatusLabel}</SelectValue>
                   </SelectTrigger>
                   <SelectContent align="start" className="rounded-xl">

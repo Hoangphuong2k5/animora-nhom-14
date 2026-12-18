@@ -189,13 +189,13 @@ export const MILESTONES: MilestoneItem[] = [
   {
     year: '2021 - 2024',
     titleVi: 'Kết nối',
-    titleEn: 'Community & Sanctuary',
-    subtitleVi: 'Vì cộng đồng & Mái ấm mới',
-    subtitleEn: 'Sanctuary & Lifelong Families',
+    titleEn: 'Integrated Pet Care',
+    subtitleVi: 'Chuẩn hóa quy trình y khoa & bán lẻ',
+    subtitleEn: 'Unified Clinical & Retail Care',
     descVi:
-      'Khởi xướng Quỹ cứu trợ & Nhà chung nhận nuôi phi lợi nhuận Animora Sanctuary, đồng hành cùng hơn 1.640 gia đình và kết nối thành công 480+ bé tìm thấy gia đình yêu thương.',
+      'Mở rộng hệ thống cửa hàng dinh dưỡng, dược phẩm thú y có kiểm soát đơn kê và phục vụ hơn 1.600+ gia đình thú cưng với hồ sơ sức khỏe số đồng bộ 24/7.',
     descEn:
-      'Launched the non-profit Animora Sanctuary, partnering with 1,640+ families and helping 480+ rescued companions find their forever loving homes.',
+      'Expanded our curated nutrition & prescription-controlled pharmacy, serving over 1,600+ pet families with synchronized digital health records.',
     icon: HomeIcon,
   },
   {
@@ -246,11 +246,11 @@ export const CORE_VALUES: CoreValueItem[] = [
     subVi: 'Vì môi trường & Phúc lợi động vật',
     subEn: 'For the Planet & Animal Welfare',
     descVi:
-      'Ưu tiên 100% sữa tắm thảo mộc thuần chay tự nhiên phân hủy sinh học, thực phẩm dinh dưỡng hữu cơ và trích 5% lợi nhuận thường niên đóng góp vào Quỹ cứu trợ & nhận nuôi thú cưng vô gia cư.',
+      'Ưu tiên 100% sữa tắm thảo mộc thuần chay tự nhiên phân hủy sinh học, thực phẩm dinh dưỡng hữu cơ và kiểm soát nghiêm ngặt nguồn gốc thuốc thú y chính hãng.',
     descEn:
-      '100% biodegradable vegan botanical care, certified organic pet food, and 5% of proceeds continuously dedicated to rescuing and rehoming abandoned pets.',
-    badgeVi: 'Mỹ phẩm thuần chay · Quỹ cứu trợ 5%',
-    badgeEn: 'Vegan botanical care · 5% Rescue fund',
+      '100% biodegradable vegan botanical care, certified organic pet food, and strict authenticity controls across all veterinary medicines.',
+    badgeVi: 'Mỹ phẩm thuần chay · Thuốc chính hãng',
+    badgeEn: 'Vegan botanical care · Verified pharmacy',
   },
 ];
 
@@ -263,18 +263,18 @@ export const STATS: StatItem[] = [
     subEn: 'Since 2012',
   },
   {
-    val: '1.640+',
-    labelVi: 'Bé được chăm sóc mỗi năm',
-    labelEn: 'Pets Cared for Annually',
+    val: '1.600+',
+    labelVi: 'Thú cưng được chăm sóc',
+    labelEn: 'Pets Cared For',
     subVi: 'Được ba mẹ trao trọn niềm tin',
     subEn: 'Trusted by devoted pet parents',
   },
   {
-    val: '480+',
-    labelVi: 'Bé tìm thấy mái ấm trọn đời',
-    labelEn: 'Rescued Pets Adopted',
-    subVi: 'Qua Trạm cứu trợ Animora',
-    subEn: 'Via Animora Rescue Sanctuary',
+    val: '99%',
+    labelVi: 'Khách hàng hài lòng dịch vụ',
+    labelEn: 'Client Satisfaction Rate',
+    subVi: 'Từ đánh giá xác thực sau lịch hẹn',
+    subEn: 'From verified completed visits',
   },
   {
     val: '4',
@@ -294,7 +294,7 @@ export const CLINIC_ZONES: ClinicZoneItem[] = [
       'Lối di chuyển và sảnh chờ tách biệt hoàn toàn giữa Chó, Mèo và Thú nhỏ. Mỗi phòng khám được trang bị hệ thống khuếch tán pheromone tự nhiên làm dịu thần kinh và bàn khám sưởi ấm 37.5°C chống lạnh bụng.',
     descEn:
       'Dedicated species-separated pathways so cats, rabbits, and small pets never cross paths with energetic dogs. Includes soothing natural pheromones and temperature-regulated exam surfaces.',
-    image: '/assets/images/about_fluffy_cat_1793177483392.jpg',
+    image: '/assets/clinic/clinic-exam-suite.jpg',
     highlightsVi: [
       'Lối đi & sảnh chờ phân luồng Chó - Mèo - Thú nhỏ',
       'Bàn khám sưởi ấm 37.5°C êm ái chống giật mình',
@@ -314,7 +314,7 @@ export const CLINIC_ZONES: ClinicZoneItem[] = [
       'Sử dụng bồn sục vi bọt ozone loại bỏ vi khuẩn và tế bào chết mà không gây đau rát da. Kết hợp sữa tắm yến mạch hữu cơ và hệ thống buồng sấy tĩnh âm dưới 45dB, an toàn tuyệt đối cho thính giác nhạy cảm của các bé.',
     descEn:
       'Micro-bubble ozone hydrotherapy gently lifts dirt without friction, accompanied by certified organic oatmeal botanical shampoos and sub-45dB whisper-quiet drying suites.',
-    image: '/assets/images/pet_spa_grooming_1793177484004.jpg',
+    image: '/assets/clinic/clinic-botanical-spa.jpg',
     highlightsVi: [
       'Nước lọc RO ấm chuẩn nhiệt độ sinh học',
       'Tinh chất thảo mộc hữu cơ phân hủy sinh học',
@@ -334,7 +334,7 @@ export const CLINIC_ZONES: ClinicZoneItem[] = [
       'Không gian chờ và thư giãn tách biệt theo loài có lọc khí tươi HEPA và kiểm soát độ ẩm, giúp các bé ổn định tâm lý trước và sau khi tắm sấy hoặc thăm khám.',
     descEn:
       'Species-separated relaxation lounges equipped with medical HEPA fresh-air exchange and humidity control to keep pets calm before and after grooming or checkups.',
-    image: '/assets/images/hero_golden_retriever_1793177482877.jpg',
+    image: '/assets/clinic/clinic-relax-lounge.jpg',
     highlightsVi: [
       'Phân khu riêng biệt giảm căng thẳng giữa Chó, Mèo & Thú nhỏ',
       'Khí tươi HEPA vô trùng lọc 12 lần/giờ',
@@ -354,7 +354,7 @@ export const CLINIC_ZONES: ClinicZoneItem[] = [
       'Được thiết kế theo tiêu chuẩn phòng mổ áp lực dương của thú y quốc tế. Trang bị máy gây mê hô hấp Isoflurane chuyên dụng cho cả thú nhỏ sơ sinh, máy siêu âm màu 4D và hệ thống tiệt trùng đèn tia cực tím UV-C.',
     descEn:
       'Engineered to international positive-pressure veterinary surgical standards, featuring specialized Isoflurane anesthesia for fragile exotics and continuous UV-C air sterilization.',
-    image: '/assets/images/adopt_french_bulldog_1793177483032.jpg',
+    image: '/assets/clinic/clinic-sterile-suite.jpg',
     highlightsVi: [
       'Phòng mổ áp lực dương đạt chuẩn y khoa',
       'Gây mê hô hấp an toàn cho cả thú nhỏ dưới 500g',
@@ -382,10 +382,10 @@ export const FAQS: FaqItem[] = [
     aEn: 'We engineered completely separate intake pathways and soundproofed lounges. Exotic and feline suites utilize warm ambient lighting and continuous soothing pheromones.',
   },
   {
-    qVi: 'Quy trình nhận nuôi tại Animora Sanctuary diễn ra như thế nào?',
-    qEn: 'What is the process to adopt a companion from Animora Sanctuary?',
-    aVi: 'Tất cả các bé trước khi tìm nhà mới đều được khám sức khỏe tổng quát, tiêm phòng và tẩy giun đầy đủ. Quá trình nhận nuôi hoàn toàn phi lợi nhuận; ba mẹ chỉ cần chia sẻ điều kiện sống và cam kết đồng hành yêu thương.',
-    aEn: 'Every rescued pet is fully health-checked, vaccinated, and microchipped. Adoption is strictly non-profit; applicants simply complete a home-readiness consultation and love pledge.',
+    qVi: 'Quy trình đặt lịch khám và thanh toán tại Animora diễn ra như thế nào?',
+    qEn: 'How do appointment booking and payments work at Animora?',
+    aVi: 'Ba mẹ đặt lịch trực tuyến trước tối thiểu 3 giờ trong khung giờ hành chính T2–T7 (08:00–17:00, nghỉ trưa 12:00–13:00). Hệ thống minh bạch bảng giá theo loài và cân nặng, hỗ trợ thanh toán VietQR PayOS hoặc tại quầy.',
+    aEn: 'Book online at least 3 hours ahead during Mon–Sat operating hours (08:00–17:00, lunch 12:00–13:00). Transparent species & weight pricing with PayOS VietQR or counter payment.',
   },
 ];
 

@@ -7,9 +7,10 @@ import type { ServiceEntity } from '@/data/servicesData';
 import { formatIsoDateForDisplay } from '@/data/serviceBookingData';
 import {
   findPendingReviewBookingsForService,
-  getServicePublicReviews,
-  getServiceRatingSummary,
+  type ServicePublicReviewItem,
+  type ServiceRatingSummary,
 } from '@/utils/serviceReviewHelpers';
+import type { LiveServiceEntity } from '@/services/animora/serviceApi';
 import { useBookingReviewDialog } from '@/hooks/booking/useBookingReviewDialog';
 import { ReviewBookingDialog } from '../history/ReviewBookingDialog';
 import {
@@ -19,7 +20,7 @@ import {
 
 interface ServiceReviewsSectionProps {
   lang: Language;
-  service: ServiceEntity;
+  service: ServiceEntity & Partial<Pick<LiveServiceEntity, 'reviews' | 'ratingAvg' | 'reviewCount'>>;
   bookings: Booking[];
   currentUser: UserAccount | null;
   onUpdateBooking?: (updated: Booking) => void;
@@ -29,8 +30,7 @@ interface ServiceReviewsSectionProps {
 type StarFilter = 'all' | '5' | '4' | '3_or_less';
 
 /**
- * Khối Đánh giá Dịch vụ khép kín trên `/dich-vu/[slug]`.
- * Dùng lại `useBookingReviewDialog` + `ReviewBookingDialog` (0 trùng lặp logic submit, 0 custom event mới).
+ * Khối Đánh giá Dịch vụ khép kín trên `/dich-vu/[slug]` đọc trực tiếp từ SQL Server (`dbo.service_reviews`).
  */
 export const ServiceReviewsSection = ({
   lang,
@@ -43,15 +43,37 @@ export const ServiceReviewsSection = ({
   const isVi = lang === 'vi';
   const [starFilter, setStarFilter] = useState<StarFilter>('all');
 
-  const summary = useMemo(
-    () => getServiceRatingSummary(service.slug, bookings),
-    [service.slug, bookings]
+  const allReviews: ServicePublicReviewItem[] = useMemo(
+    () => (Array.isArray(service.reviews) ? service.reviews : []),
+    [service.reviews]
   );
 
-  const allReviews = useMemo(
-    () => getServicePublicReviews(service.slug, bookings),
-    [service.slug, bookings]
-  );
+  const summary: ServiceRatingSummary = useMemo(() => {
+    const distribution: Record<1 | 2 | 3 | 4 | 5, number> = {
+      5: 0,
+      4: 0,
+      3: 0,
+      2: 0,
+      1: 0,
+    };
+    for (const r of allReviews) {
+      distribution[r.serviceRating] = (distribution[r.serviceRating] || 0) + 1;
+    }
+    const totalCount = allReviews.length;
+    const averageRating =
+      totalCount > 0
+        ? Number(
+            (
+              allReviews.reduce((acc, r) => acc + r.serviceRating, 0) / totalCount
+            ).toFixed(1)
+          )
+        : 0;
+    return {
+      averageRating,
+      totalCount,
+      distribution,
+    };
+  }, [allReviews]);
 
   const filteredReviews = useMemo(() => {
     if (starFilter === 'all') return allReviews;

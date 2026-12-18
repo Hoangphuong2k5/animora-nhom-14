@@ -3,6 +3,7 @@
 import React from "react";
 import { Package } from "lucide-react";
 import { StatusBadge } from "@/components/expert/StatusBadge";
+import { TablePagination, usePagination } from "@/components/ui/table-pagination";
 import type { MedicineBoxRequest } from "@/types/expert.type";
 
 interface MedicineRequestHistoryCardProps {
@@ -16,6 +17,13 @@ export function MedicineRequestHistoryCard({
   requests,
   onCancelRequest,
 }: MedicineRequestHistoryCardProps) {
+  const {
+    paginatedItems,
+    currentPage,
+    setCurrentPage,
+    totalPages,
+  } = usePagination(requests, 5);
+
   return (
     <div className="rounded-3xl border border-zinc-200/80 dark:border-border bg-white/80 dark:bg-card/80 backdrop-blur-md p-5 space-y-4">
       <h3 className="font-heading font-extrabold text-sm text-zinc-900 dark:text-foreground flex items-center gap-2">
@@ -29,7 +37,7 @@ export function MedicineRequestHistoryCard({
         </div>
       ) : (
         <div className="divide-y divide-zinc-100 dark:divide-border">
-          {requests.map((req) => (
+          {paginatedItems.map((req) => (
             <div
               key={req.id}
               className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
@@ -40,8 +48,6 @@ export function MedicineRequestHistoryCard({
                     className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
                       req.type === "add"
                         ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300"
-                        : req.type === "remove"
-                        ? "bg-rose-100 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300"
                         : "bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300"
                     }`}
                   >
@@ -49,8 +55,6 @@ export function MedicineRequestHistoryCard({
                       ? req.isNewMedicineProposal
                         ? "Đề xuất thuốc mới"
                         : "Yêu cầu bổ sung kho"
-                      : req.type === "remove"
-                      ? "Báo hỏng / Hết hạn (Xuất hủy)"
                       : "Đề xuất ngừng kinh doanh"}
                   </span>
                   <span className="font-bold text-zinc-900 dark:text-foreground">
@@ -59,6 +63,11 @@ export function MedicineRequestHistoryCard({
                   {req.type !== "discontinue" && (
                     <span className="font-extrabold text-[#6B1F2E] dark:text-[#FF7F6B]">
                       • {req.quantity} {req.unit}
+                    </span>
+                  )}
+                  {req.linkedPoCode && (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-sky-500/10 text-sky-700 dark:text-sky-300 border border-sky-500/25">
+                      Đã gộp PO: {req.linkedPoCode}
                     </span>
                   )}
                 </div>
@@ -86,6 +95,13 @@ export function MedicineRequestHistoryCard({
           ))}
         </div>
       )}
+
+      <TablePagination
+        currentPage={currentPage}
+        totalPages={totalPages}
+        onPageChange={setCurrentPage}
+        tone="manager"
+      />
     </div>
   );
 }

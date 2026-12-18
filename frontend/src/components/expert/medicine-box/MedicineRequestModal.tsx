@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { Ban, Trash2 } from "lucide-react";
+import { Ban } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -27,7 +27,7 @@ interface MedicineRequestModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   reqType: MedicineBoxRequestType;
-  onSwitchReqType: (nextType: MedicineBoxRequestType) => void;
+  onSwitchReqType: (nextType: "add" | "discontinue") => void;
   isNewProposal: boolean;
   onChangeIsNewProposal: (val: boolean) => void;
   customItemType: MedicineBoxCategory;
@@ -84,53 +84,38 @@ export function MedicineRequestModal({
           <DialogTitle className="font-heading font-extrabold text-base">
             {reqType === "add"
               ? "Gửi Yêu Cầu Bổ Sung Kho / Đề Xuất Thuốc Mới"
-              : reqType === "remove"
-              ? "Báo Hỏng / Hết Hạn (Đề Xuất Xuất Hủy Khỏi Kho Chung)"
               : "Đề Xuất Ngừng Kinh Doanh Thuốc Khỏi Danh Mục Shop"}
           </DialogTitle>
           <DialogDescription className="text-xs text-zinc-500">
-            Quy định kho chung v1.5: Bác sĩ không tự xóa hoặc tự hủy tồn kho;
-            gửi đề xuất bổ sung, báo hỏng/hết hạn hoặc ngừng kinh doanh để Quản
-            lý phê duyệt.
+            Quy định kho chung: Bác sĩ không tự xóa sản phẩm; gửi yêu
+            cầu bổ sung hoặc đề xuất ngừng kinh doanh để Quản lý phê duyệt.
           </DialogDescription>
         </DialogHeader>
 
         <form onSubmit={onSubmit} className="space-y-4 text-xs">
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
               onClick={() => onSwitchReqType("add")}
-              className={`py-2 px-2.5 rounded-xl font-bold border text-[11px] transition-colors cursor-pointer ${
+              className={`py-2 px-3 rounded-xl font-bold border text-xs transition-colors cursor-pointer ${
                 reqType === "add"
                   ? "bg-[#6B1F2E] text-white border-transparent"
                   : "border-zinc-200 dark:border-border text-zinc-600 dark:text-zinc-300"
               }`}
             >
-              Bổ sung / Thuốc mới
-            </button>
-            <button
-              type="button"
-              onClick={() => onSwitchReqType("remove")}
-              className={`py-2 px-2.5 rounded-xl font-bold border text-[11px] transition-colors cursor-pointer flex items-center justify-center gap-1 ${
-                reqType === "remove"
-                  ? "bg-rose-600 text-white border-transparent"
-                  : "border-zinc-200 dark:border-border text-zinc-600 dark:text-zinc-300"
-              }`}
-            >
-              <Trash2 className="w-3 h-3 shrink-0" />
-              <span>Báo hỏng / Hết hạn</span>
+              Yêu cầu bổ sung / Thuốc mới
             </button>
             <button
               type="button"
               onClick={() => onSwitchReqType("discontinue")}
-              className={`py-2 px-2.5 rounded-xl font-bold border text-[11px] transition-colors cursor-pointer flex items-center justify-center gap-1 ${
+              className={`py-2 px-3 rounded-xl font-bold border text-xs transition-colors cursor-pointer flex items-center justify-center gap-1.5 ${
                 reqType === "discontinue"
                   ? "bg-amber-600 text-white border-transparent"
                   : "border-zinc-200 dark:border-border text-zinc-600 dark:text-zinc-300"
               }`}
             >
-              <Ban className="w-3 h-3 shrink-0" />
-              <span>Ngừng kinh doanh</span>
+              <Ban className="w-3.5 h-3.5" />
+              <span>Đề xuất ngừng kinh doanh</span>
             </button>
           </div>
 
@@ -278,32 +263,15 @@ export function MedicineRequestModal({
             </div>
           )}
 
-          {reqType === "remove" && (
-            <div className="p-3 rounded-xl border border-rose-200 dark:border-rose-900/50 bg-rose-50/50 dark:bg-rose-950/20 text-[11px] text-rose-800 dark:text-rose-200">
-              Đề xuất này gửi Quản lý duyệt{" "}
-              <strong>xuất hủy hàng hỏng / vỡ / hết hạn</strong> và tự ghi nhận
-              giao dịch Điều chỉnh (−) vào Lịch sử kho chung (tối đa bằng tồn kho
-              hiện có: {selectedItem?.warehouseStock ?? 0}{" "}
-              {selectedItem?.unit || "đơn vị"}).
-            </div>
-          )}
-
           {reqType !== "discontinue" && (
             <div className="space-y-1">
               <label className="font-bold text-zinc-700 dark:text-foreground/80">
-                {reqType === "remove"
-                  ? "Số lượng báo hỏng / hết hạn"
-                  : "Số lượng đề nghị bổ sung"}{" "}
-                ({isNewProposal ? customUnit : selectedItem?.unit || "đơn vị"}) *
+                Số lượng đề nghị bổ sung (
+                {isNewProposal ? customUnit : selectedItem?.unit || "đơn vị"}) *
               </label>
               <input
                 type="number"
                 min={1}
-                max={
-                  reqType === "remove" && selectedItem
-                    ? Math.max(1, selectedItem.warehouseStock)
-                    : undefined
-                }
                 step={1}
                 required
                 value={quantity}
@@ -329,8 +297,6 @@ export function MedicineRequestModal({
               placeholder={
                 reqType === "add"
                   ? "VD: Tồn kho chung sắp hết, đề nghị Quản lý nhập bổ sung để phục vụ điều trị..."
-                  : reqType === "remove"
-                  ? "VD: Vỡ 1 lọ khi thao tác tiêm / Lô thuốc hết hạn sử dụng ngày 25/11..."
                   : "VD: Đã có phác đồ thuốc mới an toàn hơn, đề nghị ngừng kinh doanh sản phẩm này..."
               }
               className="w-full p-2.5 rounded-xl border border-zinc-200 dark:border-border bg-zinc-50 dark:bg-card text-xs"
@@ -350,8 +316,6 @@ export function MedicineRequestModal({
               className={`px-5 py-2 rounded-xl font-bold text-white cursor-pointer ${
                 reqType === "add"
                   ? "bg-[#6B1F2E] hover:bg-[#521723]"
-                  : reqType === "remove"
-                  ? "bg-rose-600 hover:bg-rose-700"
                   : "bg-amber-600 hover:bg-amber-700"
               }`}
             >

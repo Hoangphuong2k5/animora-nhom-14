@@ -8,30 +8,70 @@ import {
   createWalkInPetProfile,
   getActivePetsForBooking,
   evaluateCustomerViolationStatus,
-  checkInCustomerBooking,
-  delayBookingBy30Minutes,
-  markBookingNoShow,
-  undoBookingNoShow,
   evaluateWeightPriceAdjustment,
   applyWeightPriceDecision,
   collectBookingPaymentAndIssueInvoice,
   createManualRefundOrCompensation,
-  INITIAL_WALK_IN_CUSTOMERS,
-  INITIAL_WALK_IN_PETS,
+  type WalkInCustomerRecord,
+  type WalkInPetRecord,
 } from "./receptionistOpsData";
 import type { Booking } from "@/types";
+
+const SAMPLE_WALK_IN_CUSTOMERS: WalkInCustomerRecord[] = [
+  {
+    id: "cus-walkin-3",
+    fullName: "Cô Nguyễn Thị Bạch Tuyết",
+    phone: "0915888999",
+    isWalkInGuest: true,
+    hasWebAccount: false,
+    createdBy: "LT. Phan Thị Đình Thùy",
+    createdAt: "2026-11-20T08:30:00.000Z",
+  },
+];
+
+const SAMPLE_WALK_IN_PETS: WalkInPetRecord[] = [
+  {
+    id: "wpet-1",
+    customerId: "cus-walkin-3",
+    ownerName: "Cô Nguyễn Thị Bạch Tuyết",
+    ownerPhone: "0915888999",
+    name: "Lu",
+    species: "Chó",
+    breed: "Poodle",
+    gender: "Đực",
+    age: "2 tuổi",
+    weightKg: 4.5,
+    allergies: "Không rõ",
+    declarationSource: "customer_declared",
+    lockedByVet: false,
+    isHidden: false,
+    createdBy: "LT. Phan Thị Đình Thùy",
+    createdAt: "2026-11-20T08:31:00.000Z",
+  },
+];
 
 test("1. Chuẩn hóa SĐT, tìm trước khi tạo khách vãng lai chống trùng và nâng cấp lên tài khoản Web", () => {
   assert.equal(normalizeVietnamPhone("+84 915 888 999"), "0915888999");
   assert.equal(isValidVietnamPhone("0915 888 999"), true);
   assert.equal(isValidVietnamPhone("012345"), false);
+  assert.equal(isValidVietnamPhone("0902123123123"), false);
+  assert.throws(
+    () =>
+      findOrCreateWalkInCustomer({
+        fullName: "Tuan Anh 111",
+        phone: "0909888777",
+        existingCustomers: SAMPLE_WALK_IN_CUSTOMERS,
+        actorName: "LT. Phan Thị Đình Thùy",
+      }),
+    /không được chứa chữ số/
+  );
 
   // Tìm khách đã tồn tại (Cô Nguyễn Thị Bạch Tuyết - 0915888999) -> không tạo trùng
   const existingRes = findOrCreateWalkInCustomer({
     fullName: "Tên Khác",
     phone: "+84 915-888-999",
-    existingCustomers: INITIAL_WALK_IN_CUSTOMERS,
-    actorName: "LT. Trần Ngọc Bảo Trâm",
+    existingCustomers: SAMPLE_WALK_IN_CUSTOMERS,
+    actorName: "LT. Phan Thị Đình Thùy",
   });
   assert.equal(existingRes.created, false);
   assert.equal(existingRes.customer.id, "cus-walkin-3");
@@ -40,8 +80,8 @@ test("1. Chuẩn hóa SĐT, tìm trước khi tạo khách vãng lai chống tr�
   const newRes = findOrCreateWalkInCustomer({
     fullName: "Bác Trần Văn Bình",
     phone: "0909 123 456",
-    existingCustomers: INITIAL_WALK_IN_CUSTOMERS,
-    actorName: "LT. Trần Ngọc Bảo Trâm",
+    existingCustomers: SAMPLE_WALK_IN_CUSTOMERS,
+    actorName: "LT. Phan Thị Đình Thùy",
   });
   assert.equal(newRes.created, true);
   assert.equal(newRes.customer.isWalkInGuest, true);
@@ -55,7 +95,7 @@ test("1. Chuẩn hóa SĐT, tìm trước khi tạo khách vãng lai chống tr�
     authMethod: "otp",
     otpCode: "123456",
     existingCustomers: newRes.customers,
-    actorName: "LT. Trần Ngọc Bảo Trâm",
+    actorName: "LT. Phan Thị Đình Thùy",
   });
   assert.equal(upg.updatedCustomer.hasWebAccount, true);
   assert.equal(upg.webUserAccount.id, newRes.customer.id);
@@ -72,8 +112,8 @@ test("2. Giới hạn 4 loài (Chó, Mèo, Chuột, Thỏ), đánh dấu 'Do kh�
     species: "Chuột",
     weightKg: 0.4,
     allergies: "Dị ứng mùn cưa thông",
-    existingPets: INITIAL_WALK_IN_PETS,
-    actorName: "LT. Trần Ngọc Bảo Trâm",
+    existingPets: SAMPLE_WALK_IN_PETS,
+    actorName: "LT. Phan Thị Đình Thùy",
   });
   assert.equal(created.pet.species, "Chuột");
   assert.equal(created.pet.declarationSource, "customer_declared");
@@ -88,8 +128,8 @@ test("2. Giới hạn 4 loài (Chó, Mèo, Chuột, Thỏ), đánh dấu 'Do kh�
         ownerPhone: "0915888999",
         name: "Rio",
         species: "Chim",
-        existingPets: INITIAL_WALK_IN_PETS,
-        actorName: "LT. Trần Ngọc Bảo Trâm",
+        existingPets: SAMPLE_WALK_IN_PETS,
+        actorName: "LT. Phan Thị Đình Thùy",
       }),
     /chỉ nhận 4 loài: Chó, Mèo, Chuột, Thỏ/
   );
@@ -251,101 +291,10 @@ test("3. Đếm violation trong 90 ngày, khóa trả sau khi đạt 2 lỗi và
   const unlockedState = evaluateCustomerViolationStatus(phone, bookingsWith2Prepaid, now);
   assert.equal(unlockedState.isPostpaidLocked, false);
   assert.equal(unlockedState.violationCount, 0);
-  assert.ok(unlockedState.postpaidUnlockedAt);
+  assert.equal(unlockedState.postpaidUnlockedAt ? true : false, true);
 });
 
-test("4. Check-in, Dời 30 phút (chặn tràn giờ nghỉ trưa 12:00-13:00), Không đến & Hoàn tác Không đến", () => {
-  const sampleBooking: Booking = {
-    id: "bk-test-1",
-    code: "DL-2026-0888",
-    serviceSlug: "kham-tong-quat",
-    service: "Khám tổng quát",
-    doctorId: "exp-vet-01",
-    doctorName: "BS. Lê Huy Hoàng",
-    petType: "Chó",
-    petName: "Milo",
-    date: "2026-11-22",
-    timeSlot: "09:00 - 09:45",
-    startTime: "09:00",
-    endTime: "09:45",
-    durationMinutes: 45,
-    fullName: "Trần Quốc Bảo",
-    phone: "0918234562",
-    status: "Đã xác nhận",
-    createdAt: "2026-11-20T08:00:00.000Z",
-  };
-
-  // Dời 30 phút hợp lệ lần 1 (09:00 -> 09:30 - 10:15)
-  const delayOk = delayBookingBy30Minutes({
-    booking: sampleBooking,
-    allBookings: [sampleBooking],
-    actorName: "LT. Trần Ngọc Bảo Trâm",
-  });
-  assert.equal(delayOk.ok, true);
-  assert.equal(delayOk.updatedBooking?.startTime, "09:30");
-  assert.equal(delayOk.updatedBooking?.endTime, "10:15");
-
-  // ver1.4.1 (🟠5): Chặn dời 30 phút lần thứ 2 trên cùng một đơn
-  const secondDelayBlocked = delayBookingBy30Minutes({
-    booking: delayOk.updatedBooking!,
-    allBookings: [delayOk.updatedBooking!],
-    actorName: "LT. Trần Ngọc Bảo Trâm",
-  });
-  assert.equal(secondDelayBlocked.ok, false);
-  assert.ok(secondDelayBlocked.error?.includes("tối đa 1 lần"));
-
-  // Chặn dời 30 phút nếu tràn vào khung Nghỉ trưa 12:00-13:00 (11:00 + 30p = 11:30 - 12:15)
-  const lunchConflict = delayBookingBy30Minutes({
-    booking: { ...sampleBooking, startTime: "11:00", timeSlot: "11:00 - 11:45" },
-    allBookings: [sampleBooking],
-    actorName: "LT. Trần Ngọc Bảo Trâm",
-  });
-  assert.equal(lunchConflict.ok, false);
-  assert.ok(lunchConflict.error?.includes("Nghỉ trưa cố định"));
-
-  // Check-in
-  const checkedIn = checkInCustomerBooking({
-    booking: sampleBooking,
-    actorName: "LT. Trần Ngọc Bảo Trâm",
-  });
-  assert.equal(checkedIn.updatedBooking.status, "Đã đến");
-
-  // Đánh dấu Không đến & Hoàn tác Không đến (bắt buộc có lý do; đơn trả trước phải khôi phục paymentState = paid)
-  const prepaidSample: Booking = {
-    ...sampleBooking,
-    paymentTiming: "prepaid",
-    paymentState: "paid",
-    estimatedPrice: 590000,
-  };
-  const noShowRes = markBookingNoShow({
-    booking: prepaidSample,
-    actorName: "LT. Trần Ngọc Bảo Trâm",
-  });
-  assert.equal(noShowRes.updatedBooking.status, "Không đến");
-  assert.equal(noShowRes.updatedBooking.cancellationFee, 590000);
-
-  const undoFail = undoBookingNoShow({
-    booking: noShowRes.updatedBooking,
-    reason: "",
-    allBookings: [noShowRes.updatedBooking],
-    actorName: "LT. Trần Ngọc Bảo Trâm",
-  });
-  assert.equal(undoFail.ok, false);
-
-  const undoOk = undoBookingNoShow({
-    booking: noShowRes.updatedBooking,
-    reason: "Khách đến đúng giờ nhưng ngồi nhầm sảnh chờ tầng 1",
-    allBookings: [noShowRes.updatedBooking],
-    actorName: "LT. Trần Ngọc Bảo Trâm",
-  });
-  assert.equal(undoOk.ok, true);
-  assert.equal(undoOk.updatedBooking?.status, "Đã đến");
-  assert.equal(undoOk.updatedBooking?.paymentState, "paid");
-  assert.equal(undoOk.updatedBooking?.cancellationFee, 0);
-  assert.ok(undoOk.auditLog?.reason?.includes("sảnh chờ"));
-});
-
-test("5. Điều chỉnh giá theo cân nặng thực tế: Tự tính giá mới, Khách đồng ý vs. Khách từ chối (0đ, 0 violation)", () => {
+test("4. Điều chỉnh giá theo cân nặng thực tế: Tự tính giá mới, Khách đồng ý vs. Khách từ chối (0đ, 0 violation)", () => {
   const spaBooking: Booking = {
     id: "bk-spa-1",
     code: "DL-2026-0999",
@@ -379,7 +328,7 @@ test("5. Điều chỉnh giá theo cân nặng thực tế: Tự tính giá mớ
     actualWeightKg: 12.5,
     weightSource: "counter_measured",
     customerAccepted: true,
-    actorName: "LT. Trần Ngọc Bảo Trâm",
+    actorName: "LT. Phan Thị Đình Thùy",
   });
   assert.equal(accepted.updatedBooking.estimatedPrice, 790000);
   assert.equal(accepted.manualLedgerEntry?.kind, "surcharge");
@@ -391,7 +340,7 @@ test("5. Điều chỉnh giá theo cân nặng thực tế: Tự tính giá mớ
     actualWeightKg: 12.5,
     weightSource: "vet_measured",
     customerAccepted: false,
-    actorName: "LT. Trần Ngọc Bảo Trâm",
+    actorName: "LT. Phan Thị Đình Thùy",
   });
   assert.equal(declined.updatedBooking.status, "Đã hủy");
   assert.equal(declined.updatedBooking.cancelWithoutPenalty, true);
@@ -432,7 +381,7 @@ test("6. Thu tiền ('Đã thu'), Xuất hóa đơn và Ghi nhận Hoàn/Bù ti�
   const collected = collectBookingPaymentAndIssueInvoice({
     booking,
     paymentMethod: "cash",
-    actorName: "LT. Trần Ngọc Bảo Trâm",
+    actorName: "LT. Phan Thị Đình Thùy",
   });
   assert.equal(collected.updatedBooking.paymentState, "paid");
   assert.equal(collected.updatedBooking.status, "Hoàn thành");
@@ -448,7 +397,7 @@ test("6. Thu tiền ('Đã thu'), Xuất hóa đơn và Ghi nhận Hoàn/Bù ti�
     amount: 100000,
     method: "vnpay",
     reason: "Hoàn tiền chênh lệch hạng cân cho khách",
-    actorName: "LT. Trần Ngọc Bảo Trâm",
+    actorName: "LT. Phan Thị Đình Thùy",
   });
   assert.equal(manualRef.entry.amount, 100000);
   assert.equal(manualRef.auditLog.action, "manual_refund_compensation");

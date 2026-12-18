@@ -133,9 +133,9 @@ export const AdminBookingsFilterBar = ({
             }}
             items={{
               all: "Tất cả chuyên viên",
-              "BS. Hoàng": "BS. Lê Huy Hoàng",
-              Toàn: "BS. Ngô Phước Toàn",
-              Phương: "BS. Nguyễn Thúc Hoàng Phương",
+              "BS. Nguyễn Văn Tuấn Anh": "BS. Nguyễn Văn Tuấn Anh",
+              "BS. Phan Thị Đình Thùy": "BS. Phan Thị Đình Thùy",
+              "BS. Ngô Phước Toàn": "BS. Ngô Phước Toàn",
               Thùy: "Phan Thị Đình Thùy",
               "Tuấn Anh": "Nguyễn Văn Tuấn Anh",
             }}
@@ -145,9 +145,9 @@ export const AdminBookingsFilterBar = ({
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="all">Tất cả chuyên viên</SelectItem>
-              <SelectItem value="BS. Hoàng">BS. Lê Huy Hoàng</SelectItem>
-              <SelectItem value="Toàn">BS. Ngô Phước Toàn</SelectItem>
-              <SelectItem value="Phương">BS. Nguyễn Thúc Hoàng Phương</SelectItem>
+              <SelectItem value="BS. Nguyễn Văn Tuấn Anh">BS. Nguyễn Văn Tuấn Anh</SelectItem>
+              <SelectItem value="BS. Phan Thị Đình Thùy">BS. Phan Thị Đình Thùy</SelectItem>
+              <SelectItem value="BS. Ngô Phước Toàn">BS. Ngô Phước Toàn</SelectItem>
               <SelectItem value="Thùy">Phan Thị Đình Thùy</SelectItem>
               <SelectItem value="Tuấn Anh">Nguyễn Văn Tuấn Anh</SelectItem>
             </SelectContent>

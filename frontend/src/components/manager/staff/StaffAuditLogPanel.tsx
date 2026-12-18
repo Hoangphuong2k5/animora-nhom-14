@@ -7,13 +7,24 @@ import {
   EXPERT_SYNC_EVENT,
   SALARY_SYNC_EVENT,
   STAFF_AUDIT_SYNC_EVENT,
-  readStaffAuditLogs,
   type StaffAuditCategory,
   type StaffAuditLogEntry,
-} from "@/utils/clinicalSync";
+} from "@/sync/clinicalSync";
 import { RECEPTIONIST_SYNC_EVENT } from "@/data/receptionistOpsData";
+import {
+  fetchManagerAllSalaryHistoryApi,
+  fetchManagerAuditLogsApi,
+} from "@/services/animora/managerApi";
 import { TablePagination, usePagination } from "@/components/ui/table-pagination";
 import { panelCard } from "./useStaffOps";
+import {
+  formatAuditActionLabel,
+  formatAuditActorName,
+  formatAuditDiffPair,
+  formatAuditEntityLabel,
+  isStaffAuditRow,
+  safeParseAuditJson,
+} from "@/utils/auditLogFormatter";
 
 const CATEGORY_META: Record<
   StaffAuditCategory,
@@ -58,31 +69,121 @@ export function StaffAuditLogPanel({
   scope = "all",
   compact = false,
 }: StaffAuditLogPanelProps) {
-  const [logs, setLogs] = useState<StaffAuditLogEntry[]>(() =>
-    readStaffAuditLogs()
-  );
+  const [logs, setLogs] = useState<StaffAuditLogEntry[]>([]);
   const [categoryFilter, setCategoryFilter] = useState<
     "all" | StaffAuditCategory
   >("all");
   const [searchQuery, setSearchQuery] = useState("");
 
-  const refreshLogs = useCallback(() => {
-    setLogs(readStaffAuditLogs());
-  }, []);
+  const refreshLogs = useCallback(async () => {
+    try {
+      const [hrAuditRows, salaryRows] = await Promise.all([
+        scope === "salary"
+          ? Promise.resolve([])
+          : fetchManagerAuditLogsApi({ auditGroup: "HR_ADMIN", limit: 120 }).catch(
+              () => []
+            ),
+        scope === "leave"
+          ? Promise.resolve([])
+          : fetchManagerAllSalaryHistoryApi().catch(() => []),
+      ]);
+
+      const mappedSalary: StaffAuditLogEntry[] = salaryRows.map((s) => ({
+        id: `sal-${s.salary_log_id}`,
+        category: "salary",
+        targetStaffId: String(s.target_user_id),
+        targetStaffName: s.target_name || `User #${s.target_user_id}`,
+        targetStaffRole:
+          s.target_role === "BS"
+            ? "vet"
+            : s.target_role === "LT"
+              ? "receptionist"
+              : "care",
+        actionLabel: "Điều chỉnh mức lương cơ bản",
+        actorId: String(s.changed_by_user_id ?? "system"),
+        actorName: s.changed_by_name || `User #${s.changed_by_user_id}`,
+        targetRef: `SAL-${s.salary_log_id}`,
+        beforeState: `${Number(s.old_salary ?? 0).toLocaleString("vi-VN")}₫`,
+        afterState: `${Number(s.new_salary ?? 0).toLocaleString("vi-VN")}₫`,
+        reason: s.reason,
+        createdAt: s.created_at,
+      }));
+
+      const mappedHr: StaffAuditLogEntry[] = hrAuditRows
+        .filter((row) => isStaffAuditRow(row))
+        .map((row) => {
+          const act = String(row.action_type || "").toUpperCase();
+          const oldObj = safeParseAuditJson(row.old_values);
+          const newObj = safeParseAuditJson(row.new_values);
+          const category: StaffAuditCategory = act.includes("EMERGENCY")
+            ? "leave_emergency"
+            : act.includes("EXTRA_SHIFT")
+              ? "schedule_sync"
+              : act.includes("SALARY")
+                ? "salary"
+                : "leave_regular";
+          const { before, after } = formatAuditDiffPair(
+            row.old_values,
+            row.new_values,
+            {
+              entityName: row.entity_name,
+              entityId: row.entity_id,
+              actionType: row.action_type,
+            }
+          );
+          const entityLabel = formatAuditEntityLabel(
+            row.entity_name,
+            row.entity_id,
+            oldObj,
+            newObj
+          );
+          const staffName = String(
+            newObj?.staff_name ??
+              newObj?.full_name ??
+              oldObj?.staff_name ??
+              oldObj?.full_name ??
+              ""
+          ).trim();
+          return {
+            id: `hr-${row.audit_log_id}`,
+            category,
+            targetStaffId: String(row.entity_id || ""),
+            targetStaffName: staffName || entityLabel,
+            targetStaffRole: "vet",
+            actionLabel: formatAuditActionLabel(row.action_type, oldObj, newObj),
+            actorId: String(row.actor_user_id ?? "system"),
+            actorName: formatAuditActorName(row.actor_name, row.actor_role, "Quản lý"),
+            targetRef: staffName ? entityLabel : undefined,
+            beforeState: before,
+            afterState: after,
+            reason: row.reason || undefined,
+            createdAt: row.created_at,
+          };
+        });
+
+      const merged = [...mappedSalary, ...mappedHr].sort((a, b) =>
+        b.createdAt.localeCompare(a.createdAt)
+      );
+      setLogs(merged);
+    } catch {
+      // handled gracefully
+    }
+  }, [scope]);
 
   useEffect(() => {
-    queueMicrotask(refreshLogs);
-    window.addEventListener(STAFF_AUDIT_SYNC_EVENT, refreshLogs);
-    window.addEventListener(SALARY_SYNC_EVENT, refreshLogs);
-    window.addEventListener(EXPERT_SYNC_EVENT, refreshLogs);
-    window.addEventListener(RECEPTIONIST_SYNC_EVENT, refreshLogs);
-    window.addEventListener("storage", refreshLogs);
+    const trigger = () => {
+      void refreshLogs();
+    };
+    queueMicrotask(trigger);
+    window.addEventListener(STAFF_AUDIT_SYNC_EVENT, trigger);
+    window.addEventListener(SALARY_SYNC_EVENT, trigger);
+    window.addEventListener(EXPERT_SYNC_EVENT, trigger);
+    window.addEventListener(RECEPTIONIST_SYNC_EVENT, trigger);
     return () => {
-      window.removeEventListener(STAFF_AUDIT_SYNC_EVENT, refreshLogs);
-      window.removeEventListener(SALARY_SYNC_EVENT, refreshLogs);
-      window.removeEventListener(EXPERT_SYNC_EVENT, refreshLogs);
-      window.removeEventListener(RECEPTIONIST_SYNC_EVENT, refreshLogs);
-      window.removeEventListener("storage", refreshLogs);
+      window.removeEventListener(STAFF_AUDIT_SYNC_EVENT, trigger);
+      window.removeEventListener(SALARY_SYNC_EVENT, trigger);
+      window.removeEventListener(EXPERT_SYNC_EVENT, trigger);
+      window.removeEventListener(RECEPTIONIST_SYNC_EVENT, trigger);
     };
   }, [refreshLogs]);
 
@@ -274,19 +375,19 @@ export function StaffAuditLogPanel({
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                  <div className="p-2.5 rounded-xl bg-white dark:bg-card border border-zinc-200/70 dark:border-border">
+                  <div className="p-2.5 rounded-xl bg-white dark:bg-card border border-zinc-200/70 dark:border-border min-w-0">
                     <div className="text-[9px] font-extrabold uppercase tracking-wider text-zinc-400">
                       Trước khi thay đổi
                     </div>
-                    <div className="text-zinc-700 dark:text-zinc-300 font-medium mt-0.5">
+                    <div className="text-zinc-700 dark:text-zinc-300 font-medium mt-0.5 break-words">
                       {entry.beforeState}
                     </div>
                   </div>
-                  <div className="p-2.5 rounded-xl bg-white dark:bg-card border border-zinc-200/70 dark:border-border">
+                  <div className="p-2.5 rounded-xl bg-white dark:bg-card border border-zinc-200/70 dark:border-border min-w-0">
                     <div className="text-[9px] font-extrabold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
                       Sau khi thay đổi
                     </div>
-                    <div className="text-emerald-700 dark:text-emerald-300 font-bold mt-0.5">
+                    <div className="text-emerald-700 dark:text-emerald-300 font-bold mt-0.5 break-words">
                       {entry.afterState}
                     </div>
                   </div>

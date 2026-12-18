@@ -6,6 +6,7 @@ import { Language } from '@/types';
 export interface FooterHeroAndWordmarkSectionProps {
   lang: Language;
   darkMode?: boolean;
+  effectsEnabled?: boolean;
   wordmarkFontSize: number | null;
   partAInView: boolean;
   partARef: React.RefObject<HTMLDivElement | null>;
@@ -14,6 +15,7 @@ export interface FooterHeroAndWordmarkSectionProps {
 export const FooterHeroAndWordmarkSection = ({
   lang,
   darkMode,
+  effectsEnabled = false,
   wordmarkFontSize,
   partAInView,
   partARef,
@@ -79,11 +81,17 @@ export const FooterHeroAndWordmarkSection = ({
           }`}
         >
           {/* 1. Waving Puppy */}
-          <div className="animate-pets-bob transition-transform duration-300 hover:-translate-y-3 cursor-pointer">
+          <div
+            className={`${
+              effectsEnabled ? 'animate-pets-bob' : ''
+            } transition-transform duration-300 hover:-translate-y-2`}
+          >
             <img loading="lazy" decoding="async"
               src="/assets/aistudio/peek_dog_waving_transparent.png"
               alt={lang === 'vi' ? 'Chú chó con vẫy chân chào' : 'Puppy waving paw'}
-              className="h-[195px] sm:h-[280px] lg:h-[355px] max-h-[66vh] w-auto object-contain block mx-auto animate-paw-wave"
+              className={`h-[195px] sm:h-[280px] lg:h-[355px] max-h-[66vh] w-auto object-contain block mx-auto ${
+                effectsEnabled ? 'animate-paw-wave' : ''
+              }`}
               style={{
                 filter: 'var(--pet-filter, none)',
               }}
@@ -92,13 +100,17 @@ export const FooterHeroAndWordmarkSection = ({
 
           {/* 2. Waving Kitten */}
           <div
-            className="animate-pets-bob transition-transform duration-300 hover:-translate-y-3 cursor-pointer"
+            className={`${
+              effectsEnabled ? 'animate-pets-bob' : ''
+            } transition-transform duration-300 hover:-translate-y-2`}
             style={{ animationDelay: '0.6s' }}
           >
             <img loading="lazy" decoding="async"
               src="/assets/aistudio/peek_kitten_clean_1200.png"
               alt={lang === 'vi' ? 'Mèo con vẫy chân chào' : 'Kitten waving paw'}
-              className="h-[195px] sm:h-[280px] lg:h-[355px] max-h-[66vh] w-auto object-contain block mx-auto animate-paw-wave"
+              className={`h-[195px] sm:h-[280px] lg:h-[355px] max-h-[66vh] w-auto object-contain block mx-auto ${
+                effectsEnabled ? 'animate-paw-wave' : ''
+              }`}
               style={{
                 animationDelay: '0.4s',
                 filter: 'var(--pet-filter, none)',
@@ -202,12 +214,14 @@ export const FooterHeroAndWordmarkSection = ({
             fill="#F4B6C2"
             fillOpacity={darkMode ? 0.18 : 0.45}
           >
-            <animate suppressHydrationWarning
-              attributeName="d"
-              dur="10s"
-              repeatCount="indefinite"
-              values="M0,68 C190,128 350,122 490,70 C630,18 780,10 940,46 C1100,82 1270,98 1440,32 L1440,160 L0,160 Z; M0,56 C210,114 380,110 520,58 C660,10 810,6 970,38 C1130,70 1300,86 1440,44 L1440,160 L0,160 Z; M0,68 C190,128 350,122 490,70 C630,18 780,10 940,46 C1100,82 1270,98 1440,32 L1440,160 L0,160 Z"
-            />
+            {effectsEnabled && (
+              <animate suppressHydrationWarning
+                attributeName="d"
+                dur="10s"
+                repeatCount="indefinite"
+                values="M0,68 C190,128 350,122 490,70 C630,18 780,10 940,46 C1100,82 1270,98 1440,32 L1440,160 L0,160 Z; M0,56 C210,114 380,110 520,58 C660,10 810,6 970,38 C1130,70 1300,86 1440,44 L1440,160 L0,160 Z; M0,68 C190,128 350,122 490,70 C630,18 780,10 940,46 C1100,82 1270,98 1440,32 L1440,160 L0,160 Z"
+              />
+            )}
           </path>
 
           {/* Wave Layer 2: Warm Rose Mid-Ripple */}
@@ -216,12 +230,14 @@ export const FooterHeroAndWordmarkSection = ({
             fill={darkMode ? '#4A1A27' : '#D47A8B'}
             fillOpacity={darkMode ? 0.6 : 0.38}
           >
-            <animate suppressHydrationWarning
-              attributeName="d"
-              dur="8s"
-              repeatCount="indefinite"
-              values="M0,82 C170,138 330,132 475,78 C615,26 770,16 930,54 C1090,92 1265,110 1440,42 L1440,160 L0,160 Z; M0,70 C195,126 360,122 500,68 C640,16 795,12 955,44 C1115,82 1285,98 1440,54 L1440,160 L0,160 Z; M0,82 C170,138 330,132 475,78 C615,26 770,16 930,54 C1090,92 1265,110 1440,42 L1440,160 L0,160 Z"
-            />
+            {effectsEnabled && (
+              <animate suppressHydrationWarning
+                attributeName="d"
+                dur="8s"
+                repeatCount="indefinite"
+                values="M0,82 C170,138 330,132 475,78 C615,26 770,16 930,54 C1090,92 1265,110 1440,42 L1440,160 L0,160 Z; M0,70 C195,126 360,122 500,68 C640,16 795,12 955,44 C1115,82 1285,98 1440,54 L1440,160 L0,160 Z; M0,82 C170,138 330,132 475,78 C615,26 770,16 930,54 C1090,92 1265,110 1440,42 L1440,160 L0,160 Z"
+              />
+            )}
           </path>
 
           {/* Wave Layer 3: Main Foreground Natural Wave (var(--footer-bg)) */}
@@ -229,12 +245,14 @@ export const FooterHeroAndWordmarkSection = ({
             d="M0,95 C180,148 340,142 480,88 C620,34 760,24 920,62 C1080,100 1260,118 1440,54 L1440,160 L0,160 Z"
             style={{ fill: 'var(--footer-bg)' }}
           >
-            <animate suppressHydrationWarning
-              attributeName="d"
-              dur="12s"
-              repeatCount="indefinite"
-              values="M0,95 C180,148 340,142 480,88 C620,34 760,24 920,62 C1080,100 1260,118 1440,54 L1440,160 L0,160 Z; M0,82 C200,136 370,132 510,78 C650,22 800,18 960,54 C1120,92 1290,108 1440,66 L1440,160 L0,160 Z; M0,95 C180,148 340,142 480,88 C620,34 760,24 920,62 C1080,100 1260,118 1440,54 L1440,160 L0,160 Z"
-            />
+            {effectsEnabled && (
+              <animate suppressHydrationWarning
+                attributeName="d"
+                dur="12s"
+                repeatCount="indefinite"
+                values="M0,95 C180,148 340,142 480,88 C620,34 760,24 920,62 C1080,100 1260,118 1440,54 L1440,160 L0,160 Z; M0,82 C200,136 370,132 510,78 C650,22 800,18 960,54 C1120,92 1290,108 1440,66 L1440,160 L0,160 Z; M0,95 C180,148 340,142 480,88 C620,34 760,24 920,62 C1080,100 1260,118 1440,54 L1440,160 L0,160 Z"
+              />
+            )}
           </path>
 
           {/* Subtle Crest Highlight Line */}
@@ -246,12 +264,14 @@ export const FooterHeroAndWordmarkSection = ({
             strokeWidth="2"
             vectorEffect="non-scaling-stroke"
           >
-            <animate suppressHydrationWarning
-              attributeName="d"
-              dur="12s"
-              repeatCount="indefinite"
-              values="M0,95 C180,148 340,142 480,88 C620,34 760,24 920,62 C1080,100 1260,118 1440,54; M0,82 C200,136 370,132 510,78 C650,22 800,18 960,54 C1120,92 1290,108 1440,66; M0,95 C180,148 340,142 480,88 C620,34 760,24 920,62 C1080,100 1260,118 1440,54"
-            />
+            {effectsEnabled && (
+              <animate suppressHydrationWarning
+                attributeName="d"
+                dur="12s"
+                repeatCount="indefinite"
+                values="M0,95 C180,148 340,142 480,88 C620,34 760,24 920,62 C1080,100 1260,118 1440,54; M0,82 C200,136 370,132 510,78 C650,22 800,18 960,54 C1120,92 1290,108 1440,66; M0,95 C180,148 340,142 480,88 C620,34 760,24 920,62 C1080,100 1260,118 1440,54"
+              />
+            )}
           </path>
         </svg>
       </div>

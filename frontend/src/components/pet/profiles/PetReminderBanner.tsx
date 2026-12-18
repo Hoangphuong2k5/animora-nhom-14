@@ -2,7 +2,7 @@ import React from 'react';
 import { AlertTriangle, Bell, Check, Pill } from 'lucide-react';
 import { Language } from '@/types';
 import { getNearestReminderForPet } from '@/data/petProfilesData';
-import type { MedicationReminderItem } from '@/utils/clinicalSync';
+import type { MedicationReminderItem } from '@/utils/medicationReminders';
 
 interface PetReminderBannerProps {
   lang: Language;

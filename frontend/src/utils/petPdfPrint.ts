@@ -202,11 +202,22 @@ export function exportPetHealthRecordPrintPdf(params: {
       body,
       isVi ? 'Bệnh án chuyên môn (Bác sĩ cập nhật)' : 'Veterinary Medical Records',
       [
-        isVi ? 'Ngày' : 'Date',
-        isVi ? 'Chẩn đoán' : 'Diagnosis',
-        isVi ? 'Triệu chứng / Lưu ý' : 'Symptoms / Notes',
+        isVi ? 'Ngày khám' : 'Date',
+        isVi ? 'Chẩn đoán & Sinh hiệu' : 'Diagnosis & Vitals',
+        isVi ? 'Triệu chứng' : 'Symptoms',
+        isVi ? 'Phác đồ / Lời dặn' : 'Plan / Advice',
       ],
-      medicalRecords.map((m) => [formatDisplayDate(m.date, lang), m.diagnosis, m.symptoms]),
+      medicalRecords.map((m) => [
+        formatDisplayDate(m.date, lang),
+        `${m.diagnosis}${m.weightKg ? ` (${m.weightKg}kg` : ''}${m.temperatureC ? `, ${m.temperatureC}°C)` : m.weightKg ? ')' : ''}`,
+        m.symptoms || '—',
+        [
+          m.doctorAdvice || m.planTreatment || m.note || '',
+          m.revisitDate ? `${isVi ? 'Tái khám' : 'Follow-up'}: ${formatDisplayDate(m.revisitDate, lang)}` : '',
+        ]
+          .filter(Boolean)
+          .join(' • ') || '—',
+      ]),
       '—'
     );
   }
@@ -215,16 +226,29 @@ export function exportPetHealthRecordPrintPdf(params: {
     appendTableSection(
       doc,
       body,
-      isVi ? 'Đơn thuốc gần đây' : 'Recent Prescriptions',
+      isVi ? 'Đơn thuốc của Bác sĩ' : 'Doctor Prescriptions',
       [
-        isVi ? 'Mã đơn' : 'Code',
+        isVi ? 'Mã đơn & Ngày kê' : 'Code & Date',
         isVi ? 'Chẩn đoán' : 'Diagnosis',
-        isVi ? 'Ngày kê' : 'Issued',
+        isVi ? 'Thuốc chỉ định (Tên × SL • Liều dùng)' : 'Prescribed Medicines',
+        isVi ? 'Trạng thái' : 'Status',
       ],
       prescriptions.map((rx) => [
-        rx.code,
+        `${rx.code} (${formatDisplayDate(rx.issuedAt.slice(0, 10), lang)})`,
         rx.diagnosis,
-        formatDisplayDate(rx.issuedAt.slice(0, 10), lang),
+        (rx.lines || [])
+          .map(
+            (l) =>
+              `${l.medicineName || l.medicineId} × ${Math.max(1, Number(l.quantity ?? 1))} ${l.unit || 'đơn vị'} (${l.dosage}, ${l.days} ngày — ${l.instruction})`
+          )
+          .join('; ') || '—',
+        String(rx.counterPaymentStatus || '').toUpperCase() === 'PAID_AT_COUNTER'
+          ? isVi
+            ? 'Đã thu tại quầy'
+            : 'Paid at counter'
+          : isVi
+            ? 'Chờ thanh toán tại quầy'
+            : 'Pending',
       ]),
       '—'
     );

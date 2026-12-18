@@ -51,6 +51,7 @@ export function AdminSchedulePage() {
 
       <ScheduleWeeklyMatrix
         shifts={schedule.shifts}
+        staffProfiles={schedule.staffProfiles}
         filterStaff={schedule.filterStaff}
         onSelectFilterStaff={schedule.setFilterStaff}
       />

@@ -1,14 +1,17 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ShoppingBag,
   Sparkles,
   CalendarCheck,
   ArrowRight,
+  Stethoscope,
 } from 'lucide-react';
 import { Product, Language, PageId } from '@/types';
 import { isPublicShopProduct } from '@/data/shopData';
+import { formatServicePrice } from '@/data/servicesData';
+import { useSyncedActiveServices } from '@/hooks/booking/useSyncedActiveServices';
 import { translations } from '@/data/translations';
 import {
   Command,
@@ -19,7 +22,6 @@ import {
   CommandItem,
   CommandList,
 } from '@/components/ui/command';
-import { Badge } from '@/components/ui/badge';
 
 interface SearchModalProps {
   lang: Language;
@@ -27,6 +29,17 @@ interface SearchModalProps {
   onClose: () => void;
   products: Product[];
   onNavigate?: (page: PageId) => void;
+  onNavigateUrl?: (path: string) => void;
+}
+
+function normalizeSearchText(raw: string): string {
+  return raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'd')
+    .toLowerCase()
+    .trim();
 }
 
 export const SearchModal = ({
@@ -35,21 +48,50 @@ export const SearchModal = ({
   onClose,
   products,
   onNavigate,
+  onNavigateUrl,
 }: SearchModalProps) => {
   const [query, setQuery] = useState('');
   const t = translations[lang].common;
+  const activeServices = useSyncedActiveServices();
 
-  const trimmed = query.toLowerCase().trim();
+  const normalizedQuery = normalizeSearchText(query);
 
-  const matchingProducts = trimmed
-    ? products.filter(
-        (prod) =>
-          isPublicShopProduct(prod) &&
-          (prod.name.toLowerCase().includes(trimmed) ||
-            prod.category.toLowerCase().includes(trimmed) ||
-            prod.description.toLowerCase().includes(trimmed))
-      )
-    : [];
+  const matchingServices = useMemo(() => {
+    if (!normalizedQuery) return [];
+    return activeServices.filter((srv) => {
+      const hay = normalizeSearchText(
+        [
+          srv.name.vi,
+          srv.name.en,
+          srv.shortDescription.vi,
+          srv.shortDescription.en,
+          srv.categoryLabel.vi,
+          srv.categoryLabel.en,
+          srv.suitablePets.vi,
+          srv.suitablePets.en,
+        ].join(' ')
+      );
+      return hay.includes(normalizedQuery);
+    });
+  }, [activeServices, normalizedQuery]);
+
+  const matchingProducts = useMemo(() => {
+    if (!normalizedQuery) return [];
+    return products.filter((prod) => {
+      if (!isPublicShopProduct(prod)) return false;
+      const hay = normalizeSearchText(
+        [
+          prod.name,
+          prod.nameEn || '',
+          prod.brand || '',
+          prod.category,
+          prod.description,
+          prod.descriptionEn || '',
+        ].join(' ')
+      );
+      return hay.includes(normalizedQuery);
+    });
+  }, [products, normalizedQuery]);
 
   const handleClose = () => {
     setQuery('');
@@ -61,6 +103,21 @@ export const SearchModal = ({
     handleClose();
   };
 
+  const handleSelectUrl = (path: string, fallbackPage: PageId) => {
+    if (onNavigateUrl) {
+      onNavigateUrl(path);
+    } else {
+      onNavigate?.(fallbackPage);
+    }
+    handleClose();
+  };
+
+  const hasResults = matchingServices.length > 0 || matchingProducts.length > 0;
+  const searchPlaceholder =
+    lang === 'vi'
+      ? 'Tìm dịch vụ thú y, spa hoặc sản phẩm...'
+      : 'Search vet services, spa, or products...';
+
   return (
     <CommandDialog
       open={isOpen}
@@ -68,7 +125,7 @@ export const SearchModal = ({
         if (!open) handleClose();
       }}
       title={lang === 'vi' ? 'Tìm kiếm nhanh Animora' : 'Animora Quick Search'}
-      description={translations[lang].nav.searchPlaceholder}
+      description={searchPlaceholder}
       className="sm:max-w-xl rounded-2xl! border border-border bg-popover text-popover-foreground shadow-2xl"
     >
       <Command
@@ -78,11 +135,11 @@ export const SearchModal = ({
         <CommandInput
           value={query}
           onValueChange={setQuery}
-          placeholder={translations[lang].nav.searchPlaceholder}
+          placeholder={searchPlaceholder}
         />
 
         <CommandList className="max-h-96 p-2 scrollbar-thin">
-          {!trimmed ? (
+          {!normalizedQuery ? (
             <CommandGroup
               heading={
                 lang === 'vi'
@@ -102,13 +159,13 @@ export const SearchModal = ({
                   <div className="min-w-0">
                     <p className="text-xs font-bold text-foreground">
                       {lang === 'vi'
-                        ? 'Dịch vụ Spa, Khách sạn & Thú y'
-                        : 'Spa, Hotel & Veterinary Services'}
+                        ? 'Dịch vụ Thú y & Spa Chăm sóc'
+                        : 'Veterinary & Botanical Spa Services'}
                     </p>
                     <p className="text-[11px] text-muted-foreground truncate">
                       {lang === 'vi'
-                        ? 'Đặt lịch chăm sóc chuyên sâu cùng chuyên gia'
-                        : 'Book premium pet care appointments'}
+                        ? 'Khám tổng quát, tiêm phòng, spa thảo mộc & đặt lịch nhanh'
+                        : 'Checkups, vaccines, herbal spa & quick scheduling'}
                     </p>
                   </div>
                 </div>
@@ -127,8 +184,8 @@ export const SearchModal = ({
                   <div className="min-w-0">
                     <p className="text-xs font-bold text-foreground">
                       {lang === 'vi'
-                        ? 'Cửa hàng vật phẩm cao cấp'
-                        : 'Premium Pet Shop'}
+                        ? 'Cửa hàng vật phẩm thú cưng'
+                        : 'Pet Care Shop'}
                     </p>
                     <p className="text-[11px] text-muted-foreground truncate">
                       {lang === 'vi'
@@ -140,13 +197,50 @@ export const SearchModal = ({
                 <ArrowRight className="size-3.5 text-muted-foreground shrink-0" />
               </CommandItem>
             </CommandGroup>
-          ) : matchingProducts.length === 0 ? (
+          ) : !hasResults ? (
             <CommandEmpty className="py-10 text-center text-xs text-muted-foreground">
               {t.noSearchResults} &ldquo;
               <span className="font-bold text-(--coral)">{query}</span>&rdquo;
             </CommandEmpty>
           ) : (
             <>
+              {matchingServices.length > 0 && (
+                <CommandGroup
+                  heading={`${lang === 'vi' ? 'Dịch vụ' : 'Services'} (${matchingServices.length})`}
+                >
+                  {matchingServices.map((srv) => (
+                    <CommandItem
+                      key={srv.slug}
+                      value={`srv-${srv.slug}-${srv.name[lang]}`}
+                      onSelect={() =>
+                        handleSelectUrl(
+                          `/dich-vu/${encodeURIComponent(srv.slug)}`,
+                          'services'
+                        )
+                      }
+                      className="flex items-center justify-between gap-3 px-3 py-2 rounded-xl cursor-pointer data-selected:bg-primary/8 dark:data-selected:bg-(--coral)/15"
+                    >
+                      <div className="flex items-center gap-3 min-w-0 flex-1">
+                        <div className="size-9 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                          <Stethoscope className="size-4" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-bold text-foreground truncate">
+                            {srv.name[lang]}
+                          </p>
+                          <p className="price-number text-[11px] font-bold text-(--coral)">
+                            {lang === 'vi'
+                              ? `Từ ${formatServicePrice(srv.priceFrom)} · ${srv.duration.vi}`
+                              : `From ${formatServicePrice(srv.priceFrom)} · ${srv.duration.en}`}
+                          </p>
+                        </div>
+                      </div>
+                      <ArrowRight className="size-3.5 text-muted-foreground shrink-0" />
+                    </CommandItem>
+                  ))}
+                </CommandGroup>
+              )}
+
               {matchingProducts.length > 0 && (
                 <CommandGroup
                   heading={`${
@@ -157,7 +251,12 @@ export const SearchModal = ({
                     <CommandItem
                       key={prod.id}
                       value={`prod-${prod.id}-${prod.name}`}
-                      onSelect={() => handleSelectPage('shop')}
+                      onSelect={() =>
+                        handleSelectUrl(
+                          `/cua-hang/${encodeURIComponent(prod.slug || prod.id)}`,
+                          'shop'
+                        )
+                      }
                       className="flex items-center justify-between gap-3 px-3 py-2 rounded-xl cursor-pointer data-selected:bg-primary/8 dark:data-selected:bg-(--coral)/15"
                     >
                       <div className="flex items-center gap-3 min-w-0 flex-1">
@@ -170,13 +269,10 @@ export const SearchModal = ({
                         />
                         <div className="min-w-0 flex-1">
                           <p className="text-xs font-bold text-foreground truncate">
-                            {prod.name}
+                            {lang === 'en' && prod.nameEn ? prod.nameEn : prod.name}
                           </p>
-                          <p className="price-number text-[11px] font-bold text-(--coral)">
-                            {new Intl.NumberFormat('vi-VN', {
-                              style: 'currency',
-                              currency: 'VND',
-                            }).format(prod.price)}
+                          <p className="price-number text-[11px] font-bold text-(--coral) tabular-nums">
+                            {prod.price.toLocaleString('vi-VN')}đ
                           </p>
                         </div>
                       </div>
@@ -192,8 +288,8 @@ export const SearchModal = ({
         <div className="flex items-center justify-between px-3 py-2 border-t border-border bg-muted/30 text-[10px] text-muted-foreground">
           <span>
             {lang === 'vi'
-              ? 'Gõ từ khóa (vd: Golden, Mèo, Hạt) • ↑↓ chọn • Enter mở'
-              : 'Type keywords • ↑↓ navigate • Enter select'}
+              ? 'Gõ từ khóa (vd: Tiêm phòng, Spa, Hạt, Pate) • ↑↓ chọn • Enter mở'
+              : 'Type keywords (e.g., Vaccine, Spa, Kibble) • ↑↓ navigate • Enter open'}
           </span>
           <span className="font-mono">ESC</span>
         </div>

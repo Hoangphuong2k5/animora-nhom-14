@@ -14,6 +14,7 @@ describe('[ACC-01, ACC-06, ACC-07] Unit Tests - Chuẩn camelCase thống nhất
   describe('[ACC-01] authService.register() với camelCase & Auto-Login', () => {
     test('TC-1: Đăng ký thành công với fullName chuẩn camelCase và tự động sinh tokens', async () => {
       jest.spyOn(authRepository, 'findByEmail').mockResolvedValue(null);
+      jest.spyOn(authRepository, 'findByPhone').mockResolvedValue(null);
       jest.spyOn(authRepository, 'createUser').mockImplementation(async (userData) => ({
         id: 100,
         ...userData,
@@ -150,7 +151,7 @@ describe('[ACC-01, ACC-06, ACC-07] Unit Tests - Chuẩn camelCase thống nhất
   });
 
   describe('[ACC-07] authService.forgotPassword() & resetPassword() với camelCase', () => {
-    test('TC-6: forgotPassword sinh token khôi phục thành công', async () => {
+    test('TC-6: forgotPassword sinh token khôi phục trong DB và KHÔNG rò rỉ resetToken/resetUrl trong HTTP response', async () => {
       jest.spyOn(authRepository, 'findByEmail').mockResolvedValue({
         id: 5,
         email: 'user@animora.vn',
@@ -160,8 +161,16 @@ describe('[ACC-01, ACC-06, ACC-07] Unit Tests - Chuẩn camelCase thống nhất
 
       const result = await authService.forgotPassword({ email: 'user@animora.vn' });
 
-      expect(result).toHaveProperty('resetToken');
-      expect(createTokenSpy).toHaveBeenCalled();
+      expect(result).toHaveProperty('message');
+      expect(result).not.toHaveProperty('resetToken');
+      expect(result).not.toHaveProperty('resetUrl');
+      expect(createTokenSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          user_id: 5,
+          target_contact: 'user@animora.vn',
+          otp_code_hash: expect.stringMatching(/^[a-f0-9]{64}$/),
+        })
+      );
       expect(sendEmailSpy).toHaveBeenCalled();
     });
 

@@ -7,17 +7,21 @@ interface LowStockAlertBannerProps {
   readOnly?: boolean;
   lowStockCount: number;
   reorderNeededCount: number;
+  criticalCount?: number;
+  inTransitCount?: number;
   onFilterReorder: () => void;
   onOpenBatchPO: () => void;
 }
 
 /**
- * Banner cảnh báo khi có sản phẩm dưới ngưỡng an toàn (< 5) hoặc cần nhập theo công thức Module 6.4.
+ * Banner cảnh báo khi có sản phẩm dưới ngưỡng tồn sàn hoặc cần nhập theo SSOT Module 6.4.
  */
 export function LowStockAlertBanner({
   readOnly = false,
   lowStockCount,
   reorderNeededCount,
+  criticalCount = 0,
+  inTransitCount = 0,
   onFilterReorder,
   onOpenBatchPO,
 }: LowStockAlertBannerProps) {
@@ -29,12 +33,16 @@ export function LowStockAlertBanner({
         <AlertTriangle className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5 md:mt-0" />
         <div>
           <span className="font-bold text-rose-900 dark:text-rose-200 block">
-            Cảnh Báo Sắp Hết Hàng &amp; Đề Xuất Nhập
+            Cảnh Báo Tồn Sàn &amp; Gợi Ý Nhập Kho (SSOT)
           </span>
           <p className="text-rose-700 dark:text-rose-300 mt-0.5">
             {reorderNeededCount > 0
-              ? `Có ${reorderNeededCount} sản phẩm cần đặt nhập theo tốc độ tiêu thụ (trong đó ${lowStockCount} sản phẩm còn dưới 5 đơn vị trong kho).`
-              : `Có ${lowStockCount} sản phẩm còn dưới 5 đơn vị trong kho.`}
+              ? `Có ${reorderNeededCount} sản phẩm cần đặt nhập (${criticalCount} dưới tồn sàn tối thiểu)${
+                  inTransitCount > 0 ? ` · ${inTransitCount} sản phẩm đang chờ hàng về từ PO.` : "."
+                }`
+              : `Có ${lowStockCount} sản phẩm dưới tồn sàn tối thiểu${
+                  inTransitCount > 0 ? ` (${inTransitCount} đã có PO đang về hàng).` : "."
+                }`}
           </p>
         </div>
       </div>

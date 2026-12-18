@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   ShoppingBag,
   Star,
@@ -8,17 +8,17 @@ import {
   CreditCard,
   ArrowRight,
   ArrowLeft,
+  ChevronRight,
+  Loader2,
   Phone,
   Plus,
   Minus,
 } from 'lucide-react';
 import { Language, Product, ProductReview } from '@/types';
-import { PRODUCT_REVIEWS, formatVndPrice } from '@/data/shopData';
-import {
-  PRODUCT_REVIEWS_SYNC_EVENT,
-  getMergedProductReviews,
-} from '@/utils/productReviewSync';
-import { CONTACT_INFO } from '@/constants/contact.constant';
+import { formatVndPrice } from '@/data/shopData';
+import { fetchPublicProductBySlugOrId } from '@/services/animora/productApi';
+import { ApiError } from '@/services/animora/apiClient';
+import { useLiveClinicSettings } from '@/hooks/portal/useLiveClinicSettings';
 import { ProductCard, PawPlaceholderSVG } from './ProductCard';
 import { CATEGORY_LABELS } from './ShopHeroAndToolbar';
 
@@ -47,14 +47,42 @@ export const ProductDetailView = ({
   onBuyNowProduct,
   onNavigateToProductSlug,
 }: ProductDetailViewProps) => {
+  const liveSettings = useLiveClinicSettings();
   const [selectedImageIdx, setSelectedImageIdx] = useState(0);
   const [selectedSpecIdx, setSelectedSpecIdx] = useState(0);
   const [detailQty, setDetailQty] = useState(1);
   const [activeDetailTab, setActiveDetailTab] = useState<DetailTabId>('description');
   const [reviewStarFilter, setReviewStarFilter] = useState<number | 'all'>('all');
-  const [syncedProductReviews, setSyncedProductReviews] = useState<ProductReview[] | null>(
-    null
-  );
+  const [fetchedDetail, setFetchedDetail] = useState<Product | null>(null);
+  const [syncedProductReviews, setSyncedProductReviews] = useState<ProductReview[]>([]);
+  const [isLoadingDetail, setIsLoadingDetail] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
+  const [detailNotFound, setDetailNotFound] = useState(false);
+  const detailTabsRef = useRef<HTMLDivElement | null>(null);
+
+  const loadProductDetail = useCallback(async (slug: string) => {
+    setIsLoadingDetail(true);
+    setDetailError(null);
+    setDetailNotFound(false);
+    try {
+      const res = await fetchPublicProductBySlugOrId(slug);
+      setFetchedDetail(res.product);
+      setSyncedProductReviews(res.reviews);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        setDetailNotFound(true);
+        setFetchedDetail(null);
+      } else {
+        setDetailError(
+          err instanceof Error
+            ? err.message
+            : 'Không thể tải chi tiết sản phẩm từ máy chủ.'
+        );
+      }
+    } finally {
+      setIsLoadingDetail(false);
+    }
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -65,34 +93,60 @@ export const ProductDetailView = ({
       setDetailQty(1);
       setActiveDetailTab('description');
       setReviewStarFilter('all');
+      void loadProductDetail(selectedSlug);
     });
     return () => {
       cancelled = true;
     };
-  }, [selectedSlug]);
+  }, [selectedSlug, loadProductDetail]);
 
-  const detailProduct = catalogProducts.find(
+  const listMatchedProduct = catalogProducts.find(
     (p) => p.slug === selectedSlug || p.id === selectedSlug
   );
+  const detailProduct = fetchedDetail ?? listMatchedProduct;
 
-  useEffect(() => {
-    if (!detailProduct) return;
-    let cancelled = false;
-    const syncReviews = () => {
-      if (cancelled) return;
-      setSyncedProductReviews(getMergedProductReviews(detailProduct.id));
-    };
-    queueMicrotask(syncReviews);
-    window.addEventListener(PRODUCT_REVIEWS_SYNC_EVENT, syncReviews);
-    window.addEventListener('storage', syncReviews);
-    return () => {
-      cancelled = true;
-      window.removeEventListener(PRODUCT_REVIEWS_SYNC_EVENT, syncReviews);
-      window.removeEventListener('storage', syncReviews);
-    };
-  }, [detailProduct]);
+  if (isLoadingDetail && !detailProduct) {
+    return (
+      <div className="pt-32 pb-24 min-h-screen flex flex-col items-center justify-center gap-3 text-sm font-semibold text-[var(--text-muted)]">
+        <Loader2 className="w-7 h-7 animate-spin text-[var(--primary)]" />
+        <span>
+          {lang === 'vi' ? 'Đang tải thông tin sản phẩm...' : 'Loading product details...'}
+        </span>
+      </div>
+    );
+  }
 
-  if (!detailProduct) {
+  if (detailError && !detailProduct) {
+    return (
+      <div className="pt-28 pb-24 min-h-screen">
+        <div className="max-w-xl mx-auto px-4 text-center py-16 space-y-4">
+          <p className="text-sm font-bold text-red-600 dark:text-red-400">
+            {detailError}
+          </p>
+          <div className="flex items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={() => void loadProductDetail(selectedSlug)}
+              className="btn-primary px-6 py-2.5 rounded-full text-xs font-extrabold inline-flex items-center gap-2 cursor-pointer"
+            >
+              <RefreshCw className="w-4 h-4" />
+              <span>{lang === 'vi' ? 'Thử lại' : 'Retry'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigateToProductSlug(null)}
+              className="btn-secondary px-6 py-2.5 rounded-full text-xs font-bold inline-flex items-center gap-2 cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>{lang === 'vi' ? 'Quay lại cửa hàng' : 'Back to shop'}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (detailNotFound || !detailProduct) {
     return (
       <div className="pt-28 pb-24 min-h-screen">
         <div className="max-w-3xl mx-auto px-4 sm:px-6 text-center py-16 space-y-5">
@@ -164,12 +218,7 @@ export const ProductDetailView = ({
     detailProduct.badges?.includes('out_of_stock') ||
     false;
 
-  const allProductReviews = PRODUCT_REVIEWS.filter(
-    (r) => r.productId === detailProduct.id
-  );
-  const fallbackReviews =
-    allProductReviews.length > 0 ? allProductReviews : PRODUCT_REVIEWS.slice(0, 3);
-  const reviewsToUse = syncedProductReviews ?? fallbackReviews;
+  const reviewsToUse = syncedProductReviews;
   const filteredReviews =
     reviewStarFilter === 'all'
       ? reviewsToUse
@@ -211,9 +260,52 @@ export const ProductDetailView = ({
     onBuyNowProduct(productWithSpec, detailQty, activeSpecLabel);
   };
 
+  const maxOrderQty = Math.max(1, detailProduct.stock ?? 99);
+  const reviewDisplayCount =
+    reviewsToUse.length > 0 ? reviewsToUse.length : (detailProduct.reviewCount ?? 0);
+
   return (
     <div className="pt-24 pb-28 sm:pb-24 min-h-screen">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6 sm:space-y-8">
+        {/* Breadcrumb & Back to Shop */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <nav
+            aria-label="Breadcrumb"
+            className="flex flex-wrap items-center gap-1.5 text-xs sm:text-sm font-bold min-w-0"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            <button
+              type="button"
+              data-testid="product-breadcrumb-shop"
+              onClick={() => onNavigateToProductSlug(null)}
+              className="hover:underline shrink-0 cursor-pointer"
+              style={{ color: 'var(--primary)' }}
+            >
+              {lang === 'vi' ? 'Cửa hàng' : 'Shop'}
+            </button>
+            <ChevronRight className="w-3.5 h-3.5 shrink-0 opacity-60" />
+            <span className="shrink-0">{categoryLabel}</span>
+            <ChevronRight className="w-3.5 h-3.5 shrink-0 opacity-60" />
+            <span
+              className="truncate max-w-[200px] sm:max-w-[340px]"
+              style={{ color: 'var(--text)' }}
+              aria-current="page"
+            >
+              {displayName}
+            </span>
+          </nav>
+
+          <button
+            type="button"
+            data-testid="product-back-to-shop-btn"
+            onClick={() => onNavigateToProductSlug(null)}
+            className="btn-secondary min-h-[38px] px-4 py-1.5 text-xs font-extrabold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>{lang === 'vi' ? 'Quay lại cửa hàng' : 'Back to shop'}</span>
+          </button>
+        </div>
+
         {/* 2 Columns on Desktop */}
         <div
           className="rounded-3xl border p-5 sm:p-8 lg:p-10 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12"
@@ -236,36 +328,38 @@ export const ProductDetailView = ({
               />
             </div>
 
-            <div className="grid grid-cols-4 gap-3">
-              {galleryImages.map((imgUrl, idx) => {
-                const isSelected = idx === selectedImageIdx;
-                return (
-                  <button
-                    key={idx}
-                    type="button"
-                    onClick={() => setSelectedImageIdx(idx)}
-                    aria-label={
-                      lang === 'vi' ? `Xem ảnh ${idx + 1}` : `View image ${idx + 1}`
-                    }
-                    className={`shop-product-img-frame !p-2 !rounded-xl border-2 transition-all focus-visible:outline-2 focus-visible:outline-[#FF7F6B] cursor-pointer ${
-                      isSelected ? 'shadow-xs' : 'opacity-75 hover:opacity-100'
-                    }`}
-                    style={{
-                      borderColor: isSelected ? 'var(--primary)' : 'var(--border)',
-                    }}
-                  >
-                    <img
-                      loading="lazy"
-                      decoding="async"
-                      src={imgUrl}
-                      alt=""
-                      className="w-full h-full object-contain"
-                      referrerPolicy="no-referrer"
-                    />
-                  </button>
-                );
-              })}
-            </div>
+            {galleryImages.length > 1 && (
+              <div className="grid grid-cols-4 gap-3">
+                {galleryImages.map((imgUrl, idx) => {
+                  const isSelected = idx === selectedImageIdx;
+                  return (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => setSelectedImageIdx(idx)}
+                      aria-label={
+                        lang === 'vi' ? `Xem ảnh ${idx + 1}` : `View image ${idx + 1}`
+                      }
+                      className={`shop-product-img-frame !p-2 !rounded-xl border-2 transition-all focus-visible:outline-2 focus-visible:outline-[#FF7F6B] cursor-pointer ${
+                        isSelected ? 'shadow-xs' : 'opacity-75 hover:opacity-100'
+                      }`}
+                      style={{
+                        borderColor: isSelected ? 'var(--primary)' : 'var(--border)',
+                      }}
+                    >
+                      <img
+                        loading="lazy"
+                        decoding="async"
+                        src={imgUrl}
+                        alt=""
+                        className="w-full h-full object-contain"
+                        referrerPolicy="no-referrer"
+                      />
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {/* Right Info */}
@@ -313,8 +407,18 @@ export const ProductDetailView = ({
               </h1>
 
               <div className="flex items-center gap-2">
-                {(detailProduct.reviewCount ?? 0) >= 5 ? (
-                  <>
+                {reviewDisplayCount > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveDetailTab('reviews');
+                      detailTabsRef.current?.scrollIntoView({
+                        behavior: 'smooth',
+                        block: 'start',
+                      });
+                    }}
+                    className="inline-flex items-center gap-2 hover:underline cursor-pointer"
+                  >
                     <div className="flex items-center gap-0.5">
                       {[...Array(5)].map((_, idx) => (
                         <Star
@@ -334,10 +438,10 @@ export const ProductDetailView = ({
                       {detailProduct.rating.toFixed(1)}
                     </span>
                     <span className="text-sm" style={{ color: 'var(--text-muted)' }}>
-                      ({detailProduct.reviewCount}{' '}
+                      ({reviewDisplayCount}{' '}
                       {lang === 'vi' ? 'đánh giá' : 'reviews'})
                     </span>
-                  </>
+                  </button>
                 ) : (
                   <span className="text-sm font-medium" style={{ color: 'var(--text-muted)' }}>
                     {lang === 'vi' ? 'Chưa có đánh giá' : 'No reviews yet'}
@@ -430,25 +534,26 @@ export const ProductDetailView = ({
                 >
                   <button
                     type="button"
-                    disabled={detailQty <= 1}
+                    disabled={isOutOfStock || detailQty <= 1}
                     onClick={() => setDetailQty((q) => Math.max(1, q - 1))}
                     aria-label={lang === 'vi' ? 'Giảm số lượng' : 'Decrease quantity'}
-                    className="w-8 h-8 rounded-full flex items-center justify-center transition-colors hover:bg-[var(--surface-2)] disabled:opacity-40 cursor-pointer"
+                    className="w-8 h-8 rounded-full flex items-center justify-center transition-colors hover:bg-[var(--surface-2)] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                     style={{ color: 'var(--text)' }}
                   >
                     <Minus className="w-4 h-4" />
                   </button>
                   <span
-                    className="w-10 text-center text-sm font-extrabold"
+                    className="w-10 text-center text-sm font-extrabold tabular-nums"
                     style={{ color: 'var(--text)' }}
                   >
                     {detailQty}
                   </span>
                   <button
                     type="button"
-                    onClick={() => setDetailQty((q) => q + 1)}
+                    disabled={isOutOfStock || detailQty >= maxOrderQty}
+                    onClick={() => setDetailQty((q) => Math.min(maxOrderQty, q + 1))}
                     aria-label={lang === 'vi' ? 'Tăng số lượng' : 'Increase quantity'}
-                    className="w-8 h-8 rounded-full flex items-center justify-center transition-colors hover:bg-[var(--surface-2)] cursor-pointer"
+                    className="w-8 h-8 rounded-full flex items-center justify-center transition-colors hover:bg-[var(--surface-2)] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                     style={{ color: 'var(--text)' }}
                   >
                     <Plus className="w-4 h-4" />
@@ -456,7 +561,7 @@ export const ProductDetailView = ({
                 </div>
               </div>
 
-              {/* Primary "Thêm vào giỏ" + Secondary "Mua ngay" */}
+              {/* Unified CTA hierarchy: Outline "Thêm vào giỏ" + Primary "Mua ngay" (matches ProductCard & Mobile bar) */}
               {detailProduct.requiresPrescription ? (
                 <div
                   className="p-4 rounded-2xl border space-y-2.5 text-sm"
@@ -496,7 +601,7 @@ export const ProductDetailView = ({
                     className={`h-12 px-6 rounded-full text-sm font-bold inline-flex items-center justify-center gap-2 ${
                       isOutOfStock
                         ? 'opacity-60 cursor-not-allowed border'
-                        : 'btn-primary shadow-md cursor-pointer'
+                        : 'btn-secondary cursor-pointer'
                     }`}
                   >
                     <ShoppingBag className="w-4 h-4" />
@@ -515,9 +620,13 @@ export const ProductDetailView = ({
                     type="button"
                     disabled={isOutOfStock}
                     onClick={handleDetailBuyNow}
-                    className="btn-secondary h-12 px-6 rounded-full text-sm font-bold inline-flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+                    className={`h-12 px-6 rounded-full text-sm font-bold inline-flex items-center justify-center gap-2 ${
+                      isOutOfStock
+                        ? 'opacity-50 cursor-not-allowed border'
+                        : 'btn-primary shadow-md cursor-pointer'
+                    }`}
                   >
-                    <span>{lang === 'vi' ? 'Mua hàng' : 'Buy now'}</span>
+                    <span>{lang === 'vi' ? 'Mua ngay' : 'Buy now'}</span>
                     <ArrowRight className="w-4 h-4" />
                   </button>
                 </div>
@@ -525,15 +634,15 @@ export const ProductDetailView = ({
 
               <div className="pt-1">
                 <a
-                  href={CONTACT_INFO.phoneHref}
+                  href={liveSettings.phoneHref}
                   className="inline-flex items-center gap-2 text-xs sm:text-sm font-extrabold hover:underline"
                   style={{ color: 'var(--primary)' }}
                 >
                   <Phone className="w-4 h-4" />
                   <span>
                     {lang === 'vi'
-                      ? 'Gọi tư vấn: 0337 203 332'
-                      : 'Call for advice: 0337 203 332'}
+                      ? `Gọi tư vấn: ${liveSettings.clinic.hotline}`
+                      : `Call for advice: ${liveSettings.clinic.hotline}`}
                   </span>
                 </a>
               </div>
@@ -566,7 +675,8 @@ export const ProductDetailView = ({
 
         {/* Detail Tabs */}
         <div
-          className="rounded-3xl border p-6 sm:p-8 space-y-6"
+          ref={detailTabsRef}
+          className="rounded-3xl border p-6 sm:p-8 space-y-6 scroll-mt-24"
           style={{
             backgroundColor: 'var(--surface)',
             borderColor: 'var(--border)',
@@ -648,7 +758,7 @@ export const ProductDetailView = ({
                 <span className="text-xs font-bold mr-1" style={{ color: 'var(--text-muted)' }}>
                   {lang === 'vi' ? 'Lọc theo số sao:' : 'Filter by rating:'}
                 </span>
-                {(['all', 5, 4, 3] as const).map((starOpt) => {
+                {(['all', 5, 4, 3, 2, 1] as const).map((starOpt) => {
                   const active = reviewStarFilter === starOpt;
                   return (
                     <button
@@ -672,6 +782,20 @@ export const ProductDetailView = ({
                 })}
               </div>
 
+              {filteredReviews.length === 0 ? (
+                <div
+                  className="p-6 rounded-2xl border text-center text-sm font-medium"
+                  style={{
+                    backgroundColor: 'var(--bg)',
+                    borderColor: 'var(--border)',
+                    color: 'var(--text-muted)',
+                  }}
+                >
+                  {lang === 'vi'
+                    ? 'Chưa có đánh giá nào cho mức sao này.'
+                    : 'No reviews yet for this star rating.'}
+                </div>
+              ) : (
               <div className="space-y-4">
                 {filteredReviews.map((rev) => (
                   <div
@@ -715,6 +839,7 @@ export const ProductDetailView = ({
                   </div>
                 ))}
               </div>
+              )}
             </div>
           )}
         </div>
@@ -747,7 +872,7 @@ export const ProductDetailView = ({
 
       {/* Sticky "Thêm vào giỏ" + "Mua hàng" bar on mobile */}
       <div
-        className="sm:hidden fixed bottom-0 left-0 right-0 z-40 p-3 border-t shadow-2xl flex items-center justify-between gap-2"
+        className="sm:hidden fixed bottom-0 left-0 right-0 z-40 px-3 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] border-t shadow-2xl flex items-center justify-between gap-2"
         style={{
           backgroundColor: 'var(--surface)',
           borderColor: 'var(--border)',
@@ -761,7 +886,15 @@ export const ProductDetailView = ({
             {formatVndPrice(currentPrice * detailQty)}
           </span>
         </div>
-        {!detailProduct.requiresPrescription && (
+        {detailProduct.requiresPrescription ? (
+          <a
+            href="/ho-so-thu-cung"
+            className="btn-primary h-10 px-4 rounded-full text-xs font-bold inline-flex items-center gap-1.5 shrink-0"
+          >
+            <span>{lang === 'vi' ? 'Mở Sổ sức khỏe' : 'Health Record'}</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </a>
+        ) : (
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
@@ -778,7 +911,7 @@ export const ProductDetailView = ({
               onClick={handleDetailBuyNow}
               className="btn-primary h-10 px-4 rounded-full text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
             >
-              <span>{lang === 'vi' ? 'Mua hàng' : 'Buy now'}</span>
+              <span>{lang === 'vi' ? 'Mua ngay' : 'Buy now'}</span>
             </button>
           </div>
         )}

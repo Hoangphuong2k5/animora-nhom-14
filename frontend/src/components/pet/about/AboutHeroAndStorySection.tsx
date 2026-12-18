@@ -129,7 +129,7 @@ export const AboutHeroAndStorySection: React.FC<AboutHeroAndStorySectionProps> =
           <div className="max-w-3xl space-y-6 relative z-10">
             <span
               className="inline-block uppercase font-bold tracking-widest text-xs"
-              style={{ color: 'var(--coral)' }}
+              style={{ color: 'var(--coral-text)' }}
             >
               {isVi ? 'NGUỒN CẢM HỨNG' : 'OUR INSPIRATION'}
             </span>
@@ -197,7 +197,7 @@ export const AboutHeroAndStorySection: React.FC<AboutHeroAndStorySectionProps> =
         <div className="text-center max-w-3xl mx-auto space-y-3">
           <span
             className="inline-block uppercase font-bold tracking-widest text-xs"
-            style={{ color: 'var(--coral)' }}
+            style={{ color: 'var(--coral-text)' }}
           >
             {isVi ? 'CỘT MỐC PHÁT TRIỂN' : 'OUR JOURNEY'}
           </span>
@@ -238,8 +238,11 @@ export const AboutHeroAndStorySection: React.FC<AboutHeroAndStorySectionProps> =
                     {/* Node Icon & Year */}
                     <div className="flex items-center justify-between">
                       <div
-                        className="w-12 h-12 rounded-2xl flex items-center justify-center text-white shadow-sm transition-transform duration-300 group-hover:scale-110"
-                        style={{ backgroundColor: 'var(--primary)' }}
+                        className="w-12 h-12 rounded-2xl flex items-center justify-center shadow-sm transition-transform duration-300 group-hover:scale-110"
+                        style={{
+                          backgroundColor: 'var(--primary)',
+                          color: 'var(--on-primary)',
+                        }}
                       >
                         <Icon className="w-5 h-5" />
                       </div>
@@ -248,7 +251,7 @@ export const AboutHeroAndStorySection: React.FC<AboutHeroAndStorySectionProps> =
                         style={{
                           backgroundColor: 'var(--surface-2)',
                           borderColor: 'var(--border)',
-                          color: 'var(--coral)',
+                          color: 'var(--coral-text)',
                         }}
                       >
                         {m.year}
@@ -265,7 +268,7 @@ export const AboutHeroAndStorySection: React.FC<AboutHeroAndStorySectionProps> =
                       </h3>
                       <p
                         className="text-xs font-bold uppercase tracking-wider"
-                        style={{ color: 'var(--coral)' }}
+                        style={{ color: 'var(--coral-text)' }}
                       >
                         {isVi ? m.subtitleVi : m.subtitleEn}
                       </p>
@@ -326,7 +329,7 @@ export const AboutStatsSection: React.FC<AboutStatsSectionProps> = ({
         <div className="text-center max-w-2xl mx-auto mb-10 space-y-2">
           <span
             className="inline-block uppercase font-bold tracking-widest text-xs"
-            style={{ color: 'var(--coral)' }}
+            style={{ color: 'var(--coral-text)' }}
           >
             {isVi ? 'DẤU ẤN ĐỒNG HÀNH' : 'ANIMORA IN NUMBERS'}
           </span>
@@ -350,7 +353,7 @@ export const AboutStatsSection: React.FC<AboutStatsSectionProps> = ({
             >
               <span
                 className="font-heading text-3xl sm:text-4xl lg:text-5xl font-extrabold block leading-none mb-2"
-                style={{ color: 'var(--coral)' }}
+                style={{ color: 'var(--coral-text)' }}
               >
                 {stat.val}
               </span>

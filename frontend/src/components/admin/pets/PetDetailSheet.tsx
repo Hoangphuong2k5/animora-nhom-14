@@ -37,7 +37,7 @@ import {
   type PetCareItemRecord,
   type PetDirectoryMode,
   type UnifiedPetRecord,
-} from "@/utils/petDirectoryPolicy";
+} from "@/policies/petDirectoryPolicy";
 import {
   formatDateDdMmYyyy,
   formatDateTimeDdMmYyyy,
@@ -138,7 +138,7 @@ export function PetDetailSheet({
             <SheetHeader className="px-6 py-4 border-b border-border shrink-0 pr-12">
               <div className="flex items-center gap-3.5">
                 <img
-                  src={selectedPet.photo}
+                  src={selectedPet.photo || getFallbackPetPhotoV15(selectedPet.species)}
                   alt={selectedPet.name}
                   onError={(e) => {
                     e.currentTarget.onerror = null;
@@ -733,6 +733,19 @@ export function PetDetailSheet({
                                 <div className="flex items-center gap-1.5 flex-wrap">
                                   <span
                                     className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                      String(rx.counterPaymentStatus || "").toUpperCase() ===
+                                      "PAID_AT_COUNTER"
+                                        ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                                        : "bg-sky-500/15 text-sky-700 dark:text-sky-300"
+                                    }`}
+                                  >
+                                    {String(rx.counterPaymentStatus || "").toUpperCase() ===
+                                    "PAID_AT_COUNTER"
+                                      ? "Đã thu tại quầy"
+                                      : "Chờ thu tại quầy"}
+                                  </span>
+                                  <span
+                                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
                                       rx.severity === "severe"
                                         ? "bg-rose-500/15 text-rose-700 dark:text-rose-400"
                                         : "bg-emerald-500/12 text-emerald-700 dark:text-emerald-400"
@@ -749,15 +762,26 @@ export function PetDetailSheet({
                                 {rx.lines.map((line, idx) => (
                                   <div
                                     key={`${rx.id}-${idx}`}
-                                    className="p-2 rounded-xl bg-white/80 dark:bg-card border border-amber-500/15 text-[11px]"
+                                    className="p-2 rounded-xl bg-white/80 dark:bg-card border border-amber-500/15 text-[11px] flex items-start justify-between gap-2"
                                   >
-                                    <div className="font-bold text-zinc-900 dark:text-foreground">
-                                      {line.medicineName}
+                                    <div>
+                                      <div className="font-bold text-zinc-900 dark:text-foreground">
+                                        {line.medicineName}{" "}
+                                        <span className="text-[#6B1F2E] dark:text-[#FF7F6B] font-extrabold">
+                                          × {Math.max(1, Number(line.quantity ?? 1))}{" "}
+                                          {line.unit || "đơn vị"}
+                                        </span>
+                                      </div>
+                                      <div className="text-zinc-500">
+                                        Liều: {line.dosage} · {line.days} ngày ·{" "}
+                                        {line.instruction}
+                                      </div>
                                     </div>
-                                    <div className="text-zinc-500">
-                                      Liều: {line.dosage} · {line.days} ngày ·{" "}
-                                      {line.instruction}
-                                    </div>
+                                    {typeof line.lineTotal === "number" && line.lineTotal > 0 && (
+                                      <span className="font-mono font-bold text-zinc-800 dark:text-foreground shrink-0">
+                                        {line.lineTotal.toLocaleString("vi-VN")}đ
+                                      </span>
+                                    )}
                                   </div>
                                 ))}
                               </div>

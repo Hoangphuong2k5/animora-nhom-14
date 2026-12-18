@@ -1,3 +1,6 @@
+> [!WARNING]
+> **DEPRECATED (Tài liệu nháp cũ `17/11/2026`):** File này được giữ lại để tham khảo lịch sử thiết kế ban đầu. Toàn bộ lược đồ CSDL chính thức hiện hành (`57 bảng` theo 8 tầng DAG, `6 Views`, `6 Triggers`, `28` tham số hệ thống, trạng thái tài khoản `WALK_IN / PENDING_OTP / ACTIVE / LOCKED / INACTIVE` & mã SQL chuẩn `AnimoraDB`) xem trực tiếp tại [`backend/database/Animora.sql`](../backend/database/Animora.sql) và [`Phan_tich_nghiep_vu.md`](../Phan_tich_nghiep_vu.md).
+
 # ANIMORA – THIẾT KẾ CƠ SỞ DỮ LIỆU & KỸ THUẬT API THEO PHÂN HỆ
 
 - **Phiên bản:** 1.5 (Sắp xếp phân hệ theo thứ tự ưu tiên `P0 → P1` đồng bộ với `PhanTichNghiepVu.md`: Xác thực & Phân quyền + Quản lý Hồ sơ Thú cưng + Lịch làm việc, Nghỉ phép & Đổi ca + Đặt lịch & Thanh toán + Cửa hàng, Giỏ hàng, Voucher & Đổi trả)

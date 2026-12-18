@@ -2,13 +2,16 @@
 
 import React from "react";
 import {
+  AlertTriangle,
   ArrowRight,
   ArrowRightLeft,
   CheckCircle2,
   CreditCard,
   FileText,
   PawPrint,
+  Pill,
   Printer,
+  QrCode,
   Scale,
   Undo2,
   XCircle,
@@ -22,20 +25,23 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { formatDateTimeDdMmYyyy } from "@/utils/dateFormat";
 import { getWeightRangeLabel } from "@/data/serviceBookingData";
 import type { ExtendedBooking } from "@/components/shared/operations/bookings/bookingsTypesAndData";
 import type {
+  CounterBookingPrescriptionSummary,
   PetWeightValidationResult,
   ServiceInvoiceRecord,
   WeightPriceAdjustmentQuote,
 } from "@/data/receptionistOpsData";
 import { printServiceInvoiceReceipt } from "../audit/auditHelpers";
-
-export const INVOICE_QUICK_NOTE_OPTIONS = [
-  { value: "Thu tại quầy", label: "Thu tại quầy" },
-  { value: "Thu sau (sau khi hoàn thành dịch vụ)", label: "Thu sau" },
-] as const;
 
 export interface CounterActionModalsProps {
   // 1. Hoàn tác Không đến
@@ -58,24 +64,27 @@ export interface CounterActionModalsProps {
   onCloseWeightModal: () => void;
   onApplyWeightDecision: (customerAccepted: boolean) => void;
 
-  // 3. Thu tiền ("Đã thu") & Xuất hóa đơn
+  // 3. Thu tiền ("Đã thu") & Xuất hóa đơn (Trả sau: thu dịch vụ + tùy chọn gộp đơn thuốc BS)
   collectTarget: ExtendedBooking | null;
-  collectMethod: "cash" | "bank_transfer";
-  collectNote: string;
-  onChangeCollectMethod: (val: "cash" | "bank_transfer") => void;
-  onChangeCollectNote: (val: string) => void;
+  collectServiceDue?: number;
+  collectUnpaidRx?: CounterBookingPrescriptionSummary | null;
+  collectIncludeRx?: boolean;
+  onChangeCollectIncludeRx?: (val: boolean) => void;
+  collectMethod: "cash" | "bank_transfer" | "payos_qr";
+  onChangeCollectMethod: (val: "cash" | "bank_transfer" | "payos_qr") => void;
   onCloseCollect: () => void;
   onConfirmCollect: () => void;
 
-  // 4. Hoàn / Bù tiền thủ công
+  // 4. Hoàn tiền chênh lệch cân nặng tại quầy
   manualLedgerTarget: ExtendedBooking | null;
-  manualKind: "refund" | "surcharge";
   manualAmount: string;
-  manualMethod: "cash" | "vnpay" | "payos";
+  manualMethod: "cash" | "bank_transfer";
+  manualTxRef?: string;
   manualReason: string;
-  onChangeManualKind: (val: "refund" | "surcharge") => void;
+  isSubmittingManualLedger?: boolean;
   onChangeManualAmount: (val: string) => void;
-  onChangeManualMethod: (val: "cash" | "vnpay" | "payos") => void;
+  onChangeManualMethod: (val: "cash" | "bank_transfer") => void;
+  onChangeManualTxRef?: (val: string) => void;
   onChangeManualReason: (val: string) => void;
   onCloseManualLedger: () => void;
   onConfirmManualLedger: () => void;
@@ -89,12 +98,13 @@ export function CounterActionModals(props: CounterActionModalsProps) {
   return (
     <>
       {/* Modal 1: Hoàn tác Không đến */}
-      <Dialog
-        open={Boolean(props.undoNoShowTarget)}
-        onOpenChange={(open) => {
-          if (!open) props.onCloseUndoNoShow();
-        }}
-      >
+      {props.undoNoShowTarget && (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open) props.onCloseUndoNoShow();
+          }}
+        >
         <DialogContent className="sm:max-w-md rounded-2xl">
           <DialogHeader>
             <DialogTitle className="text-base font-bold flex items-center gap-2">
@@ -152,15 +162,23 @@ export function CounterActionModals(props: CounterActionModalsProps) {
             </button>
           </DialogFooter>
         </DialogContent>
-      </Dialog>
+        </Dialog>
+      )}
 
-      {/* Modal 2: Điều chỉnh giá theo cân nặng thực tế */}
-      <Dialog
-        open={Boolean(props.weightModalTarget)}
-        onOpenChange={(open) => {
-          if (!open) props.onCloseWeightModal();
-        }}
-      >
+      {/* Modal 2: Check-in & Cân thực tế điều chỉnh giá */}
+      {props.weightModalTarget && (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open) props.onCloseWeightModal();
+          }}
+        >
+        {(() => {
+          const targetSt = props.weightModalTarget?.status || "";
+          const isCombinedCheckin =
+            targetSt === "Mới" || targetSt === "Đã xác nhận" || targetSt === "Giữ chỗ";
+          const isPriceChanged = Boolean(props.currentWeightQuote?.isPriceChanged);
+          return (
         <DialogContent className="sm:max-w-[520px] p-0 overflow-hidden rounded-2xl gap-0">
           <div className="p-5 pb-4 border-b border-zinc-100 dark:border-border">
             <DialogHeader className="space-y-1 text-left">
@@ -168,10 +186,16 @@ export function CounterActionModals(props: CounterActionModalsProps) {
                 <span className="w-8 h-8 rounded-xl bg-[#6B1F2E]/10 text-[#6B1F2E] dark:bg-[#FF7F6B]/15 dark:text-[#FF7F6B] inline-flex items-center justify-center shrink-0">
                   <Scale className="w-4 h-4" />
                 </span>
-                <span>Cân Thực Tế &amp; Tính Lại Giá</span>
+                <span>
+                  {isCombinedCheckin
+                    ? "Check-in & Cân Thực Tế Tại Quầy"
+                    : "Cân Thực Tế & Tính Lại Giá"}
+                </span>
               </DialogTitle>
               <DialogDescription className="text-xs text-zinc-500">
-                Giá mới được hệ thống tự tính theo bảng giá hạng cân — không nhập giá tay.
+                {isCombinedCheckin
+                  ? "Xác nhận khách đã đến quầy, kiểm tra cân nặng thực tế và tự động cập nhật giá nếu đổi hạng cân."
+                  : "Giá mới được hệ thống tự tính theo bảng giá hạng cân — không nhập giá tay."}
               </DialogDescription>
             </DialogHeader>
           </div>
@@ -287,10 +311,11 @@ export function CounterActionModals(props: CounterActionModalsProps) {
                       </div>
                       <div className="text-[11px] text-zinc-500 mt-0.5">
                         {props.currentWeightQuote.oldWeightKg}kg •{" "}
-                        {getWeightRangeLabel(
-                          props.currentWeightQuote.oldWeightRange,
-                          "vi"
-                        )}
+                        {props.currentWeightQuote.oldTierLabel ||
+                          getWeightRangeLabel(
+                            props.currentWeightQuote.oldWeightRange,
+                            "vi"
+                          )}
                       </div>
                     </div>
 
@@ -305,10 +330,11 @@ export function CounterActionModals(props: CounterActionModalsProps) {
                       </div>
                       <div className="text-[11px] text-zinc-700 dark:text-zinc-300 font-semibold mt-0.5">
                         {props.currentWeightQuote.newWeightKg}kg •{" "}
-                        {getWeightRangeLabel(
-                          props.currentWeightQuote.newWeightRange,
-                          "vi"
-                        )}
+                        {props.currentWeightQuote.newTierLabel ||
+                          getWeightRangeLabel(
+                            props.currentWeightQuote.newWeightRange,
+                            "vi"
+                          )}
                       </div>
                     </div>
                   </div>
@@ -337,19 +363,29 @@ export function CounterActionModals(props: CounterActionModalsProps) {
 
           {/* Footer gọn 2 nút cân đối 1 hàng */}
           <div className="px-5 py-3.5 bg-zinc-50/80 dark:bg-muted/30 border-t border-zinc-100 dark:border-border grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <button
-              type="button"
-              disabled={Boolean(
-                props.weightInputValidation &&
-                  !props.weightInputValidation.valid
-              )}
-              onClick={() => props.onApplyWeightDecision(false)}
-              title="Trả bé, hủy miễn phí 0đ và không tính vi phạm"
-              className="h-10 px-3.5 rounded-xl! bg-white dark:bg-card hover:bg-rose-50 dark:hover:bg-rose-950/30 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-900 font-bold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
-            >
-              <XCircle className="w-4 h-4 shrink-0" />
-              <span>Khách từ chối (Hủy 0đ)</span>
-            </button>
+            {isPriceChanged ? (
+              <button
+                type="button"
+                disabled={Boolean(
+                  props.weightInputValidation &&
+                    !props.weightInputValidation.valid
+                )}
+                onClick={() => props.onApplyWeightDecision(false)}
+                title="Trả bé, hủy miễn phí 0đ và không tính vi phạm"
+                className="h-10 px-3.5 rounded-xl! bg-white dark:bg-card hover:bg-rose-50 dark:hover:bg-rose-950/30 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-900 font-bold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
+              >
+                <XCircle className="w-4 h-4 shrink-0" />
+                <span>Khách từ chối (Hủy 0đ)</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => props.onCloseWeightModal()}
+                className="h-10 px-3.5 rounded-xl! bg-white dark:bg-card hover:bg-zinc-100 dark:hover:bg-muted text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-border font-bold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+              >
+                <span>Hủy bỏ</span>
+              </button>
+            )}
             <button
               type="button"
               disabled={Boolean(
@@ -357,26 +393,40 @@ export function CounterActionModals(props: CounterActionModalsProps) {
                   !props.weightInputValidation.valid
               )}
               onClick={() => props.onApplyWeightDecision(true)}
-              className="h-10 px-4 rounded-xl! bg-[#6B1F2E] hover:bg-[#581825] text-white font-bold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed shadow-xs transition-colors whitespace-nowrap"
+              className={`h-10 px-4 rounded-xl! ${
+                isCombinedCheckin
+                  ? "bg-emerald-600 hover:bg-emerald-700"
+                  : "bg-[#6B1F2E] hover:bg-[#581825]"
+              } text-white font-bold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed shadow-xs transition-colors whitespace-nowrap`}
             >
               <CheckCircle2 className="w-4 h-4 shrink-0" />
               <span>
                 {props.currentWeightQuote
-                  ? `Đồng ý • ${props.currentWeightQuote.newPrice.toLocaleString("vi-VN")}đ`
-                  : "Xác nhận giá mới"}
+                  ? isCombinedCheckin
+                    ? isPriceChanged
+                      ? `Check-in & Đồng ý • ${props.currentWeightQuote.newPrice.toLocaleString("vi-VN")}đ`
+                      : `Check-in & Xác nhận cân • ${props.currentWeightQuote.newPrice.toLocaleString("vi-VN")}đ`
+                    : `Đồng ý • ${props.currentWeightQuote.newPrice.toLocaleString("vi-VN")}đ`
+                  : isCombinedCheckin
+                    ? "Xác nhận Check-in & Cân"
+                    : "Xác nhận giá mới"}
               </span>
             </button>
           </div>
         </DialogContent>
-      </Dialog>
+          );
+        })()}
+        </Dialog>
+      )}
 
       {/* Modal 3: Thu tiền ("Đã thu") & Xuất hóa đơn */}
-      <Dialog
-        open={Boolean(props.collectTarget)}
-        onOpenChange={(open) => {
-          if (!open) props.onCloseCollect();
-        }}
-      >
+      {props.collectTarget && (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open) props.onCloseCollect();
+          }}
+        >
         <DialogContent className="sm:max-w-[480px] p-0 overflow-hidden rounded-2xl gap-0">
           <div className="p-5 pb-4 border-b border-zinc-100 dark:border-border">
             <DialogHeader className="space-y-1 text-left">
@@ -392,86 +442,173 @@ export function CounterActionModals(props: CounterActionModalsProps) {
             </DialogHeader>
           </div>
 
-          {props.collectTarget && (
-            <div className="p-5 space-y-4 text-xs">
-              <div className="p-3.5 rounded-2xl bg-zinc-50 dark:bg-muted/50 border border-zinc-200/80 dark:border-border flex items-center justify-between gap-3">
-                <div className="min-w-0 space-y-0.5">
-                  <div className="font-extrabold text-sm text-zinc-900 dark:text-foreground truncate">
-                    {props.collectTarget.fullName} • {props.collectTarget.phone}
-                  </div>
-                  <div className="text-zinc-500 truncate">
-                    {props.collectTarget.service} • Bé{" "}
-                    <strong>{props.collectTarget.petName || "cưng"}</strong>
-                  </div>
-                </div>
-                <div className="text-right shrink-0">
-                  <div className="text-[10px] uppercase font-bold text-zinc-400">
-                    Số tiền thu
-                  </div>
-                  <div className="text-lg font-extrabold font-mono text-[#6B1F2E] dark:text-[#FF7F6B]">
-                    {(
-                      props.collectTarget.adjustedPrice ??
-                      props.collectTarget.estimatedPrice ??
-                      props.collectTarget.price ??
-                      350000
-                    ).toLocaleString("vi-VN")}
-                    đ
-                  </div>
-                </div>
-              </div>
+          {props.collectTarget && (() => {
+            const serviceDue =
+              props.collectServiceDue !== undefined
+                ? props.collectServiceDue
+                : props.collectTarget.adjustedPrice ??
+                  props.collectTarget.estimatedPrice ??
+                  props.collectTarget.price ??
+                  0;
+            const rxSummary = props.collectUnpaidRx || null;
+            const includeRx = Boolean(rxSummary && props.collectIncludeRx && rxSummary.allInStock);
+            const rxAmount = includeRx && rxSummary ? rxSummary.totalAmount : 0;
+            const grandNow = serviceDue + rxAmount;
 
-              <div className="space-y-1.5">
-                <label className="text-[11px] font-bold uppercase tracking-wide text-zinc-500 block">
-                  Hình thức thu tại quầy
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  {[
-                    { id: "cash" as const, label: "Tiền mặt tại quầy" },
-                    { id: "bank_transfer" as const, label: "Chuyển khoản / QR" },
-                  ].map((m) => (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => props.onChangeCollectMethod(m.id)}
-                      className={`py-2.5 px-3 rounded-xl! border font-bold text-xs cursor-pointer transition-all ${
-                        props.collectMethod === m.id
-                          ? "bg-[#6B1F2E] text-white border-[#6B1F2E] dark:bg-[#FF7F6B] dark:text-zinc-950 dark:border-[#FF7F6B] shadow-xs"
-                          : "bg-white dark:bg-card text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-border hover:bg-zinc-50"
-                      }`}
-                    >
-                      {m.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
+            return (
+              <div className="p-5 space-y-4 text-xs max-h-[75vh] overflow-y-auto">
+                <div className="p-3.5 rounded-2xl bg-zinc-50 dark:bg-muted/50 border border-zinc-200/80 dark:border-border space-y-2.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="font-extrabold text-sm text-zinc-900 dark:text-foreground truncate">
+                        {props.collectTarget.fullName} • {props.collectTarget.phone}
+                      </div>
+                      <div className="text-zinc-500 truncate">
+                        {props.collectTarget.service} • Bé{" "}
+                        <strong>{props.collectTarget.petName || "cưng"}</strong>
+                      </div>
+                    </div>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-zinc-200/70 dark:bg-muted text-zinc-700 dark:text-zinc-300 shrink-0">
+                      {props.collectTarget.paymentTiming === "prepaid" ? "Trả trước" : "Trả sau"}
+                    </span>
+                  </div>
 
-              <div className="space-y-1.5">
-                <label className="text-[11px] font-bold uppercase tracking-wide text-zinc-500 block">
-                  Ghi chú hóa đơn (chọn nhanh)
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  {INVOICE_QUICK_NOTE_OPTIONS.map((opt) => {
-                    const isSelected = props.collectNote === opt.value;
-                    return (
+                  <div className="pt-2 border-t border-zinc-200/70 dark:border-border space-y-1 text-[11px]">
+                    {(props.collectTarget.paidAmount ?? 0) > 0 && serviceDue > 0 && (
+                      <>
+                        <div className="flex justify-between">
+                          <span className="text-zinc-500">Tổng giá sau điều chỉnh:</span>
+                          <span className="font-mono font-semibold text-zinc-700 dark:text-zinc-300">
+                            {(props.collectTarget.adjustedPrice ?? props.collectTarget.estimatedPrice ?? props.collectTarget.price ?? serviceDue).toLocaleString("vi-VN")}đ
+                          </span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-zinc-500">Khách đã thanh toán trước:</span>
+                          <span className="font-mono font-semibold text-emerald-700 dark:text-emerald-400">
+                            −{(props.collectTarget.paidAmount ?? 0).toLocaleString("vi-VN")}đ
+                          </span>
+                        </div>
+                      </>
+                    )}
+                    <div className="flex justify-between">
+                      <span className="text-zinc-500">
+                        {(props.collectTarget.paidAmount ?? 0) > 0 && serviceDue > 0
+                          ? "Chênh lệch cân nặng cần thu bổ sung:"
+                          : "Tiền dịch vụ cần thu kỳ này:"}
+                      </span>
+                      <span className="font-mono font-bold text-zinc-900 dark:text-foreground">
+                        {serviceDue.toLocaleString("vi-VN")}đ
+                      </span>
+                    </div>
+                    {rxSummary && (
+                      <div className="flex justify-between">
+                        <span className="text-zinc-500">
+                          Đơn thuốc {rxSummary.prescription.code} ({includeRx ? "Gộp thu" : "Chưa gộp"}):
+                        </span>
+                        <span className="font-mono font-bold text-teal-700 dark:text-teal-300">
+                          {includeRx ? `+${rxSummary.totalAmount.toLocaleString("vi-VN")}đ` : "0đ"}
+                        </span>
+                      </div>
+                    )}
+                    <div className="flex justify-between pt-1.5 border-t border-zinc-200/70 dark:border-border text-sm font-extrabold">
+                      <span className="text-zinc-900 dark:text-foreground">TỔNG CẦN THU NGAY:</span>
+                      <span className="font-mono text-base text-[#6B1F2E] dark:text-[#FF7F6B]">
+                        {grandNow.toLocaleString("vi-VN")}đ
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Tùy chọn gộp đơn thuốc BS cho lịch Trả sau */}
+                {rxSummary && props.onChangeCollectIncludeRx && (
+                  <div className="p-3.5 rounded-2xl border border-teal-200/80 dark:border-teal-900/50 bg-teal-50/50 dark:bg-teal-950/20 space-y-2">
+                    <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(props.collectIncludeRx)}
+                        disabled={!rxSummary.allInStock}
+                        onChange={(e) => props.onChangeCollectIncludeRx?.(e.target.checked)}
+                        className="mt-0.5 h-4 w-4 rounded accent-teal-600 cursor-pointer"
+                      />
+                      <div className="flex-1 min-w-0">
+                        <div className="font-extrabold text-teal-900 dark:text-teal-200 flex items-center gap-1.5 flex-wrap">
+                          <Pill className="w-3.5 h-3.5 text-teal-600" />
+                          <span>
+                            Gộp thu đơn thuốc BS {rxSummary.prescription.code} (+
+                            {rxSummary.totalAmount.toLocaleString("vi-VN")}đ)
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-teal-700/90 dark:text-teal-300/80 mt-0.5">
+                          Bỏ chọn nếu khách chỉ thanh toán tiền dịch vụ và chưa lấy thuốc tại quầy (vẫn có thể thu thuốc riêng sau).
+                        </p>
+                      </div>
+                    </label>
+
+                    <div className="space-y-1 pl-6">
+                      {rxSummary.lines.map((line) => (
+                        <div
+                          key={line.medicineId}
+                          className="flex items-center justify-between gap-2 text-[11px]"
+                        >
+                          <span className="truncate text-zinc-700 dark:text-zinc-300">
+                            • {line.name} <strong>× {line.quantity}</strong>{" "}
+                            <span
+                              className={
+                                line.hasEnoughStock
+                                  ? "text-emerald-600 dark:text-emerald-400"
+                                  : "text-rose-600 font-bold"
+                              }
+                            >
+                              (Kho: {line.currentStock})
+                            </span>
+                          </span>
+                          <span className="font-mono font-bold text-zinc-800 dark:text-foreground shrink-0">
+                            {line.lineTotal.toLocaleString("vi-VN")}đ
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+
+                    {!rxSummary.allInStock && (
+                      <div className="p-2 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-[11px] text-rose-700 dark:text-rose-300 flex items-start gap-1.5 font-semibold">
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                        <span>
+                          Kho không đủ tồn cho một số loại thuốc trong đơn — hệ thống tự bỏ gộp để bạn vẫn thu được tiền dịch vụ.
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="space-y-1.5">
+                  <label className="text-[11px] font-bold uppercase tracking-wide text-zinc-500 block">
+                    Hình thức thu tại quầy
+                  </label>
+                  <div className="grid grid-cols-3 gap-2">
+                    {[
+                      { id: "cash" as const, label: "Tiền mặt" },
+                      { id: "bank_transfer" as const, label: "Chuyển khoản" },
+                      { id: "payos_qr" as const, label: "VietQR PayOS", isQr: true },
+                    ].map((m) => (
                       <button
-                        key={opt.value}
+                        key={m.id}
                         type="button"
-                        onClick={() => props.onChangeCollectNote(opt.value)}
-                        className={`py-2.5 px-3 rounded-xl! border font-bold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
-                          isSelected
-                            ? "bg-emerald-600 text-white border-emerald-600 shadow-xs"
+                        onClick={() => props.onChangeCollectMethod(m.id)}
+                        className={`py-2.5 px-2.5 rounded-xl! border font-bold text-[11px] inline-flex items-center justify-center gap-1 cursor-pointer transition-all ${
+                          props.collectMethod === m.id
+                            ? "bg-[#6B1F2E] text-white border-[#6B1F2E] dark:bg-[#FF7F6B] dark:text-zinc-950 dark:border-[#FF7F6B] shadow-xs"
                             : "bg-white dark:bg-card text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-border hover:bg-zinc-50"
                         }`}
                       >
-                        {isSelected && <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />}
-                        <span>{opt.label}</span>
+                        {m.isQr && <QrCode className="w-3.5 h-3.5 shrink-0" />}
+                        <span>{m.label}</span>
                       </button>
-                    );
-                  })}
+                    ))}
+                  </div>
                 </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
 
           <div className="px-5 py-3.5 bg-zinc-50/80 dark:bg-muted/30 border-t border-zinc-100 dark:border-border flex items-center justify-end gap-2">
             <button
@@ -491,57 +628,60 @@ export function CounterActionModals(props: CounterActionModalsProps) {
             </button>
           </div>
         </DialogContent>
-      </Dialog>
+        </Dialog>
+      )}
 
-      {/* Modal 4: Ghi nhận Hoàn / Bù tiền thủ công */}
-      <Dialog
-        open={Boolean(props.manualLedgerTarget)}
-        onOpenChange={(open) => {
-          if (!open) props.onCloseManualLedger();
-        }}
-      >
-        <DialogContent className="sm:max-w-md rounded-2xl">
+      {/* Modal 4: Hoàn tiền chênh lệch cân nặng */}
+      {props.manualLedgerTarget && (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open && !props.isSubmittingManualLedger) props.onCloseManualLedger();
+          }}
+        >
+        <DialogContent
+          className="sm:max-w-md rounded-2xl"
+          showCloseButton={!props.isSubmittingManualLedger}
+        >
           <DialogHeader>
             <DialogTitle className="text-base font-bold flex items-center gap-2">
               <ArrowRightLeft className="w-5 h-5 text-[#FF7F6B]" />
-              <span>Ghi Nhận Hoàn / Bù Tiền Thủ Công</span>
+              <span>Hoàn Tiền Chênh Lệch Cân Nặng</span>
             </DialogTitle>
             <DialogDescription className="text-xs">
-              Ghi nhận số tiền hoàn trả hoặc thu bù thủ công (Tiền mặt, VNPay, PayOS) kèm người làm
-              và lý do vào Audit Log.
+              Khách đã trả trước cao hơn tổng mới sau khi cân thực tế nhẹ hơn. Xác nhận hoàn lại phần tiền thừa cho khách.
             </DialogDescription>
           </DialogHeader>
 
-          {props.manualLedgerTarget && (
-            <div className="space-y-3 text-xs">
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => props.onChangeManualKind("refund")}
-                  className={`py-2 px-3 rounded-xl border font-bold cursor-pointer ${
-                    props.manualKind === "refund"
-                      ? "bg-rose-600 text-white border-rose-600"
-                      : "bg-zinc-50 dark:bg-muted"
-                  }`}
-                >
-                  Hoàn tiền cho khách
-                </button>
-                <button
-                  type="button"
-                  onClick={() => props.onChangeManualKind("surcharge")}
-                  className={`py-2 px-3 rounded-xl border font-bold cursor-pointer ${
-                    props.manualKind === "surcharge"
-                      ? "bg-emerald-600 text-white border-emerald-600"
-                      : "bg-zinc-50 dark:bg-muted"
-                  }`}
-                >
-                  Thu bù phần chênh
-                </button>
+          <div className="space-y-3 text-xs">
+              <div className="p-3 rounded-xl bg-sky-50/80 dark:bg-sky-950/30 border border-sky-200/80 dark:border-sky-800/60 space-y-1 text-sky-900 dark:text-sky-200">
+                <div className="flex justify-between">
+                  <span>Đơn lịch hẹn:</span>
+                  <strong className="font-mono">{props.manualLedgerTarget.code || props.manualLedgerTarget.id}</strong>
+                </div>
+                <div className="flex justify-between">
+                  <span>Khách đã trả trước:</span>
+                  <strong className="tabular-nums">
+                    {Number(props.manualLedgerTarget.paidAmount || 0).toLocaleString("vi-VN")}đ
+                  </strong>
+                </div>
+                <div className="flex justify-between">
+                  <span>Tổng mới sau cân lại:</span>
+                  <strong className="tabular-nums">
+                    {Number(props.manualLedgerTarget.price ?? props.manualLedgerTarget.estimatedPrice ?? 0).toLocaleString("vi-VN")}đ
+                  </strong>
+                </div>
+                <div className="flex justify-between pt-1 border-t border-sky-200/70 dark:border-sky-800/60 text-sky-700 dark:text-sky-300">
+                  <span className="font-bold">Cần hoàn cho khách:</span>
+                  <strong className="tabular-nums">
+                    {Number(props.manualLedgerTarget.serviceRefundDue || 0).toLocaleString("vi-VN")}đ
+                  </strong>
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-2.5">
                 <div>
-                  <label className="font-bold block mb-1">Số tiền (VNĐ *):</label>
+                  <label className="font-bold block mb-1">Số tiền hoàn (VNĐ *):</label>
                   <input
                     type="number"
                     min="1000"
@@ -552,62 +692,99 @@ export function CounterActionModals(props: CounterActionModalsProps) {
                   />
                 </div>
                 <div>
-                  <label className="font-bold block mb-1">Kênh thực hiện:</label>
-                  <select
+                  <label className="font-bold block mb-1">Kênh hoàn tiền:</label>
+                  <Select
                     value={props.manualMethod}
-                    onChange={(e) =>
-                      props.onChangeManualMethod(
-                        e.target.value as "cash" | "vnpay" | "payos"
-                      )
-                    }
-                    className="w-full h-9 px-3 rounded-xl border border-zinc-200 dark:border-border bg-white dark:bg-muted font-semibold"
+                    items={[
+                      { value: "cash", label: "Tiền mặt tại quầy" },
+                      {
+                        value: "bank_transfer",
+                        label: "Chuyển khoản ngân hàng",
+                      },
+                    ]}
+                    onValueChange={(val) => {
+                      if (val) {
+                        props.onChangeManualMethod(
+                          val as "cash" | "bank_transfer"
+                        );
+                      }
+                    }}
                   >
-                    <option value="cash">Tiền mặt tại quầy</option>
-                    <option value="vnpay">VNPay</option>
-                    <option value="payos">PayOS</option>
-                  </select>
+                    <SelectTrigger className="w-full h-9! px-3 rounded-xl border-zinc-200 dark:border-border bg-white dark:bg-muted text-xs font-semibold text-zinc-900 dark:text-foreground cursor-pointer">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent className="z-70 rounded-xl">
+                      <SelectItem value="cash" className="text-xs font-medium">
+                        Tiền mặt tại quầy
+                      </SelectItem>
+                      <SelectItem
+                        value="bank_transfer"
+                        className="text-xs font-medium"
+                      >
+                        Chuyển khoản ngân hàng
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
                 </div>
               </div>
 
+              {props.manualMethod !== "cash" && props.onChangeManualTxRef && (
+                <div>
+                  <label className="font-bold block mb-1">
+                    Mã giao dịch chuyển khoản (khuyến nghị):
+                  </label>
+                  <input
+                    type="text"
+                    value={props.manualTxRef || ""}
+                    onChange={(e) => props.onChangeManualTxRef?.(e.target.value)}
+                    placeholder="VD: FT26350... (mã tham chiếu chuyển khoản ngân hàng)"
+                    className="w-full h-9 px-3 rounded-xl border border-zinc-200 dark:border-border bg-white dark:bg-muted"
+                  />
+                </div>
+              )}
+
               <div>
-                <label className="font-bold block mb-1">Lý do hoàn / bù tiền (Bắt buộc *):</label>
+                <label className="font-bold block mb-1">Lý do hoàn tiền (Bắt buộc *):</label>
                 <textarea
                   rows={2}
                   value={props.manualReason}
                   onChange={(e) => props.onChangeManualReason(e.target.value)}
-                  placeholder="Ví dụ: Hoàn chênh lệch do cân nặng thực tế thấp hơn lúc đặt trả trước..."
+                  placeholder="Ví dụ: Hoàn chênh lệch cân thực tế thấp hơn lúc đặt trả trước..."
                   className="w-full p-2.5 rounded-xl border border-zinc-200 dark:border-border bg-white dark:bg-muted"
                 />
               </div>
-            </div>
-          )}
+          </div>
 
           <DialogFooter className="gap-2">
             <button
               type="button"
+              disabled={Boolean(props.isSubmittingManualLedger)}
               onClick={props.onCloseManualLedger}
-              className="px-4 py-2 rounded-xl border text-xs font-bold cursor-pointer"
+              className="px-4 py-2 rounded-xl border text-xs font-bold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
               Đóng
             </button>
             <button
               type="button"
+              disabled={Boolean(props.isSubmittingManualLedger)}
               onClick={props.onConfirmManualLedger}
-              className="px-4 py-2 rounded-xl bg-[#6B1F2E] hover:bg-[#8C2B3E] text-white text-xs font-bold cursor-pointer"
+              className="px-4 py-2 rounded-xl bg-[#6B1F2E] hover:bg-[#8C2B3E] text-white text-xs font-bold cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
             >
-              Lưu phiếu &amp; Ghi Audit Log
+              {props.isSubmittingManualLedger ? "Đang xử lý..." : "Xác nhận đã hoàn tiền"}
             </button>
           </DialogFooter>
         </DialogContent>
-      </Dialog>
+        </Dialog>
+      )}
 
       {/* Modal 5: Xem & In Hóa đơn dịch vụ */}
-      <Dialog
-        open={Boolean(props.previewInvoice)}
-        onOpenChange={(open) => {
-          if (!open) props.onCloseInvoice();
-        }}
-      >
+      {props.previewInvoice && (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open) props.onCloseInvoice();
+          }}
+        >
         <DialogContent className="sm:max-w-md rounded-2xl">
           <DialogHeader>
             <DialogTitle className="text-base font-bold flex items-center gap-2">
@@ -650,13 +827,49 @@ export function CounterActionModals(props: CounterActionModalsProps) {
                 <span className="font-bold">{props.previewInvoice.serviceName}</span>
               </div>
               <div className="flex justify-between">
+                <span className="text-zinc-500">Tiền dịch vụ:</span>
+                <span className="font-mono font-bold">
+                  {props.previewInvoice.originalPrice.toLocaleString("vi-VN")}đ
+                </span>
+              </div>
+              {typeof props.previewInvoice.prescriptionTotal === "number" &&
+                props.previewInvoice.prescriptionTotal > 0 && (
+                  <div className="flex justify-between">
+                    <span className="text-zinc-500">Tiền đơn thuốc BS:</span>
+                    <span className="font-mono font-bold text-teal-700 dark:text-teal-300">
+                      {props.previewInvoice.prescriptionTotal.toLocaleString("vi-VN")}đ
+                    </span>
+                  </div>
+                )}
+              {typeof props.previewInvoice.alreadyPaidService === "number" &&
+                props.previewInvoice.alreadyPaidService > 0 && (
+                  <div className="flex justify-between">
+                    <span className="text-zinc-500">Đã trả trước (dịch vụ):</span>
+                    <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400">
+                      -{props.previewInvoice.alreadyPaidService.toLocaleString("vi-VN")}đ
+                    </span>
+                  </div>
+                )}
+              <div className="flex justify-between">
                 <span className="text-zinc-500">Lễ tân thu ngân:</span>
                 <span className="font-bold">{props.previewInvoice.issuedBy}</span>
               </div>
               <div className="flex justify-between pt-2 border-t font-extrabold text-sm text-[#6B1F2E] dark:text-[#FF7F6B]">
-                <span>TỔNG ĐÃ THU:</span>
-                <span>{props.previewInvoice.finalAmount.toLocaleString("vi-VN")}đ</span>
+                <span>TỔNG HÓA ĐƠN:</span>
+                <span className="font-mono">
+                  {props.previewInvoice.finalAmount.toLocaleString("vi-VN")}đ
+                </span>
               </div>
+              {typeof props.previewInvoice.collectedNow === "number" &&
+                props.previewInvoice.collectedNow > 0 &&
+                props.previewInvoice.collectedNow !== props.previewInvoice.finalAmount && (
+                  <div className="flex justify-between text-xs font-bold text-emerald-700 dark:text-emerald-400">
+                    <span>Thực thu đợt này tại quầy:</span>
+                    <span className="font-mono">
+                      {props.previewInvoice.collectedNow.toLocaleString("vi-VN")}đ
+                    </span>
+                  </div>
+                )}
             </div>
           )}
 
@@ -692,7 +905,8 @@ export function CounterActionModals(props: CounterActionModalsProps) {
             </button>
           </DialogFooter>
         </DialogContent>
-      </Dialog>
+        </Dialog>
+      )}
     </>
   );
 }

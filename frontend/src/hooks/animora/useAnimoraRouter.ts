@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { PageId } from '@/types/animora.type';
 import {
   parseServiceBookingUrl,
-  resolveServiceBySlugOrName,
+  resolveServiceSlugQuery,
 } from '@/data/serviceBookingData';
 import { parseMyBookingsUrl } from '@/utils/bookingHistoryUtils';
 
@@ -14,8 +14,8 @@ const PATH_TO_PAGE: Array<{ prefixes: string[]; page: PageId }> = [
   { prefixes: ['/dat-lich'], page: 'booking' },
   { prefixes: ['/dich-vu'], page: 'services' },
   { prefixes: ['/cua-hang'], page: 'shop' },
-  { prefixes: ['/dang-nhap', '/login'], page: 'login' },
-  { prefixes: ['/dang-ky', '/register'], page: 'register' },
+  { prefixes: ['/login', '/dang-nhap'], page: 'login' },
+  { prefixes: ['/register', '/dang-ky'], page: 'register' },
   { prefixes: ['/tai-khoan', '/account'], page: 'account' },
   { prefixes: ['/ho-so-thu-cung', '/pet-profiles'], page: 'pet-profiles' },
   { prefixes: ['/ve-chung-toi', '/about'], page: 'about' },
@@ -42,10 +42,10 @@ const PAGE_PUSH_CONFIG: Partial<
   'my-bookings': { path: '/lich-hen', dispatchPopState: true },
   booking: { path: '/dat-lich', dispatchPopState: true },
   services: { path: '/dich-vu', checkExact: true, dispatchPopState: true },
-  shop: { path: '/cua-hang', dispatchPopState: true },
+  shop: { path: '/cua-hang', checkExact: true, dispatchPopState: true },
   about: { path: '/ve-chung-toi', dispatchPopState: true },
-  login: { path: '/dang-nhap', aliases: ['/login'] },
-  register: { path: '/dang-ky', aliases: ['/register'] },
+  login: { path: '/login', aliases: ['/dang-nhap'] },
+  register: { path: '/register', aliases: ['/dang-ky'] },
   account: { path: '/tai-khoan', aliases: ['/account'] },
   'pet-profiles': { path: '/ho-so-thu-cung', aliases: ['/pet-profiles'] },
 };
@@ -174,17 +174,25 @@ export function useAnimoraRouter(initialPage: PageId) {
     window.scrollTo({ top: 0, left: 0 });
   }, []);
 
-  const handleOpenBookingPage = useCallback((serviceSlugOrName?: string) => {
-    let targetUrl = '/dat-lich';
-    if (serviceSlugOrName && serviceSlugOrName.trim()) {
-      const resolved = resolveServiceBySlugOrName(serviceSlugOrName);
-      targetUrl = `/dat-lich?service=${encodeURIComponent(resolved.slug)}`;
-    }
-    window.history.pushState({}, '', targetUrl);
-    window.dispatchEvent(new PopStateEvent('popstate'));
-    setActivePage('booking');
-    window.scrollTo({ top: 0, left: 0 });
-  }, []);
+  const handleOpenBookingPage = useCallback(
+    (serviceSlugOrName?: string, doctorId?: string) => {
+      const searchParams = new URLSearchParams();
+      if (serviceSlugOrName && serviceSlugOrName.trim()) {
+        const resolvedSlug = resolveServiceSlugQuery(serviceSlugOrName);
+        searchParams.set('service', resolvedSlug);
+      }
+      if (doctorId && doctorId.trim()) {
+        searchParams.set('doctor', doctorId.trim());
+      }
+      const query = searchParams.toString();
+      const targetUrl = query ? `/dat-lich?${query}` : '/dat-lich';
+      window.history.pushState({}, '', targetUrl);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+      setActivePage('booking');
+      window.scrollTo({ top: 0, left: 0 });
+    },
+    []
+  );
 
   return {
     activePage,

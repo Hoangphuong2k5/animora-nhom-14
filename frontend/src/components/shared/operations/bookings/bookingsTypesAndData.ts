@@ -1,5 +1,4 @@
 import { Booking, type BookingStatus } from "@/types";
-import { INITIAL_PET_PROFILES } from "@/data/petProfilesData";
 import { parseBookingStart } from "@/data/managerOpsData";
 import { getIsoDateLocal } from "@/components/admin/schedule/scheduleData";
 
@@ -42,8 +41,22 @@ export interface ExtendedBooking extends Booking {
   serviceChanges?: BookingServiceChangeEntry[];
   weightPriceAdjustments?: BookingWeightAdjustmentEntry[];
   needsEmergencyReassign?: boolean;
+  reassignmentId?: string;
+  staffRole?: string;
+  medicalWeightKg?: number;
   emergencyNote?: string;
   emergencyResolution?: "pa1_reassigned" | "pa2_rescheduled" | "cancelled_refund";
+  checkedInAt?: string;
+  startedAt?: string;
+  counterWeighedAt?: string;
+  weightAdjustmentDelta?: number;
+  delayed30mCount?: number;
+  delayed30mAt?: string;
+  noShowRevertedAt?: string;
+  noShowRevertReason?: string;
+  cancelSource?: string;
+  careStepStage?: number;
+  updatedAt?: string;
 }
 
 export type DisplayBookingStatus =
@@ -77,9 +90,9 @@ export const CANCEL_REASON_OPTIONS = [
 ] as const;
 
 export const ASSIGNABLE_STAFF_OPTIONS = [
-  { id: "exp-vet-01", name: "BS. Lê Huy Hoàng", role: "vet" as const },
-  { id: "exp-vet-02", name: "BS. Ngô Phước Toàn", role: "vet" as const },
-  { id: "exp-vet-03", name: "BS. Nguyễn Thúc Hoàng Phương", role: "vet" as const },
+  { id: "exp-vet-01", name: "BS. Nguyễn Văn Tuấn Anh", role: "vet" as const },
+  { id: "exp-vet-02", name: "BS. Phan Thị Đình Thùy", role: "vet" as const },
+  { id: "exp-vet-03", name: "BS. Ngô Phước Toàn", role: "vet" as const },
   { id: "exp-spa-01", name: "Phan Thị Đình Thùy (NV Chăm sóc)", role: "care" as const },
   { id: "exp-spa-02", name: "Nguyễn Văn Tuấn Anh (NV Chăm sóc)", role: "care" as const },
 ] as const;
@@ -154,13 +167,6 @@ const SPECIES_FALLBACK_PHOTOS: Record<string, string> = {
 };
 
 export function resolveBookingPetPhoto(b: Booking): string {
-  const petNameNorm = (b.petName || "").trim().toLowerCase();
-  if (petNameNorm) {
-    const matched = INITIAL_PET_PROFILES.find(
-      (p) => p.name.trim().toLowerCase() === petNameNorm
-    );
-    if (matched?.photo) return matched.photo;
-  }
   const typeStr = (b.petType || "").toLowerCase();
   if (typeStr.includes("chó")) return SPECIES_FALLBACK_PHOTOS.Chó;
   if (typeStr.includes("thỏ")) return SPECIES_FALLBACK_PHOTOS.Thỏ;
@@ -233,8 +239,8 @@ export function buildDefaultBookings(now: Date = new Date()): ExtendedBooking[] 
       serviceSlug: "kham-tong-quat",
       service: "Khám tổng quát lâm sàng",
       doctorId: "exp-vet-01",
-      doctorName: "BS. Lê Huy Hoàng",
-      staffName: "BS. Lê Huy Hoàng",
+      doctorName: "BS. Nguyễn Văn Tuấn Anh",
+      staffName: "BS. Nguyễn Văn Tuấn Anh",
       petType: "Chó",
       petName: "Bơ",
       petBreed: "Golden Retriever",
@@ -264,7 +270,7 @@ export function buildDefaultBookings(now: Date = new Date()): ExtendedBooking[] 
       needsEmergencyReassign: true,
       emergencyDeadlineAt: emergDeadlineIso,
       emergencyNote:
-        "BS. Lê Huy Hoàng báo nghỉ đột xuất (đã xác minh video call). Đơn chọn đích danh (+10%) — liên hệ khách chọn PA1 (đổi BS, hủy +10% & giảm 15%) hoặc PA2 (dời ngày quay lại + Voucher 15%).",
+        "BS. Nguyễn Văn Tuấn Anh báo nghỉ đột xuất (đã xác minh video call). Đơn chọn đích danh (+10%) — liên hệ khách chọn PA1 (đổi BS, hủy +10% & giảm 15%) hoặc PA2 (dời ngày quay lại + Voucher 15%).",
       items: [
         {
           id: "li-1001-1",
@@ -275,7 +281,7 @@ export function buildDefaultBookings(now: Date = new Date()): ExtendedBooking[] 
           startTime: "09:00",
           endTime: "10:00",
           doctorId: "exp-vet-01",
-          staffName: "BS. Lê Huy Hoàng",
+          staffName: "BS. Nguyễn Văn Tuấn Anh",
           isPreferredStaff: true,
           basePrice: 350000,
           preferredStaffSurcharge: 35000,
@@ -355,8 +361,8 @@ export function buildDefaultBookings(now: Date = new Date()): ExtendedBooking[] 
       serviceSlug: "tiem-vaccine",
       service: "Tiêm phòng Vaccine 7 bệnh",
       doctorId: "exp-vet-02",
-      doctorName: "BS. Ngô Phước Toàn",
-      staffName: "BS. Ngô Phước Toàn",
+      doctorName: "BS. Phan Thị Đình Thùy",
+      staffName: "BS. Phan Thị Đình Thùy",
       petType: "Chó",
       petName: "Kuro",
       petBreed: "Shiba Inu",
@@ -394,8 +400,8 @@ export function buildDefaultBookings(now: Date = new Date()): ExtendedBooking[] 
       serviceSlug: "kham-tong-quat",
       service: "Khám tổng quát + Spa & Tắm thảo mộc",
       doctorId: "exp-vet-03",
-      doctorName: "BS. Nguyễn Thúc Hoàng Phương",
-      staffName: "BS. Nguyễn Thúc Hoàng Phương",
+      doctorName: "BS. Ngô Phước Toàn",
+      staffName: "BS. Ngô Phước Toàn",
       petType: "Chó",
       petName: "Max",
       petBreed: "Poodle",
@@ -433,7 +439,7 @@ export function buildDefaultBookings(now: Date = new Date()): ExtendedBooking[] 
           startTime: "13:30",
           endTime: "14:15",
           doctorId: "exp-vet-03",
-          staffName: "BS. Nguyễn Thúc Hoàng Phương",
+          staffName: "BS. Ngô Phước Toàn",
           isPreferredStaff: true,
           basePrice: 350000,
           preferredStaffSurcharge: 35000,
@@ -469,8 +475,8 @@ export function buildDefaultBookings(now: Date = new Date()): ExtendedBooking[] 
       serviceSlug: "nha-khoa",
       service: "Nha khoa & Cạo vôi răng",
       doctorId: "exp-vet-03",
-      doctorName: "BS. Nguyễn Thúc Hoàng Phương",
-      staffName: "BS. Nguyễn Thúc Hoàng Phương",
+      doctorName: "BS. Ngô Phước Toàn",
+      staffName: "BS. Ngô Phước Toàn",
       petType: "Chó",
       petName: "Kuro",
       petBreed: "Shiba Inu",
@@ -487,7 +493,7 @@ export function buildDefaultBookings(now: Date = new Date()): ExtendedBooking[] 
       bookingChannel: "counter",
       bookingMode: "scheduled",
       createdByRole: "receptionist",
-      createdByName: "LT. Trần Ngọc Bảo Trâm",
+      createdByName: "LT. Phan Thị Đình Thùy",
       paymentTiming: "postpaid",
       paymentMethod: "counter",
       paymentStatus: "unpaid",
@@ -516,7 +522,7 @@ export function buildDefaultBookings(now: Date = new Date()): ExtendedBooking[] 
       declaredWeightKg: 9.0,
       actualWeightKg: 12.4,
       weightSource: "counter_measured",
-      weightUpdatedBy: "LT. Trần Ngọc Bảo Trâm",
+      weightUpdatedBy: "LT. Phan Thị Đình Thùy",
       weightRange: "10_to_20",
       date: todayIso,
       timeSlot: "09:30 - 11:00",
@@ -528,9 +534,9 @@ export function buildDefaultBookings(now: Date = new Date()): ExtendedBooking[] 
       bookingChannel: "counter",
       bookingMode: "walk_in_now",
       createdByRole: "receptionist",
-      createdByName: "LT. Trần Ngọc Bảo Trâm",
+      createdByName: "LT. Phan Thị Đình Thùy",
       checkedInAt: `${todayIso}T09:28:00.000Z`,
-      checkedInBy: "LT. Trần Ngọc Bảo Trâm",
+      checkedInBy: "LT. Phan Thị Đình Thùy",
       paymentTiming: "postpaid",
       paymentMethod: "counter",
       paymentStatus: "unpaid",
@@ -549,7 +555,7 @@ export function buildDefaultBookings(now: Date = new Date()): ExtendedBooking[] 
           newPrice: 450000,
           surchargeOrRefund: 100000,
           settlementMethod: "postpaid_updated",
-          updatedBy: "LT. Trần Ngọc Bảo Trâm",
+          updatedBy: "LT. Phan Thị Đình Thùy",
           updatedAt: `${todayIso}T09:30:00.000Z`,
           note: "Cân thực tế tại quầy cao hơn khai báo — khách đồng ý giá mới trên hóa đơn trả sau",
         },
@@ -560,7 +566,7 @@ export function buildDefaultBookings(now: Date = new Date()): ExtendedBooking[] 
         {
           stage: "checked_in",
           updatedAt: `${todayIso}T09:28:00.000Z`,
-          updatedBy: "LT. Trần Ngọc Bảo Trâm",
+          updatedBy: "LT. Phan Thị Đình Thùy",
           note: "Đã tiếp nhận bé & xác nhận cân thực tế 12.4 kg",
         },
         {
@@ -600,8 +606,8 @@ export function buildDefaultBookings(now: Date = new Date()): ExtendedBooking[] 
       serviceSlug: "kham-tong-quat",
       service: "Khám da liễu & Tai mũi họng",
       doctorId: "exp-vet-01",
-      doctorName: "BS. Lê Huy Hoàng",
-      staffName: "BS. Lê Huy Hoàng",
+      doctorName: "BS. Nguyễn Văn Tuấn Anh",
+      staffName: "BS. Nguyễn Văn Tuấn Anh",
       petType: "Chuột",
       petName: "Bánh Quy",
       petBreed: "Hamster Bear",
@@ -619,7 +625,7 @@ export function buildDefaultBookings(now: Date = new Date()): ExtendedBooking[] 
       bookingMode: "scheduled",
       createdByRole: "owner",
       checkedInAt: `${todayIso}T09:55:00.000Z`,
-      checkedInBy: "LT. Trần Ngọc Bảo Trâm",
+      checkedInBy: "LT. Phan Thị Đình Thùy",
       paymentTiming: "prepaid",
       paymentMethod: "online",
       paymentStatus: "paid",
@@ -632,7 +638,7 @@ export function buildDefaultBookings(now: Date = new Date()): ExtendedBooking[] 
         {
           stage: "checked_in",
           updatedAt: `${todayIso}T09:55:00.000Z`,
-          updatedBy: "LT. Trần Ngọc Bảo Trâm",
+          updatedBy: "LT. Phan Thị Đình Thùy",
           note: "Khách đã check-in tại quầy, chờ BS tiếp nhận",
         },
       ],
@@ -646,8 +652,8 @@ export function buildDefaultBookings(now: Date = new Date()): ExtendedBooking[] 
       serviceSlug: "kham-tong-quat",
       service: "Khám tổng quát lâm sàng",
       doctorId: "exp-vet-01",
-      doctorName: "BS. Lê Huy Hoàng",
-      staffName: "BS. Lê Huy Hoàng",
+      doctorName: "BS. Nguyễn Văn Tuấn Anh",
+      staffName: "BS. Nguyễn Văn Tuấn Anh",
       petType: "Chó",
       petName: "Mực",
       petBreed: "Corgi",
@@ -676,7 +682,7 @@ export function buildDefaultBookings(now: Date = new Date()): ExtendedBooking[] 
       prescription: "Vitamin B-Complex 1 viên/ngày × 7 ngày; Dung dịch vệ sinh tai Oticlean 2 lần/ngày.",
       prescriptionPaidAtCounter: true,
       invoiceCode: "INV-2026-8812",
-      collectedByName: "LT. Trần Ngọc Bảo Trâm",
+      collectedByName: "LT. Phan Thị Đình Thùy",
       createdAt: `${minus2Iso}T08:40:00.000Z`,
     },
 
@@ -726,8 +732,8 @@ export function buildDefaultBookings(now: Date = new Date()): ExtendedBooking[] 
       serviceSlug: "kham-tong-quat",
       service: "Khám tổng quát lâm sàng",
       doctorId: "exp-vet-02",
-      doctorName: "BS. Ngô Phước Toàn",
-      staffName: "BS. Ngô Phước Toàn",
+      doctorName: "BS. Phan Thị Đình Thùy",
+      staffName: "BS. Phan Thị Đình Thùy",
       petType: "Chó",
       petName: "Rocky",
       petBreed: "Bull Pháp",
@@ -798,8 +804,8 @@ export function buildDefaultBookings(now: Date = new Date()): ExtendedBooking[] 
       serviceSlug: "tiem-vaccine",
       service: "Tiêm phòng Vaccine 4 bệnh mèo",
       doctorId: "exp-vet-02",
-      doctorName: "BS. Ngô Phước Toàn",
-      staffName: "BS. Ngô Phước Toàn",
+      doctorName: "BS. Phan Thị Đình Thùy",
+      staffName: "BS. Phan Thị Đình Thùy",
       petType: "Mèo",
       petName: "Momo",
       petBreed: "Mèo Munchkin",
@@ -837,8 +843,8 @@ export function buildDefaultBookings(now: Date = new Date()): ExtendedBooking[] 
       serviceSlug: "kham-tong-quat",
       service: "Khám tổng quát lâm sàng + Spa & Tắm thảo mộc",
       doctorId: "exp-vet-01",
-      doctorName: "BS. Lê Huy Hoàng",
-      staffName: "BS. Lê Huy Hoàng",
+      doctorName: "BS. Nguyễn Văn Tuấn Anh",
+      staffName: "BS. Nguyễn Văn Tuấn Anh",
       petType: "Chó",
       petName: "Milo",
       petBreed: "Poodle",
@@ -857,9 +863,9 @@ export function buildDefaultBookings(now: Date = new Date()): ExtendedBooking[] 
       bookingChannel: "counter",
       bookingMode: "walk_in_now",
       createdByRole: "receptionist",
-      createdByName: "LT. Trần Ngọc Bảo Trâm",
+      createdByName: "LT. Phan Thị Đình Thùy",
       checkedInAt: `${todayIso}T13:55:00.000Z`,
-      checkedInBy: "LT. Trần Ngọc Bảo Trâm",
+      checkedInBy: "LT. Phan Thị Đình Thùy",
       paymentTiming: "postpaid",
       paymentMethod: "counter",
       paymentStatus: "unpaid",
@@ -872,7 +878,7 @@ export function buildDefaultBookings(now: Date = new Date()): ExtendedBooking[] 
         {
           stage: "checked_in",
           updatedAt: `${todayIso}T13:55:00.000Z`,
-          updatedBy: "LT. Trần Ngọc Bảo Trâm",
+          updatedBy: "LT. Phan Thị Đình Thùy",
           note: "Khách đã đến quầy, tiếp nhận combo Khám + Spa trong ngày",
         },
       ],
@@ -886,7 +892,7 @@ export function buildDefaultBookings(now: Date = new Date()): ExtendedBooking[] 
           startTime: "14:00",
           endTime: "14:45",
           doctorId: "exp-vet-01",
-          staffName: "BS. Lê Huy Hoàng",
+          staffName: "BS. Nguyễn Văn Tuấn Anh",
           isPreferredStaff: false,
           basePrice: 350000,
           preferredStaffSurcharge: 0,
@@ -941,9 +947,9 @@ export function buildDefaultBookings(now: Date = new Date()): ExtendedBooking[] 
       bookingChannel: "counter",
       bookingMode: "walk_in_now",
       createdByRole: "receptionist",
-      createdByName: "LT. Trần Ngọc Bảo Trâm",
+      createdByName: "LT. Phan Thị Đình Thùy",
       checkedInAt: `${todayIso}T13:25:00.000Z`,
-      checkedInBy: "LT. Trần Ngọc Bảo Trâm",
+      checkedInBy: "LT. Phan Thị Đình Thùy",
       paymentTiming: "postpaid",
       paymentMethod: "counter",
       paymentStatus: "unpaid",
@@ -956,7 +962,7 @@ export function buildDefaultBookings(now: Date = new Date()): ExtendedBooking[] 
         {
           stage: "checked_in",
           updatedAt: `${todayIso}T13:25:00.000Z`,
-          updatedBy: "LT. Trần Ngọc Bảo Trâm",
+          updatedBy: "LT. Phan Thị Đình Thùy",
           note: "Tiếp nhận bé Bơ Sữa tại quầy",
         },
         {
@@ -995,8 +1001,8 @@ export function buildDefaultBookings(now: Date = new Date()): ExtendedBooking[] 
       serviceSlug: "tiem-vaccine",
       service: "Tiêm phòng Vaccine 7 bệnh",
       doctorId: "exp-vet-02",
-      doctorName: "BS. Ngô Phước Toàn",
-      staffName: "BS. Ngô Phước Toàn",
+      doctorName: "BS. Phan Thị Đình Thùy",
+      staffName: "BS. Phan Thị Đình Thùy",
       petType: "Thỏ & chuột",
       petName: "Tuyết Nhung",
       petBreed: "Thỏ Hà Lan",
@@ -1014,9 +1020,9 @@ export function buildDefaultBookings(now: Date = new Date()): ExtendedBooking[] 
       bookingChannel: "counter",
       bookingMode: "walk_in_now",
       createdByRole: "receptionist",
-      createdByName: "LT. Trần Ngọc Bảo Trâm",
+      createdByName: "LT. Phan Thị Đình Thùy",
       checkedInAt: `${todayIso}T10:55:00.000Z`,
-      checkedInBy: "LT. Trần Ngọc Bảo Trâm",
+      checkedInBy: "LT. Phan Thị Đình Thùy",
       completedAt: `${todayIso}T11:45:00.000Z`,
       paymentTiming: "postpaid",
       paymentMethod: "counter",
@@ -1035,8 +1041,8 @@ export function buildDefaultBookings(now: Date = new Date()): ExtendedBooking[] 
       serviceSlug: "kham-tong-quat",
       service: "Khám tổng quát lâm sàng",
       doctorId: "exp-vet-01",
-      doctorName: "BS. Lê Huy Hoàng",
-      staffName: "BS. Lê Huy Hoàng",
+      doctorName: "BS. Nguyễn Văn Tuấn Anh",
+      staffName: "BS. Nguyễn Văn Tuấn Anh",
       petType: "Chó",
       petName: "Bắp",
       petBreed: "Corgi",
@@ -1056,7 +1062,7 @@ export function buildDefaultBookings(now: Date = new Date()): ExtendedBooking[] 
       bookingMode: "scheduled",
       createdByRole: "owner",
       checkedInAt: `${todayIso}T08:25:00.000Z`,
-      checkedInBy: "LT. Trần Ngọc Bảo Trâm",
+      checkedInBy: "LT. Phan Thị Đình Thùy",
       completedAt: `${todayIso}T09:15:00.000Z`,
       paymentTiming: "prepaid",
       paymentMethod: "online",
@@ -1065,7 +1071,7 @@ export function buildDefaultBookings(now: Date = new Date()): ExtendedBooking[] 
       price: 350000,
       estimatedPrice: 350000,
       invoiceCode: "INV-2026-8901",
-      collectedByName: "LT. Trần Ngọc Bảo Trâm",
+      collectedByName: "LT. Phan Thị Đình Thùy",
       status: "Hoàn thành",
       createdAt: `${minus1Iso}T16:10:00.000Z`,
     },
@@ -1077,8 +1083,8 @@ export function buildDefaultBookings(now: Date = new Date()): ExtendedBooking[] 
       serviceSlug: "tiem-vaccine",
       service: "Tiêm phòng Vaccine 4 bệnh mèo",
       doctorId: "exp-vet-02",
-      doctorName: "BS. Ngô Phước Toàn",
-      staffName: "BS. Ngô Phước Toàn",
+      doctorName: "BS. Phan Thị Đình Thùy",
+      staffName: "BS. Phan Thị Đình Thùy",
       petType: "Mèo",
       petName: "Na",
       petBreed: "Mèo Mỹ lông ngắn",
@@ -1107,7 +1113,7 @@ export function buildDefaultBookings(now: Date = new Date()): ExtendedBooking[] 
       ...(now.getHours() >= 16
         ? {
             checkedInAt: `${todayIso}T15:25:00.000Z`,
-            checkedInBy: "LT. Trần Ngọc Bảo Trâm",
+            checkedInBy: "LT. Phan Thị Đình Thùy",
             careStage: "checked_in" as const,
           }
         : {}),
@@ -1123,6 +1129,7 @@ export function getCanonicalPaymentStatus(b: ExtendedBooking): CanonicalPaymentS
   const raw = b.paymentState || b.paymentStatus;
   if (raw === "refunded") return "refunded";
   if (raw === "partial_fee") return "partial_fee";
+  if ((b.serviceBalanceDue ?? 0) > 0) return "unpaid";
   if (raw === "paid") return "paid";
   return "unpaid";
 }
@@ -1163,6 +1170,12 @@ export function getDisplayBookingStatus(b: ExtendedBooking): DisplayBookingStatu
 /** 4 trạng thái `payment_status` độc lập chuẩn v1.5: unpaid / paid / partial_fee / refunded. */
 export function getBookingPaymentMeta(b: ExtendedBooking) {
   const status = getCanonicalPaymentStatus(b);
+  const balanceDue = Math.max(0, Number(b.serviceBalanceDue ?? 0));
+  const paidAmount = Math.max(0, Number(b.paidAmount ?? 0));
+  const refundedAmount = Math.max(0, Number(b.refundAmount ?? 0));
+  const refundDue = Math.max(0, Number(b.serviceRefundDue ?? 0));
+  const hasWeightTopupDue = balanceDue > 0 && paidAmount > 0;
+  const hasWeightRefundDue = refundDue > 0;
   const isOnline =
     b.bookingChannel === "online" ||
     b.paymentMethod === "online" ||
@@ -1174,8 +1187,16 @@ export function getBookingPaymentMeta(b: ExtendedBooking) {
   let badgeClass = "";
   switch (status) {
     case "paid":
-      badgeLabel = `${channelText} • Đã trả`;
-      badgeClass = "bg-emerald-500/12 text-emerald-700 dark:text-emerald-400";
+      if (hasWeightRefundDue) {
+        badgeLabel = `${channelText} • Cần hoàn (-${refundDue.toLocaleString("vi-VN")}đ)`;
+        badgeClass = "bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-500/30";
+      } else if (refundedAmount > 0) {
+        badgeLabel = `${channelText} • Đã trả (Đã hoàn ${refundedAmount.toLocaleString("vi-VN")}đ)`;
+        badgeClass = "bg-emerald-500/12 text-emerald-700 dark:text-emerald-400";
+      } else {
+        badgeLabel = `${channelText} • Đã trả`;
+        badgeClass = "bg-emerald-500/12 text-emerald-700 dark:text-emerald-400";
+      }
       break;
     case "partial_fee":
       badgeLabel = "Thu phí hủy / Hoàn 1 phần";
@@ -1186,16 +1207,26 @@ export function getBookingPaymentMeta(b: ExtendedBooking) {
       badgeClass = "bg-sky-500/15 text-sky-700 dark:text-sky-300";
       break;
     default:
-      badgeLabel = isOnline ? "Online • Chờ trả" : "Tại quầy • Chưa trả";
-      badgeClass = isOnline
-        ? "bg-amber-500/12 text-amber-700 dark:text-amber-400"
-        : "bg-zinc-100 dark:bg-muted text-zinc-600 dark:text-zinc-300";
+      if (hasWeightTopupDue) {
+        badgeLabel = `${channelText} • Thiếu phụ thu (+${balanceDue.toLocaleString("vi-VN")}đ)`;
+        badgeClass = "bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30";
+      } else {
+        badgeLabel = isOnline ? "Online • Chờ trả" : "Tại quầy • Chưa trả";
+        badgeClass = isOnline
+          ? "bg-amber-500/12 text-amber-700 dark:text-amber-400"
+          : "bg-zinc-100 dark:bg-muted text-zinc-600 dark:text-zinc-300";
+      }
       break;
   }
 
   return {
     paymentStatus: status,
     isPaid: status === "paid",
+    hasWeightTopupDue,
+    hasWeightRefundDue,
+    balanceDue,
+    refundDue,
+    refundedAmount,
     isOnline,
     isCounter,
     badgeLabel,

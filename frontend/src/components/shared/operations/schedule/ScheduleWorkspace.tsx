@@ -378,6 +378,7 @@ export function ScheduleWorkspace({ mode = "manager" }: ScheduleWorkspaceProps) 
       {schedule.viewMode === "week" ? (
         <ScheduleWeeklyMatrix
           shifts={schedule.shifts}
+          staffProfiles={schedule.staffProfiles}
           filterStaff={schedule.filterStaff}
           onSelectFilterStaff={schedule.setFilterStaff}
           filterRole={schedule.filterRole}
@@ -435,6 +436,7 @@ export function ScheduleWorkspace({ mode = "manager" }: ScheduleWorkspaceProps) 
           open={schedule.isAddModalOpen}
           onOpenChange={schedule.setIsAddModalOpen}
           isEditing={Boolean(schedule.editingShiftId)}
+          staffProfiles={schedule.staffProfiles}
           conflictWarning={schedule.conflictWarning}
           onClearConflict={() => schedule.setConflictWarning(null)}
           targetStaff={schedule.targetStaff}
@@ -716,7 +718,7 @@ export function ScheduleWorkspace({ mode = "manager" }: ScheduleWorkspaceProps) 
 
                     {!isReadOnly && (
                       <Link
-                        href="/manager/leave"
+                        href="/manager/staff?tab=requests"
                         className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-zinc-200 dark:border-border bg-white dark:bg-muted hover:bg-zinc-50 dark:hover:bg-muted/80 font-bold text-xs transition-colors"
                       >
                         <ExternalLink className="w-4 h-4" />

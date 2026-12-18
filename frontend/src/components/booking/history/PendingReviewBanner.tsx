@@ -3,7 +3,10 @@
 import React from 'react';
 import { ChevronRight, Star } from 'lucide-react';
 import type { Booking, Language } from '@/types';
-import { resolveBookingStaffInfo } from '@/data/doctorsDirectory';
+import {
+  resolveLiveBookingStaffInfo,
+  useLiveDoctorsDirectory,
+} from '@/sync/liveBookingStaff';
 
 interface PendingReviewBannerProps {
   pendingBookings: Booking[];
@@ -18,10 +21,11 @@ export const PendingReviewBanner = ({
   onOpenReviewsTab,
   onReviewSingle,
 }: PendingReviewBannerProps) => {
+  const liveDoctors = useLiveDoctorsDirectory();
   if (pendingBookings.length === 0) return null;
   const isVi = lang === 'vi';
   const latest = pendingBookings[0];
-  const staffInfo = resolveBookingStaffInfo(latest);
+  const staffInfo = resolveLiveBookingStaffInfo(latest, liveDoctors);
 
   return (
     <div

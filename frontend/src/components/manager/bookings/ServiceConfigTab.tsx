@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ChevronDown,
@@ -9,6 +9,7 @@ import {
   Copy,
   Edit3,
   Eye,
+  Image as ImageIcon,
   Percent,
   Plus,
   Scale,
@@ -23,7 +24,6 @@ import {
   ALLOWED_PET_SPECIES,
   ALLOWED_WEIGHT_TIERS_BY_SPECIES,
   type AllowedPetSpecies,
-  appendManagerBookingAuditLog,
   buildClonedServiceDraft,
   buildServiceSlug,
   canManageServicePricing,
@@ -32,11 +32,10 @@ import {
   getSpeciesPriceDisplayRange,
   isWeightTierAllowedForSpecies,
   previewBulkPriceAdjustment,
-  readLiveServiceCatalog,
   resolveServiceCounterPaymentMode,
   resolveServiceOnlinePaymentMode,
-  saveLiveServiceCatalog,
   SERVICE_PRICING_SYNC_EVENT,
+  SPECIES_WEIGHT_TIER_LABELS,
   type ServiceCatalogConfigItem,
   type ServiceCounterPaymentMode,
   type ServiceOnlinePaymentMode,
@@ -46,10 +45,27 @@ import {
   validateServiceCatalogInput,
   WEIGHT_TIER_IDS,
   WEIGHT_TIER_LABELS,
-} from "@/utils/servicePricingSync";
-import { loadReceptionistBookings } from "@/data/receptionistOpsData";
+} from "@/sync/servicePricingSync";
+import {
+  bulkAdjustServicePricesApi,
+  createAdminServiceApi,
+  deleteAdminServiceApi,
+  fetchAllServicesRawApi,
+  fetchWeightTiers,
+  updateAdminServiceApi,
+  updateAdminServiceStatusApi,
+  type AdminServicePriceInput,
+  type BackendServiceDTO,
+  type SpeciesCode,
+  type WeightTierDTO,
+} from "@/services/animora/serviceApi";
+import { resolveServiceImage } from "@/data/servicesData";
+import {
+  fetchManagerBookingsApi,
+  type ManagerBookingRow,
+} from "@/services/animora/managerApi";
+import type { Booking, BookingStatus } from "@/types";
 import { useLiveClinicSettings } from "@/hooks/portal/useLiveClinicSettings";
-import type { Booking } from "@/types";
 import {
   Table,
   TableBody,
@@ -78,8 +94,128 @@ function formatVnd(amount: number): string {
   return `${Math.round(amount || 0).toLocaleString("vi-VN")}₫`;
 }
 
-function generateServiceCatalogId(): string {
-  return `svc-${Date.now()}`;
+function mapSqlBookingStatusToUi(status: string): BookingStatus {
+  switch (String(status || "").toUpperCase()) {
+    case "HOLDING":
+    case "PENDING_PAYMENT":
+      return "Giữ chỗ";
+    case "NEEDS_REASSIGNMENT":
+      return "Cần điều phối";
+    case "CONFIRMED":
+      return "Đã xác nhận";
+    case "CHECKED_IN":
+      return "Đã đến";
+    case "IN_PROGRESS":
+      return "Đang làm";
+    case "COMPLETED":
+      return "Hoàn thành";
+    case "CANCELLED":
+    case "EXPIRED":
+    case "HOLD_EXPIRED":
+      return "Đã hủy";
+    case "NO_SHOW":
+      return "Không đến";
+    default:
+      return "Mới";
+  }
+}
+
+function mapManagerBookingToGuardBooking(row: ManagerBookingRow): Booking {
+  const serviceName = String(row.service_name || "").trim();
+  return {
+    id: String(row.appointment_id),
+    code: row.appointment_code || String(row.appointment_id),
+    service: serviceName,
+    serviceSlug: serviceName ? buildServiceSlug(serviceName) : undefined,
+    petType: row.species_name || row.species_code || "Chó",
+    petName: row.pet_name || undefined,
+    date: String(row.scheduled_date || "").slice(0, 10),
+    startTime: row.start_time ? String(row.start_time).slice(0, 5) : undefined,
+    endTime: row.end_time ? String(row.end_time).slice(0, 5) : undefined,
+    fullName: row.customer_name || "Khách hàng",
+    phone: row.customer_phone || "",
+    status: mapSqlBookingStatusToUi(row.appointment_status),
+    createdAt: row.created_at || new Date().toISOString(),
+  };
+}
+
+function mapBackendDtoToServiceConfig(dto: BackendServiceDTO): ServiceCatalogConfigItem {
+  const id = String(dto.service_id ?? dto.id ?? "");
+  const name = String(dto.service_name ?? dto.name ?? "Dịch vụ Animora");
+  const isMedical = String(dto.service_kind || "").toUpperCase() === "MEDICAL";
+  const category: "vet" | "spa" = isMedical ? "vet" : "spa";
+  const prices = Array.isArray(dto.prices) ? dto.prices : [];
+  const baseFallback = Number(dto.min_price ?? dto.price ?? 250000);
+
+  const speciesMap: Record<"DOG" | "CAT" | "RABBIT" | "RODENT", AllowedPetSpecies> = {
+    DOG: "Chó",
+    CAT: "Mèo",
+    RABBIT: "Thỏ",
+    RODENT: "Chuột",
+  };
+
+  const fixedPrices: SpeciesFixedPrices = {
+    Chó: baseFallback,
+    Mèo: baseFallback,
+    Thỏ: baseFallback,
+    Chuột: baseFallback,
+  };
+
+  const weightMatrix: SpeciesWeightMatrix = {
+    Chó: { under_5: baseFallback, "5_to_10": baseFallback, "10_to_20": baseFallback, over_20: baseFallback },
+    Mèo: { under_5: baseFallback, "5_to_10": baseFallback, "10_to_20": baseFallback, over_20: baseFallback },
+    Thỏ: { under_5: baseFallback, "5_to_10": baseFallback, "10_to_20": baseFallback, over_20: baseFallback },
+    Chuột: { under_5: baseFallback, "5_to_10": baseFallback, "10_to_20": baseFallback, over_20: baseFallback },
+  };
+
+  for (const p of prices) {
+    const sp = speciesMap[p.species_code as keyof typeof speciesMap];
+    if (!sp) continue;
+    const val = Number(p.price ?? baseFallback);
+    if (!p.weight_tier_id) {
+      fixedPrices[sp] = val;
+      weightMatrix[sp] = { under_5: val, "5_to_10": val, "10_to_20": val, over_20: val };
+    } else {
+      const sort = Number(p.sort_order ?? 1);
+      if (sort <= 1) {
+        weightMatrix[sp].under_5 = val;
+        fixedPrices[sp] = val;
+      } else if (sort === 2) {
+        weightMatrix[sp]["5_to_10"] = val;
+      } else if (sort === 3) {
+        weightMatrix[sp]["10_to_20"] = val;
+      } else {
+        weightMatrix[sp].over_20 = val;
+      }
+    }
+  }
+
+  const slug = dto.slug || buildServiceSlug(name) || `svc-${id}`;
+  return {
+    id,
+    slug,
+    name,
+    category,
+    thumbnailUrl:
+      dto.thumbnail_url ??
+      dto.thumbnailUrl ??
+      dto.image ??
+      resolveServiceImage({
+        slug,
+        serviceCode: dto.service_code,
+        category,
+      }),
+    durationMinutes: Number(dto.duration_minutes ?? dto.duration_min ?? 45),
+    weightBased: Boolean(dto.is_weight_based),
+    paymentPolicy: dto.allow_postpay === false ? "prepaid" : "postpaid",
+    onlinePaymentMode: dto.allow_postpay === false ? "prepaid_only" : "allow_both",
+    counterPaymentMode: "flexible",
+    active: dto.is_active !== false,
+    speciesFixedPrices: fixedPrices,
+    speciesWeightMatrix: weightMatrix,
+    updatedAt: new Date().toISOString(),
+    updatedBy: "AnimoraDB",
+  };
 }
 
 const DEFAULT_FIXED: SpeciesFixedPrices = {
@@ -120,12 +256,14 @@ export function ServiceConfigTab({
     portalMode ?? (readOnly ? "readonly" : "admin");
   const managePermission = canManageServicePricing(effectiveMode);
   const isReadOnlyMode = Boolean(readOnly || !managePermission.allowed);
-  const resolvedActorName = actorName?.trim() || "Quản trị viên (Admin)";
+  void actorName;
   const showInternalAddButton = !isReadOnlyMode && !hideInternalAddButton;
 
   const { policies } = useLiveClinicSettings();
 
   const [services, setServices] = useState<ServiceCatalogConfigItem[]>([]);
+  const [weightTiers, setWeightTiers] = useState<WeightTierDTO[]>([]);
+  const [liveBookings, setLiveBookings] = useState<Booking[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [categoryFilter, setCategoryFilter] = useState<"all" | "vet" | "spa">("all");
   const [statusFilter, setStatusFilter] = useState<"all" | "active" | "paused">("all");
@@ -137,6 +275,7 @@ export function ServiceConfigTab({
   // Form states (Add / Edit / Clone)
   const [name, setName] = useState("");
   const [category, setCategory] = useState<"vet" | "spa">("vet");
+  const [thumbnailUrl, setThumbnailUrl] = useState("");
   const [durationStr, setDurationStr] = useState("45");
   const [weightBased, setWeightBased] = useState(false);
   const [onlinePaymentMode, setOnlinePaymentMode] =
@@ -165,29 +304,102 @@ export function ServiceConfigTab({
 
   const fieldRefs = useRef<Record<string, HTMLInputElement | null>>({});
 
-  useEffect(() => {
-    const hydrate = () => {
-      setServices(readLiveServiceCatalog());
-    };
-    queueMicrotask(hydrate);
-    window.addEventListener(SERVICE_PRICING_SYNC_EVENT, hydrate);
-    window.addEventListener("storage", hydrate);
-    return () => {
-      window.removeEventListener(SERVICE_PRICING_SYNC_EVENT, hydrate);
-      window.removeEventListener("storage", hydrate);
-    };
+  const loadServices = useCallback(async () => {
+    try {
+      const [rows, tiers, bookingRows] = await Promise.all([
+        fetchAllServicesRawApi({ includeInactive: true }),
+        fetchWeightTiers().catch(() => [] as WeightTierDTO[]),
+        fetchManagerBookingsApi().catch(() => [] as ManagerBookingRow[]),
+      ]);
+      setServices(rows.map(mapBackendDtoToServiceConfig));
+      if (tiers.length > 0) setWeightTiers(tiers);
+      setLiveBookings(bookingRows.map(mapManagerBookingToGuardBooking));
+    } catch (err) {
+      toast.error(
+        err instanceof Error
+          ? err.message
+          : "Không thể tải bảng giá dịch vụ từ máy chủ."
+      );
+    }
   }, []);
 
-  const readLiveBookings = (): Booking[] => {
-    if (typeof window === "undefined") return [];
-    return loadReceptionistBookings() as unknown as Booking[];
+  const getSpeciesCode = (sp: AllowedPetSpecies): SpeciesCode => {
+    if (sp === "Mèo") return "CAT";
+    if (sp === "Thỏ") return "RABBIT";
+    if (sp === "Chuột") return "RODENT";
+    return "DOG";
   };
+
+  const getTierLabelForSpecies = (
+    sp: AllowedPetSpecies,
+    tier: (typeof WEIGHT_TIER_IDS)[number]
+  ): string => {
+    const sortOrder = WEIGHT_TIER_IDS.indexOf(tier) + 1;
+    const spCode = getSpeciesCode(sp);
+    const liveTier = weightTiers.find(
+      (t) => t.species_code === spCode && t.sort_order === sortOrder
+    );
+    return (
+      liveTier?.tier_name ||
+      SPECIES_WEIGHT_TIER_LABELS[sp]?.[tier] ||
+      WEIGHT_TIER_LABELS[tier]
+    );
+  };
+
+  const buildPricesPayload = (
+    isWeighted: boolean,
+    fixed: SpeciesFixedPrices,
+    matrix: SpeciesWeightMatrix
+  ): AdminServicePriceInput[] => {
+    const list: AdminServicePriceInput[] = [];
+    for (const sp of ALLOWED_PET_SPECIES) {
+      const species_code = getSpeciesCode(sp);
+      if (!isWeighted) {
+        list.push({
+          species_code,
+          weight_tier_id: null,
+          price: Number(fixed[sp] || 50000),
+        });
+      } else {
+        const allowed = ALLOWED_WEIGHT_TIERS_BY_SPECIES[sp];
+        for (const tier of allowed) {
+          const sortOrder = WEIGHT_TIER_IDS.indexOf(tier) + 1;
+          const liveTier = weightTiers.find(
+            (t) => t.species_code === species_code && t.sort_order === sortOrder
+          );
+          list.push({
+            species_code,
+            weight_tier_id: liveTier?.weight_tier_id ?? null,
+            sort_order: sortOrder,
+            price: Number(matrix[sp][tier] || 50000),
+          });
+        }
+      }
+    }
+    return list;
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) void loadServices();
+    });
+    const onSync = () => {
+      void loadServices();
+    };
+    window.addEventListener(SERVICE_PRICING_SYNC_EVENT, onSync);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(SERVICE_PRICING_SYNC_EVENT, onSync);
+    };
+  }, [loadServices]);
 
   const openAddModal = () => {
     if (isReadOnlyMode || !managePermission.allowed) return;
     setEditingItem(null);
     setName("");
     setCategory("vet");
+    setThumbnailUrl(resolveServiceImage({ category: "vet" }));
     setDurationStr("45");
     setWeightBased(false);
     setOnlinePaymentMode("allow_both");
@@ -212,6 +424,9 @@ export function ServiceConfigTab({
     setEditingItem(null);
     setName(draft.name);
     setCategory(draft.category);
+    setThumbnailUrl(
+      source.thumbnailUrl || resolveServiceImage({ slug: source.slug, category: source.category })
+    );
     setDurationStr(String(draft.durationMinutes));
     setWeightBased(draft.weightBased);
     setOnlinePaymentMode(resolveServiceOnlinePaymentMode(draft));
@@ -264,6 +479,9 @@ export function ServiceConfigTab({
     setEditingItem(item);
     setName(item.name);
     setCategory(item.category);
+    setThumbnailUrl(
+      item.thumbnailUrl || resolveServiceImage({ slug: item.slug, category: item.category })
+    );
     setDurationStr(String(item.durationMinutes));
     setWeightBased(item.weightBased);
     setOnlinePaymentMode(resolveServiceOnlinePaymentMode(item));
@@ -284,48 +502,30 @@ export function ServiceConfigTab({
 
   const deleteGuard = useMemo(() => {
     if (!editingItem || isReadOnlyMode) return null;
-    return evaluateServiceDeleteGuard(editingItem, services, readLiveBookings());
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editingItem, services, isModalOpen, isReadOnlyMode]);
+    return evaluateServiceDeleteGuard(editingItem, services, liveBookings);
+  }, [editingItem, services, liveBookings, isReadOnlyMode]);
 
-  const handleDeleteService = () => {
+  const handleDeleteService = async () => {
     if (isReadOnlyMode || !managePermission.allowed || !editingItem) return;
-    const guard = evaluateServiceDeleteGuard(
-      editingItem,
-      services,
-      readLiveBookings()
-    );
+    const guard = evaluateServiceDeleteGuard(editingItem, services, liveBookings);
     if (!guard.allowed) {
       toast.error(guard.reason || "Không thể xóa vật lý dịch vụ này.");
       return;
     }
-    const cleanReason = changeReason.trim();
-    if (cleanReason.length < 5) {
-      setFormErrors({
-        changeReason: "Bắt buộc nhập lý do xóa dịch vụ (tối thiểu 5 ký tự) để ghi Audit Log.",
-      });
-      fieldRefs.current.changeReason?.focus();
-      toast.error("Vui lòng nhập lý do xóa dịch vụ (tối thiểu 5 ký tự).");
-      return;
-    }
+    const cleanReason = changeReason.trim() || undefined;
 
-    const nextList = services.filter((s) => s.id !== editingItem.id);
-    setServices(nextList);
-    saveLiveServiceCatalog(nextList);
-    appendManagerBookingAuditLog({
-      category: "service_price",
-      actionLabel: `Xóa dịch vụ: ${editingItem.name}`,
-      actorName: resolvedActorName,
-      targetCode: editingItem.slug || editingItem.id,
-      beforeState: `${editingItem.name} (${editingItem.active ? "Đang mở" : "Tạm ngưng"})`,
-      afterState: "Đã xóa khỏi danh mục dịch vụ",
-      reason: cleanReason,
-    });
-    if (expandedId === editingItem.id) setExpandedId(null);
-    setConfirmingDelete(false);
-    setIsModalOpen(false);
-    setEditingItem(null);
-    toast.success(`Đã xóa dịch vụ "${editingItem.name}" và ghi nhận Audit Log!`);
+    try {
+      await deleteAdminServiceApi(editingItem.id, cleanReason);
+      if (expandedId === editingItem.id) setExpandedId(null);
+      setConfirmingDelete(false);
+      setIsModalOpen(false);
+      setEditingItem(null);
+      window.dispatchEvent(new Event(SERVICE_PRICING_SYNC_EVENT));
+      toast.success(`Đã xóa dịch vụ "${editingItem.name}"!`);
+      await loadServices();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Không thể xóa dịch vụ.");
+    }
   };
 
   const handleQuickPauseFromDeleteGuard = () => {
@@ -334,7 +534,7 @@ export function ServiceConfigTab({
     openToggleModal(editingItem);
   };
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isReadOnlyMode || !managePermission.allowed) return;
     const cleanName = name.trim();
@@ -378,100 +578,42 @@ export function ServiceConfigTab({
       return;
     }
 
-    const legacyPaymentPolicy: "prepaid" | "postpaid" =
-      onlinePaymentMode === "prepaid_only" ? "prepaid" : "postpaid";
-    const nowIso = new Date().toISOString();
+    const basePrice = weightBased ? weightMatrix.Chó.under_5 : fixedPrices.Chó;
+    const pricesPayload = buildPricesPayload(weightBased, fixedPrices, weightMatrix);
+    const payload = {
+      name: cleanName,
+      category: category === "vet" ? "Khám lâm sàng" : "Chăm sóc & Spa",
+      service_kind: (category === "vet" ? "medical" : "care") as "medical" | "care",
+      is_weight_based: weightBased,
+      thumbnail_url: thumbnailUrl.trim() || null,
+      price: basePrice,
+      prices: pricesPayload,
+      duration_min: duration,
+      allow_postpay: onlinePaymentMode !== "prepaid_only",
+      is_active: active,
+      reason: changeReason.trim(),
+    };
 
-    if (editingItem) {
-      const beforeSummary = `${editingItem.weightBased ? "Theo hạng cân" : "Cố định/loài"} · Chó từ ${formatVnd(
-        editingItem.weightBased
-          ? editingItem.speciesWeightMatrix.Chó.under_5
-          : editingItem.speciesFixedPrices.Chó
-      )} · Online: ${resolveServiceOnlinePaymentMode(editingItem) === "prepaid_only" ? "Bắt buộc trả trước" : "Trả trước & sau"}`;
-      const afterSummary = `${weightBased ? "Theo hạng cân" : "Cố định/loài"} · Chó từ ${formatVnd(
-        weightBased ? weightMatrix.Chó.under_5 : fixedPrices.Chó
-      )} · Online: ${onlinePaymentMode === "prepaid_only" ? "Bắt buộc trả trước" : "Trả trước & sau"}`;
-
-      const nextList = services.map((s) =>
-        s.id === editingItem.id
-          ? {
-              ...s,
-              name: cleanName,
-              category,
-              durationMinutes: duration,
-              weightBased,
-              paymentPolicy: legacyPaymentPolicy,
-              onlinePaymentMode,
-              counterPaymentMode,
-              active,
-              speciesFixedPrices: fixedPrices,
-              speciesWeightMatrix: weightMatrix,
-              updatedAt: nowIso,
-              updatedBy: resolvedActorName,
-            }
-          : s
-      );
-      setServices(nextList);
-      saveLiveServiceCatalog(nextList);
-      appendManagerBookingAuditLog({
-        category: "service_price",
-        actionLabel: `Cập nhật bảng giá: ${cleanName}`,
-        actorName: resolvedActorName,
-        targetCode: editingItem.slug || editingItem.id,
-        beforeState: beforeSummary,
-        afterState: afterSummary,
-        reason: changeReason.trim(),
-      });
-      toast.success(
-        "Đã cập nhật bảng giá theo loài & hạng cân (đồng bộ realtime + bảo toàn giá chụp đơn cũ)!"
-      );
-    } else {
-      const slug = buildServiceSlug(cleanName);
-      const generatedId = generateServiceCatalogId();
-      const created: ServiceCatalogConfigItem = {
-        id: generatedId,
-        slug: slug || generatedId,
-        name: cleanName,
-        category,
-        durationMinutes: duration,
-        weightBased,
-        paymentPolicy: legacyPaymentPolicy,
-        onlinePaymentMode,
-        counterPaymentMode,
-        active,
-        speciesFixedPrices: fixedPrices,
-        speciesWeightMatrix: weightMatrix,
-        updatedAt: nowIso,
-        updatedBy: resolvedActorName,
-      };
-      const nextList = [...services, created];
-      setServices(nextList);
-      saveLiveServiceCatalog(nextList);
-      appendManagerBookingAuditLog({
-        category: "service_price",
-        actionLabel: `Thêm dịch vụ mới: ${cleanName}`,
-        actorName: resolvedActorName,
-        targetCode: created.slug,
-        beforeState: "Chưa tồn tại",
-        afterState: `${category === "vet" ? "Thú y" : "Spa"} · ${weightBased ? "Theo hạng cân" : "Cố định/loài"} · Chó từ ${formatVnd(
-          weightBased ? weightMatrix.Chó.under_5 : fixedPrices.Chó
-        )}`,
-        reason: changeReason.trim(),
-      });
-      toast.success("Đã thêm dịch vụ mới & đồng bộ bảng giá toàn hệ thống!");
+    try {
+      if (editingItem) {
+        await updateAdminServiceApi(editingItem.id, payload);
+        toast.success("Đã cập nhật dịch vụ & bảng giá!");
+      } else {
+        await createAdminServiceApi(payload);
+        toast.success("Đã thêm dịch vụ mới!");
+      }
+      window.dispatchEvent(new Event(SERVICE_PRICING_SYNC_EVENT));
+      setFormErrors({});
+      setIsModalOpen(false);
+      await loadServices();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Không thể lưu dịch vụ.");
     }
-
-    setFormErrors({});
-    setIsModalOpen(false);
   };
 
   const openToggleModal = (item: ServiceCatalogConfigItem) => {
     if (isReadOnlyMode || !managePermission.allowed) return;
-    const guard = evaluateServiceDeactivateGuard(
-      item,
-      services,
-      readLiveBookings()
-    );
+    const guard = evaluateServiceDeactivateGuard(item, services, liveBookings);
     if (!guard.allowed) {
       toast.error(guard.reason || "Không thể tạm ngưng dịch vụ cuối cùng.");
       return;
@@ -483,7 +625,7 @@ export function ServiceConfigTab({
     setToggleReasonError("");
   };
 
-  const handleConfirmToggleActive = () => {
+  const handleConfirmToggleActive = async () => {
     if (!toggleTarget) return;
     const clean = toggleReason.trim();
     if (clean.length < 5) {
@@ -491,35 +633,19 @@ export function ServiceConfigTab({
       return;
     }
     const nextActive = !toggleTarget.active;
-    const nextList = services.map((s) =>
-      s.id === toggleTarget.id
-        ? {
-            ...s,
-            active: nextActive,
-            updatedAt: new Date().toISOString(),
-            updatedBy: resolvedActorName,
-          }
-        : s
-    );
-    setServices(nextList);
-    saveLiveServiceCatalog(nextList);
-    appendManagerBookingAuditLog({
-      category: "service_price",
-      actionLabel: nextActive
-        ? `Mở kinh doanh dịch vụ: ${toggleTarget.name}`
-        : `Tạm ngưng dịch vụ: ${toggleTarget.name}`,
-      actorName: resolvedActorName,
-      targetCode: toggleTarget.slug || toggleTarget.id,
-      beforeState: toggleTarget.active ? "Đang mở bán" : "Tạm ngưng",
-      afterState: nextActive ? "Đang mở bán" : "Tạm ngưng",
-      reason: clean,
-    });
-    toast.success(
-      nextActive
-        ? `Đã bật lại dịch vụ "${toggleTarget.name}" và ghi Audit Log.`
-        : `Đã tạm ngưng "${toggleTarget.name}" (ẩn đặt lịch mới, giữ nguyên đơn cũ).`
-    );
-    setToggleTarget(null);
+    try {
+      await updateAdminServiceStatusApi(toggleTarget.id, nextActive, clean);
+      window.dispatchEvent(new Event(SERVICE_PRICING_SYNC_EVENT));
+      toast.success(
+        nextActive
+          ? `Đã bật lại dịch vụ "${toggleTarget.name}".`
+          : `Đã tạm ngưng "${toggleTarget.name}".`
+      );
+      setToggleTarget(null);
+      await loadServices();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Không thể đổi trạng thái dịch vụ.");
+    }
   };
 
   const bulkPreview = useMemo(() => {
@@ -527,7 +653,7 @@ export function ServiceConfigTab({
     return previewBulkPriceAdjustment(services, bulkScope, pct);
   }, [services, bulkScope, bulkPercentStr]);
 
-  const handleApplyBulkAdjustment = (e: React.FormEvent) => {
+  const handleApplyBulkAdjustment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!bulkPreview.valid) {
       toast.error(bulkPreview.error || "Mức điều chỉnh % chưa hợp lệ.");
@@ -541,36 +667,22 @@ export function ServiceConfigTab({
       return;
     }
 
-    const nowIso = new Date().toISOString();
-    const stamped = bulkPreview.updatedServices.map((s) =>
-      bulkScope === "all" || s.category === bulkScope
-        ? { ...s, updatedAt: nowIso, updatedBy: resolvedActorName }
-        : s
-    );
-    setServices(stamped);
-    saveLiveServiceCatalog(stamped);
-
     const pct = parseFloat(bulkPercentStr);
-    const scopeLabel =
-      bulkScope === "all"
-        ? "Toàn bộ danh mục"
-        : bulkScope === "vet"
-          ? "Nhóm Thú y"
-          : "Nhóm Chăm sóc & Spa";
-
-    appendManagerBookingAuditLog({
-      category: "service_price",
-      actionLabel: `Điều chỉnh giá hàng loạt ${pct > 0 ? `+${pct}%` : `${pct}%`} (${scopeLabel})`,
-      actorName: resolvedActorName,
-      targetCode: `bulk-${bulkScope}-${pct}pct`,
-      beforeState: `${bulkPreview.rows.length} dịch vụ (VD: ${bulkPreview.rows[0]?.name} ${formatVnd(bulkPreview.rows[0]?.dogBefore || 0)})`,
-      afterState: `Làm tròn 10.000₫, sàn ≥ 50.000₫ (VD: ${bulkPreview.rows[0]?.name} ${formatVnd(bulkPreview.rows[0]?.dogAfter || 0)})`,
-      reason: cleanReason,
-    });
-    setIsBulkOpen(false);
-    toast.success(
-      `Đã điều chỉnh giá hàng loạt ${pct > 0 ? `+${pct}%` : `${pct}%`} cho ${bulkPreview.rows.length} dịch vụ (đơn cũ bảo toàn giá chụp)!`
-    );
+    try {
+      const res = await bulkAdjustServicePricesApi({
+        scope: bulkScope,
+        percent: pct,
+        reason: cleanReason,
+      });
+      window.dispatchEvent(new Event(SERVICE_PRICING_SYNC_EVENT));
+      setIsBulkOpen(false);
+      toast.success(
+        `Đã điều chỉnh giá hàng loạt ${pct > 0 ? "+" : ""}${pct}% cho ${res.affectedServices} dịch vụ (${res.affectedPriceRows} dòng giá) trong 1 giao dịch SQL!`
+      );
+      await loadServices();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Không thể điều chỉnh giá hàng loạt.");
+    }
   };
 
   const visibleServices = useMemo(() => {
@@ -737,29 +849,29 @@ export function ServiceConfigTab({
 
       {/* Bảng danh mục dịch vụ (5 dòng/trang, mở rộng ma trận tại chỗ) */}
       <div className="rounded-3xl border border-zinc-200/80 dark:border-border bg-white dark:bg-card shadow-sm overflow-hidden">
-        <div className="overflow-x-auto">
-          <Table className="w-full text-left text-xs min-w-[900px]">
+        <div>
+          <Table className="w-full text-left text-xs">
             <TableHeader className="bg-[#FBF6F7] dark:bg-muted/60 border-b border-zinc-200 dark:border-border">
               <TableRow className="hover:bg-transparent">
-                <TableHead className="py-3.5 pl-4 pr-2 font-bold text-[11px] uppercase tracking-wider text-zinc-500">
+                <TableHead className="py-3 pl-3.5 pr-2 font-bold text-[11px] uppercase tracking-wider text-zinc-500">
                   Dịch vụ &amp; Thời lượng
                 </TableHead>
-                <TableHead className="py-3.5 px-3 font-bold text-[11px] uppercase tracking-wider text-zinc-500">
+                <TableHead className="py-3 px-2 font-bold text-[11px] uppercase tracking-wider text-zinc-500">
                   Cơ chế tính giá
                 </TableHead>
                 {ALLOWED_PET_SPECIES.map((sp) => (
                   <TableHead
                     key={sp}
-                    className="py-3.5 px-3 text-center font-bold text-[11px] uppercase tracking-wider text-zinc-500 whitespace-nowrap"
+                    className="py-3 px-2 text-center font-bold text-[11px] uppercase tracking-wider text-zinc-500 whitespace-nowrap"
                   >
                     {sp}
                   </TableHead>
                 ))}
-                <TableHead className="py-3.5 px-3 text-center font-bold text-[11px] uppercase tracking-wider text-zinc-500">
+                <TableHead className="py-3 px-2 text-center font-bold text-[11px] uppercase tracking-wider text-zinc-500 whitespace-nowrap">
                   Trạng thái
                 </TableHead>
                 {!isReadOnlyMode && (
-                  <TableHead className="py-3.5 pl-2 pr-4 text-right font-bold text-[11px] uppercase tracking-wider text-zinc-500">
+                  <TableHead className="py-3 pl-1.5 pr-3.5 text-right font-bold text-[11px] uppercase tracking-wider text-zinc-500 whitespace-nowrap">
                     Thao tác
                   </TableHead>
                 )}
@@ -792,8 +904,8 @@ export function ServiceConfigTab({
                             : "hover:bg-zinc-50/70 dark:hover:bg-muted/30"
                         }`}
                       >
-                        <TableCell className="py-4 pl-4 pr-2">
-                          <div className="flex items-start gap-2">
+                        <TableCell className="py-3.5 pl-3.5 pr-2">
+                          <div className="flex items-start gap-1.5">
                             <span className="mt-0.5 text-zinc-400 shrink-0">
                               {isExpanded ? (
                                 <ChevronDown className="w-4 h-4 text-[#6B1F2E] dark:text-[#FF7F6B]" />
@@ -801,11 +913,19 @@ export function ServiceConfigTab({
                                 <ChevronRight className="w-4 h-4" />
                               )}
                             </span>
-                            <div>
-                              <div className="font-bold text-[13px] text-zinc-900 dark:text-foreground">
+                            <img
+                              src={
+                                item.thumbnailUrl ||
+                                resolveServiceImage({ slug: item.slug, category: item.category })
+                              }
+                              alt={item.name}
+                              className="w-12 h-8 rounded-lg object-cover border border-zinc-200 dark:border-border shrink-0 mt-0.5"
+                            />
+                            <div className="min-w-0">
+                              <div className="font-bold text-[13px] text-zinc-900 dark:text-foreground leading-snug">
                                 {item.name}
                               </div>
-                              <div className="flex flex-wrap items-center gap-2 mt-1 text-[11px] text-zinc-400">
+                              <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[11px] text-zinc-400">
                                 <span
                                   className={`px-2 py-0.2 rounded-md font-bold ${
                                     item.category === "vet"
@@ -815,12 +935,12 @@ export function ServiceConfigTab({
                                 >
                                   {item.category === "vet" ? "Thú y" : "Chăm sóc & Spa"}
                                 </span>
-                                <span className="inline-flex items-center gap-1">
+                                <span className="inline-flex items-center gap-1 whitespace-nowrap">
                                   <Clock className="w-3 h-3" />
                                   {item.durationMinutes} phút
                                 </span>
                                 {onlineMode === "prepaid_only" && (
-                                  <span className="px-1.5 py-0.2 rounded bg-indigo-500/12 text-indigo-700 dark:text-indigo-300 font-bold text-[10px]">
+                                  <span className="px-1.5 py-0.2 rounded bg-indigo-500/12 text-indigo-700 dark:text-indigo-300 font-bold text-[10px] whitespace-nowrap">
                                     Online: Trả trước
                                   </span>
                                 )}
@@ -829,9 +949,9 @@ export function ServiceConfigTab({
                           </div>
                         </TableCell>
 
-                        <TableCell className="py-4 px-3">
+                        <TableCell className="py-3.5 px-2">
                           <span
-                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold whitespace-nowrap ${
+                            className={`inline-flex items-center gap-1 px-2 py-1 rounded-full text-[10px] font-bold whitespace-nowrap ${
                               item.weightBased
                                 ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
                                 : "bg-sky-500/12 text-sky-700 dark:text-sky-300"
@@ -857,27 +977,28 @@ export function ServiceConfigTab({
                           return (
                             <TableCell
                               key={sp}
-                              className="py-4 px-3 text-center tabular-nums whitespace-nowrap"
+                              className="py-3.5 px-2 text-center tabular-nums whitespace-nowrap"
                             >
                               {minP === maxP ? (
-                                <span className="font-bold text-zinc-900 dark:text-foreground">
+                                <span className="font-bold text-xs text-zinc-900 dark:text-foreground">
                                   {formatVnd(minP)}
                                 </span>
                               ) : (
-                                <span className="font-bold text-zinc-900 dark:text-foreground">
-                                  {formatVnd(minP)}
-                                  <span className="text-zinc-400 font-normal mx-1">–</span>
-                                  <span className="text-[#6B1F2E] dark:text-[#FF7F6B]">
-                                    {formatVnd(maxP)}
+                                <div className="inline-flex flex-col items-center leading-tight">
+                                  <span className="font-bold text-[11px] text-zinc-900 dark:text-foreground">
+                                    {formatVnd(minP)}
                                   </span>
-                                </span>
+                                  <span className="font-bold text-[11px] text-[#6B1F2E] dark:text-[#FF7F6B]">
+                                    – {formatVnd(maxP)}
+                                  </span>
+                                </div>
                               )}
                             </TableCell>
                           );
                         })}
 
                         <TableCell
-                          className="py-4 px-3 text-center"
+                          className="py-3.5 px-2 text-center"
                           onClick={isReadOnlyMode ? undefined : (e) => e.stopPropagation()}
                         >
                           {isReadOnlyMode ? (
@@ -908,7 +1029,7 @@ export function ServiceConfigTab({
 
                         {!isReadOnlyMode && (
                           <TableCell
-                            className="py-4 pl-2 pr-4 text-right"
+                            className="py-3.5 pl-1.5 pr-3.5 text-right"
                             onClick={(e) => e.stopPropagation()}
                           >
                             <div className="inline-flex items-center justify-end gap-1.5">
@@ -916,16 +1037,16 @@ export function ServiceConfigTab({
                                 type="button"
                                 onClick={() => openCloneModal(item)}
                                 title="Nhân bản dịch vụ"
-                                className="inline-flex items-center justify-center w-8 h-8 rounded-xl bg-zinc-100 hover:bg-zinc-200 dark:bg-[#222735] dark:hover:bg-[#2C3347] border border-zinc-200/80 dark:border-[#343C52] text-zinc-600 dark:text-muted-foreground cursor-pointer"
+                                className="inline-flex items-center justify-center w-7 h-7 rounded-xl bg-zinc-100 hover:bg-zinc-200 dark:bg-[#222735] dark:hover:bg-[#2C3347] border border-zinc-200/80 dark:border-[#343C52] text-zinc-600 dark:text-muted-foreground cursor-pointer"
                               >
                                 <Copy className="w-3.5 h-3.5" />
                               </button>
                               <button
                                 type="button"
                                 onClick={() => openEditModal(item)}
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-zinc-100 hover:bg-zinc-200 dark:bg-[#222735] dark:hover:bg-[#2C3347] border border-zinc-200/80 dark:border-[#343C52] font-bold text-[11px] text-zinc-700 dark:text-foreground cursor-pointer whitespace-nowrap"
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-zinc-100 hover:bg-zinc-200 dark:bg-[#222735] dark:hover:bg-[#2C3347] border border-zinc-200/80 dark:border-[#343C52] font-bold text-[11px] text-zinc-700 dark:text-foreground cursor-pointer whitespace-nowrap"
                               >
-                                <Edit3 className="w-3.5 h-3.5" />
+                                <Edit3 className="w-3 h-3" />
                                 <span>Sửa</span>
                               </button>
                             </div>
@@ -991,7 +1112,7 @@ export function ServiceConfigTab({
                                               key={tier}
                                               className="flex items-center justify-between text-zinc-600 dark:text-muted-foreground"
                                             >
-                                              <span>{WEIGHT_TIER_LABELS[tier]}</span>
+                                              <span>{getTierLabelForSpecies(sp, tier)}</span>
                                               <span className="font-bold text-zinc-900 dark:text-foreground">
                                                 {formatVnd(item.speciesWeightMatrix[sp][tier])}
                                               </span>
@@ -1177,6 +1298,59 @@ export function ServiceConfigTab({
                 </div>
               </div>
 
+              {/* Ảnh minh họa dịch vụ (hiển thị trên Trang chủ & /dich-vu) */}
+              <div className="p-3.5 rounded-2xl bg-[#FBF6F7] dark:bg-muted/50 border border-[#EAD6DA] dark:border-border space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="font-semibold text-zinc-600 dark:text-muted-foreground inline-flex items-center gap-1.5">
+                    <ImageIcon className="w-3.5 h-3.5 text-[#6B1F2E] dark:text-[#FF7F6B]" />
+                    <span>Ảnh minh họa dịch vụ (URL hoặc chọn nhanh mẫu)</span>
+                  </label>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-[128px_1fr] gap-3 items-start">
+                  <div className="w-full sm:w-32 aspect-[16/9] rounded-xl overflow-hidden border border-zinc-200 dark:border-border bg-zinc-100 dark:bg-muted shrink-0">
+                    <img
+                      src={thumbnailUrl.trim() || resolveServiceImage({ category })}
+                      alt="Xem trước ảnh dịch vụ"
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                  <div className="space-y-2 min-w-0">
+                    <input
+                      type="text"
+                      value={thumbnailUrl}
+                      onChange={(e) => setThumbnailUrl(e.target.value)}
+                      placeholder="/assets/services/kham-tong-quat.jpg"
+                      className="w-full h-9 rounded-xl bg-white dark:bg-card border border-[#EAD6DA] dark:border-border px-3 text-xs"
+                    />
+                    <div className="flex flex-wrap gap-1.5">
+                      {[
+                        { label: "Khám TQ", url: "/assets/services/kham-tong-quat.jpg" },
+                        { label: "Tiêm vắc-xin", url: "/assets/services/tiem-phong-vaccine.jpg" },
+                        { label: "Tẩy giun", url: "/assets/services/tay-giun-dinh-ky.jpg" },
+                        { label: "Siêu âm / XN", url: "/assets/services/sieu-am-xet-nghiem.jpg" },
+                        { label: "Tắm VS", url: "/assets/services/tam-ve-sinh.jpg" },
+                        { label: "Cắt tỉa", url: "/assets/services/cat-tia-tao-kieu.jpg" },
+                        { label: "Spa thảo mộc", url: "/assets/services/spa-tam.jpg" },
+                        { label: "Tai – móng", url: "/assets/services/ve-sinh-tai-mong.jpg" },
+                      ].map((preset) => (
+                        <button
+                          key={preset.url}
+                          type="button"
+                          onClick={() => setThumbnailUrl(preset.url)}
+                          className={`px-2 py-1 rounded-lg border text-[10px] font-semibold cursor-pointer transition-colors ${
+                            thumbnailUrl.trim() === preset.url
+                              ? "border-[#6B1F2E] bg-[#6B1F2E]/10 text-[#6B1F2E] dark:border-[#FF7F6B] dark:bg-[#FF7F6B]/15 dark:text-[#FF7F6B]"
+                              : "border-zinc-200 dark:border-border bg-white dark:bg-card text-zinc-600 dark:text-muted-foreground hover:bg-zinc-50 dark:hover:bg-muted"
+                          }`}
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
               {/* Thanh toán chi tiết theo từng kênh (Online vs Quầy) */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-2xl bg-indigo-500/5 border border-indigo-500/20">
                 <div>
@@ -1214,7 +1388,7 @@ export function ServiceConfigTab({
 
                 <div>
                   <label className="font-semibold text-zinc-600 dark:text-muted-foreground block mb-1">
-                    Thanh toán kênh Quầy Lễ tân (POS)
+                    Thanh toán kênh Quầy Lễ tân
                   </label>
                   <Select
                     value={counterPaymentMode}
@@ -1304,6 +1478,9 @@ export function ServiceConfigTab({
                               const hasErr = Boolean(formErrors[fieldKey]);
                               return (
                                 <td key={tier} className="py-1.5 px-1">
+                                  <div className="text-[10px] text-zinc-400 text-right mb-0.5 truncate">
+                                    {getTierLabelForSpecies(sp, tier)}
+                                  </div>
                                   <div className="relative flex items-center">
                                     <input
                                       ref={(el) => {
@@ -1534,7 +1711,7 @@ export function ServiceConfigTab({
               </DialogTitle>
               <DialogDescription className="text-xs text-muted-foreground">
                 {toggleTarget?.active
-                  ? "Dịch vụ sẽ bị ẩn khỏi luồng Đặt lịch mới và POS; các lịch hẹn đã đặt trước đó vẫn giữ nguyên và phục vụ bình thường."
+                  ? "Dịch vụ sẽ bị ẩn khỏi luồng Đặt lịch Online và Tại quầy; các lịch hẹn đã đặt trước đó vẫn giữ nguyên và phục vụ bình thường."
                   : "Dịch vụ sẽ xuất hiện trở lại ngay trên trang Đặt lịch và Quầy Lễ tân."}
               </DialogDescription>
             </DialogHeader>
@@ -1685,10 +1862,38 @@ export function ServiceConfigTab({
                 )}
               </div>
 
-              <div>
-                <label className="font-semibold text-zinc-500 block mb-1">
+              <div className="space-y-2">
+                <label className="font-semibold text-zinc-500 block">
                   Lý do điều chỉnh hàng loạt (tối thiểu 5 ký tự) *
                 </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    "Điều chỉnh theo chi phí vật tư y tế định kỳ",
+                    "Cập nhật bảng giá mùa cao điểm / lễ Tết",
+                    "Chương trình ưu đãi kích cầu dịch vụ",
+                    "Cân đối mặt bằng giá thị trường khu vực",
+                    "Đồng bộ cơ cấu giá gói Chăm sóc & Spa",
+                  ].map((preset) => {
+                    const isSelected = bulkReason.trim() === preset;
+                    return (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => {
+                          setBulkReason(preset);
+                          setBulkReasonError("");
+                        }}
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors cursor-pointer ${
+                          isSelected
+                            ? "bg-[#6B1F2E]/10 border-[#6B1F2E]/40 text-[#6B1F2E] dark:bg-[#FF7F6B]/15 dark:border-[#FF7F6B]/45 dark:text-[#FF7F6B] font-semibold"
+                            : "bg-zinc-50 dark:bg-muted/60 border-zinc-200 dark:border-border text-zinc-600 dark:text-muted-foreground hover:border-zinc-300 dark:hover:border-zinc-500 hover:text-foreground"
+                        }`}
+                      >
+                        {preset}
+                      </button>
+                    );
+                  })}
+                </div>
                 <input
                   type="text"
                   value={bulkReason}
@@ -1696,7 +1901,7 @@ export function ServiceConfigTab({
                     setBulkReason(e.target.value);
                     setBulkReasonError("");
                   }}
-                  placeholder="VD: Điều chỉnh bảng giá +10% theo chi phí vật tư y tế quý IV..."
+                  placeholder="Chọn nhanh lý do phía trên hoặc nhập lý do cụ thể..."
                   className="w-full h-10 rounded-xl bg-zinc-50 dark:bg-muted border border-zinc-200 dark:border-border px-3"
                 />
                 {bulkReasonError && (

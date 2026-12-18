@@ -14,4 +14,4 @@ export type {
 export type {
   CustomerWorkspaceMode,
   UnifiedCustomerProfile,
-} from "@/utils/customerPolicy";
+} from "@/policies/customerPolicy";

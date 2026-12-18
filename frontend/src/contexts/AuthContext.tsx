@@ -1,12 +1,13 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { UserAccount } from '@/types';
-import { safeGetStorage, safeSetStorage, safeRemoveStorage } from '@/utils/cartLogic';
+import { getMeUser, logoutUser } from '@/services/animora/authApi';
+import { mapBackendUserToAccount } from '@/components/auth/shared/authFlowHelpers';
 
 interface AuthContextType {
   currentUser: UserAccount | null;
   setCurrentUser: (user: UserAccount | null) => void;
   isLoggedIn: boolean;
-  logout: () => void;
+  logout: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -14,30 +15,48 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
 
+  const syncFromApi = useCallback(async () => {
+    try {
+      const me = await getMeUser();
+      setCurrentUser(mapBackendUserToAccount(me));
+    } catch {
+      setCurrentUser(null);
+    }
+  }, []);
+
   useEffect(() => {
-    const handleSync = () => {
-      const saved = safeGetStorage<UserAccount | null>('animora_current_user', null);
-      setCurrentUser(saved);
+    let active = true;
+    const handleSync = (event?: Event) => {
+      if (!active) return;
+      if (
+        event instanceof CustomEvent &&
+        event.detail &&
+        typeof event.detail === 'object' &&
+        'user' in event.detail
+      ) {
+        setCurrentUser((event.detail as { user?: UserAccount | null }).user ?? null);
+        return;
+      }
+      void syncFromApi();
     };
 
     handleSync();
     window.addEventListener('animora_user_sync', handleSync);
     return () => {
+      active = false;
       window.removeEventListener('animora_user_sync', handleSync);
     };
-  }, []);
+  }, [syncFromApi]);
 
-  useEffect(() => {
-    if (currentUser) {
-      safeSetStorage('animora_current_user', currentUser);
+  const logout = useCallback(async () => {
+    try {
+      await logoutUser();
+    } catch {
+      // Ignore network error on logout
     }
-  }, [currentUser]);
-
-  const logout = () => {
     setCurrentUser(null);
-    safeRemoveStorage('animora_current_user');
     window.dispatchEvent(new Event('animora_user_sync'));
-  };
+  }, []);
 
   return (
     <AuthContext.Provider value={{ currentUser, setCurrentUser, isLoggedIn: Boolean(currentUser), logout }}>

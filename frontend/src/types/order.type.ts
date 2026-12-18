@@ -7,7 +7,16 @@ export type ShopOrderStatus =
   | 'returned'
   | 'cancelled';
 
+export interface ShopOrderItemReviewSummary {
+  reviewId: number;
+  rating: 1 | 2 | 3 | 4 | 5;
+  comment: string;
+  reviewStatus?: string;
+  createdAt?: string;
+}
+
 export interface ShopOrderItemSummary {
+  shopOrderItemId?: number;
   productId?: string;
   productName: string;
   selectedSpec?: string;
@@ -15,6 +24,7 @@ export interface ShopOrderItemSummary {
   price: number;
   image?: string;
   prescriptionCode?: string;
+  review?: ShopOrderItemReviewSummary | null;
 }
 
 export interface CustomerOrder {
@@ -27,10 +37,12 @@ export interface CustomerOrder {
   shippingAddress: string;
   items: ShopOrderItemSummary[];
   subtotal?: number;
+  shippingFee?: number;
   discountAmount?: number;
   couponCode?: string;
   totalAmount: number;
   paymentMethod: 'COD' | 'Banking';
+  paymentStatus?: string;
   fulfillmentMethod?: 'delivery' | 'pickup';
   /** Cờ chống trừ đúp / cộng giả tồn kho (v1.5: chỉ trừ kho khi chuyển sang 'packing') */
   stockDeducted?: boolean;

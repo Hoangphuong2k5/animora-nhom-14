@@ -39,16 +39,15 @@ import {
 import { formatDateDdMmYyyy, formatDateTimeDdMmYyyy } from "@/utils/dateFormat";
 import { getWeightRangeLabel } from "@/data/serviceBookingData";
 import { evaluateCustomerViolationStatus } from "@/data/receptionist/violationOps";
-import { readExpertPetsRegistry } from "@/utils/clinicalSync";
+import type { SubordinateStaffRow } from "@/services/animora/managerApi";
 import {
-  assignAvailableStaff,
   computePa1PriceBreakdown,
   evaluateCheckinGraceState,
   evaluateEmergencyDeadline24h,
   evaluateOnlineHoldCountdown,
   generateEmergencyVoucherCode,
   normalizePa1BookingPricing,
-} from "@/utils/bookingPolicy";
+} from "@/policies/bookingPolicy";
 import { getIsoDateLocal } from "@/components/admin/schedule/scheduleData";
 import {
   type ExtendedBooking,
@@ -73,6 +72,7 @@ interface BookingDetailDrawerProps {
   canCoordinateEmergency?: boolean;
   now?: Date | null;
   allBookings?: ExtendedBooking[];
+  liveStaffRows?: SubordinateStaffRow[];
   selectedBooking: ExtendedBooking | null;
   onClose: () => void;
   onEmergencyResolve?: (payload: EmergencyResolvePayload) => void;
@@ -92,6 +92,7 @@ export function BookingDetailDrawer({
   canCoordinateEmergency = false,
   now = null,
   allBookings = [],
+  liveStaffRows = [],
   selectedBooking,
   onClose,
   onEmergencyResolve,
@@ -100,31 +101,69 @@ export function BookingDetailDrawer({
   const [pa2Date, setPa2Date] = useState<string>("");
   const [pa2Slot, setPa2Slot] = useState<string>(RESCHEDULE_SLOTS[0]);
 
-  const effectiveNow = now ?? new Date();
+  const effectiveNow = useMemo(() => now ?? new Date(), [now]);
 
-  // Xác định danh sách đồng nghiệp CÙNG VAI TRÒ đang rảnh cho PA1 (BR-BKG-04 & BR-BKG-06)
+  // Xác định danh sách đồng nghiệp CÙNG VAI TRÒ đang rảnh từ SQL Server cho PA1 (BR-BKG-04 & BR-BKG-06)
   const pa1Allocation = useMemo(() => {
     if (!selectedBooking) return null;
     const isVetBooking =
+      selectedBooking.staffRole === "BS" ||
       selectedBooking.doctorId?.startsWith("exp-vet-") ||
       (selectedBooking.service || "").toLowerCase().includes("khám") ||
       (selectedBooking.service || "").toLowerCase().includes("tiêm") ||
       (selectedBooking.service || "").toLowerCase().includes("nha khoa");
     const startRaw = (selectedBooking.startTime || selectedBooking.timeSlot || "09:00")
       .split(" - ")[0]
-      .trim();
-    const endRaw = selectedBooking.endTime || "10:00";
+      .trim()
+      .slice(0, 5);
+    const endRaw = (selectedBooking.endTime || "10:00").slice(0, 5);
 
-    return assignAvailableStaff({
-      category: isVetBooking ? "vet" : "spa",
-      dateIso: selectedBooking.date,
-      startTime: startRaw,
-      endTime: endRaw.length >= 5 ? endRaw.slice(0, 5) : "10:00",
-      allBookings,
-      ignoreBookingId: selectedBooking.id,
-      excludeStaffIds: selectedBooking.doctorId ? [selectedBooking.doctorId] : [],
-    });
-  }, [allBookings, selectedBooking]);
+    if (liveStaffRows.length > 0) {
+      const targetRole = isVetBooking ? "BS" : "NVCS";
+      const sameRolePeers = liveStaffRows.filter(
+        (s) =>
+          s.staff_role === targetRole &&
+          Boolean(s.is_active) &&
+          String(s.user_id) !== String(selectedBooking.doctorId || "")
+      );
+      const dayActiveBookings = allBookings.filter(
+        (b) =>
+          b.id !== selectedBooking.id &&
+          b.date === selectedBooking.date &&
+          b.status !== "Đã hủy" &&
+          b.status !== "Không đến" &&
+          b.status !== "Hết hạn giữ chỗ"
+      );
+
+      const availablePool = sameRolePeers
+        .filter((peer) => {
+          const peerIdStr = String(peer.user_id);
+          const hasOverlap = dayActiveBookings.some((b) => {
+            if (String(b.doctorId || "") !== peerIdStr) return false;
+            const bStart = (b.startTime || b.timeSlot || "09:00").split(" - ")[0].trim().slice(0, 5);
+            const bEnd = (b.endTime || "10:00").slice(0, 5);
+            return bStart < endRaw && bEnd > startRaw;
+          });
+          return !hasOverlap;
+        })
+        .map((peer) => {
+          const peerIdStr = String(peer.user_id);
+          const dailyCount = dayActiveBookings.filter(
+            (b) => String(b.doctorId || "") === peerIdStr
+          ).length;
+          return {
+            expertId: peerIdStr,
+            name: peer.full_name,
+            dailyCount,
+          };
+        })
+        .sort((a, b) => a.dailyCount - b.dailyCount);
+
+      return { availablePool };
+    }
+
+    return { availablePool: [] };
+  }, [allBookings, liveStaffRows, selectedBooking]);
 
   const resolvedReplacementId =
     replacementStaffId &&
@@ -143,17 +182,7 @@ export function BookingDetailDrawer({
     );
   }, [allBookings, effectiveNow, selectedBooking]);
 
-  const medicalPetRecord = useMemo(() => {
-    if (!selectedBooking?.petName) return null;
-    const registry = readExpertPetsRegistry();
-    return (
-      registry.find(
-        (p) =>
-          p.name.trim().toLowerCase() ===
-          (selectedBooking.petName || "").trim().toLowerCase()
-      ) ?? null
-    );
-  }, [selectedBooking]);
+  const medicalWeightKg = selectedBooking?.medicalWeightKg ?? null;
 
   if (!selectedBooking) {
     return (
@@ -186,6 +215,7 @@ export function BookingDetailDrawer({
 
   const isPa1Applied = booking.emergencyResolution === "pa1_reassigned";
   const totalPrice = booking.price || booking.estimatedPrice || 350000;
+  const voucherDiscount = Number(booking.voucherDiscountAmount ?? 0);
   const preferredSurcharge = isPa1Applied
     ? 0
     : booking.preferredStaffSurcharge ||
@@ -199,10 +229,16 @@ export function BookingDetailDrawer({
   const baseServicePrice =
     isPa1Applied && typeof booking.pa1OriginalBasePrice === "number"
       ? booking.pa1OriginalBasePrice
-      : Math.max(
-          0,
-          totalPrice - preferredSurcharge - (booking.surcharge || 0)
-        );
+      : typeof booking.subtotalBeforeVoucher === "number" &&
+          booking.subtotalBeforeVoucher > 0
+        ? booking.subtotalBeforeVoucher
+        : Math.max(
+            0,
+            totalPrice +
+              voucherDiscount -
+              preferredSurcharge -
+              (booking.surcharge || 0)
+          );
 
   return (
     <Sheet
@@ -329,7 +365,9 @@ export function BookingDetailDrawer({
                   <User className="w-4 h-4 text-[#FF7F6B]" />
                   <span>{selectedBooking.fullName}</span>
                 </div>
-                <span className="font-mono text-zinc-500">{selectedBooking.phone}</span>
+                <span className="font-mono text-zinc-500">
+                  {selectedBooking.phone || "Chưa cập nhật SĐT"}
+                </span>
               </div>
 
               <div className="pt-2 border-t border-zinc-200/60 dark:border-border/60 space-y-2">
@@ -353,8 +391,8 @@ export function BookingDetailDrawer({
                   <div className="p-2 rounded-xl bg-white dark:bg-card border border-zinc-200/70 dark:border-border">
                     <span className="text-zinc-400 block">Cân y tế (BS khóa)</span>
                     <span className="font-bold text-emerald-600 dark:text-emerald-400">
-                      {medicalPetRecord?.weightKg
-                        ? `${medicalPetRecord.weightKg} kg 🔒`
+                      {medicalWeightKg
+                        ? `${medicalWeightKg} kg 🔒`
                         : "Chưa có hồ sơ BS"}
                     </span>
                   </div>
@@ -454,7 +492,7 @@ export function BookingDetailDrawer({
               <div className="flex justify-between">
                 <span className="text-zinc-400">Chuyên viên chính:</span>
                 <span className="font-bold text-[#6B1F2E] dark:text-[#FF7F6B]">
-                  {booking.staffName || booking.doctorName || "BS. Lê Huy Hoàng"}
+                  {booking.staffName || booking.doctorName || "BS. Nguyễn Văn Tuấn Anh"}
                 </span>
               </div>
               <div className="flex justify-between">
@@ -496,6 +534,17 @@ export function BookingDetailDrawer({
                   <span>Giảm bù Nghỉ đột xuất (PA1 -15%):</span>
                   <span className="font-bold">
                     -{pa1Discount15.toLocaleString("vi-VN")}₫
+                  </span>
+                </div>
+              )}
+              {voucherDiscount > 0 && (
+                <div className="flex justify-between text-emerald-600 dark:text-emerald-400">
+                  <span>
+                    Giảm giá Voucher
+                    {booking.voucherCode ? ` (${booking.voucherCode})` : ""}:
+                  </span>
+                  <span className="font-bold">
+                    -{voucherDiscount.toLocaleString("vi-VN")}₫
                   </span>
                 </div>
               )}
@@ -815,14 +864,49 @@ export function BookingDetailDrawer({
               </div>
             )}
 
-            {/* Timeline tiến trình trạng thái */}
+            {/* Thanh tiến trình 5 bước + Nhật ký biến động lịch hẹn */}
             <div className="p-4 rounded-2xl bg-zinc-50 dark:bg-muted/50 border border-zinc-100 dark:border-border space-y-4">
-              <div className="font-bold text-zinc-900 dark:text-foreground inline-flex items-center gap-1.5">
-                <Clock className="w-4 h-4 text-[#FF7F6B]" />
-                <span>Tiến Trình &amp; Biến Động Lịch Hẹn</span>
-              </div>
-
               {(() => {
+                const PROGRESS_STAGES = [
+                  { id: "created", label: "Khởi tạo" },
+                  { id: "confirmed", label: "Xác nhận" },
+                  { id: "checked_in", label: "Check-in" },
+                  { id: "in_progress", label: "Đang làm" },
+                  { id: "completed", label: "Hoàn thành" },
+                ] as const;
+
+                const isTerminalAbnormal =
+                  displayStatus === "Đã hủy" ||
+                  displayStatus === "Không đến" ||
+                  displayStatus === "Hết hạn giữ chỗ";
+
+                const activeStageIdx =
+                  displayStatus === "Hoàn thành"
+                    ? 4
+                    : displayStatus === "Đang làm"
+                      ? 3
+                      : displayStatus === "Đã đến"
+                        ? 2
+                        : displayStatus === "Đã xác nhận" ||
+                            displayStatus === "Cần điều phối"
+                          ? 1
+                          : displayStatus === "Giữ chỗ"
+                            ? 0
+                            : selectedBooking.startedAt
+                              ? 3
+                              : selectedBooking.checkedInAt
+                                ? 2
+                                : displayStatus === "Hết hạn giữ chỗ"
+                                  ? 0
+                                  : 1;
+
+                const progressPercent =
+                  displayStatus === "Hoàn thành"
+                    ? 100
+                    : isTerminalAbnormal
+                      ? Math.round((activeStageIdx / 4) * 100)
+                      : Math.round(((activeStageIdx + 0.5) / 5) * 100);
+
                 type TimelineStep = {
                   key: string;
                   title: string;
@@ -832,6 +916,11 @@ export function BookingDetailDrawer({
                   tone: "emerald" | "sky" | "amber" | "rose" | "pending";
                   icon: React.ReactNode;
                 };
+
+                const staffDisplayName =
+                  selectedBooking.staffName ||
+                  selectedBooking.doctorName ||
+                  "Chuyên viên Animora";
 
                 const steps: TimelineStep[] = [
                   {
@@ -845,6 +934,111 @@ export function BookingDetailDrawer({
                     icon: <Calendar className="w-3.5 h-3.5" />,
                   },
                 ];
+
+                if (displayStatus === "Giữ chỗ") {
+                  steps.push({
+                    key: "holding",
+                    title: "Đang giữ chỗ chờ thanh toán Online",
+                    time: selectedBooking.holdExpiresAt
+                      ? `Hạn ${formatDateTimeDdMmYyyy(selectedBooking.holdExpiresAt)}`
+                      : undefined,
+                    subtitle:
+                      holdCountdown?.isHold && !holdCountdown.isExpired
+                        ? `Còn lại ${holdCountdown.formattedMmSs} để hoàn tất thanh toán PayOS / Chuyển khoản`
+                        : "Chờ khách hoàn tất thanh toán để xác nhận chính thức",
+                    tone: "amber",
+                    icon: <Timer className="w-3.5 h-3.5" />,
+                  });
+                }
+
+                const reachedConfirmed =
+                  displayStatus === "Đã xác nhận" ||
+                  displayStatus === "Cần điều phối" ||
+                  displayStatus === "Đã đến" ||
+                  displayStatus === "Đang làm" ||
+                  displayStatus === "Hoàn thành" ||
+                  Boolean(selectedBooking.checkedInAt) ||
+                  Boolean(selectedBooking.startedAt) ||
+                  (isTerminalAbnormal &&
+                    displayStatus !== "Hết hạn giữ chỗ" &&
+                    (selectedBooking.paymentStatus === "paid" ||
+                      selectedBooking.paymentTiming === "postpaid"));
+
+                if (reachedConfirmed) {
+                  steps.push({
+                    key: "confirmed",
+                    title: "Đã xác nhận lịch hẹn",
+                    subtitle: `Phụ trách: ${staffDisplayName} · ${paymentMeta.badgeLabel}`,
+                    tone: "emerald",
+                    icon: <CheckCircle2 className="w-3.5 h-3.5" />,
+                  });
+                }
+
+                if (displayStatus === "Cần điều phối") {
+                  steps.push({
+                    key: "needs-reassign",
+                    title: "Cần điều phối nghỉ đột xuất",
+                    time: selectedBooking.emergencyDeadlineAt
+                      ? `Hạn phản hồi ${formatDateTimeDdMmYyyy(selectedBooking.emergencyDeadlineAt)}`
+                      : undefined,
+                    subtitle: `Chuyên viên ${staffDisplayName} báo nghỉ đột xuất · Đang chờ Quản lý xử lý PA1 / PA2 hoặc hoàn 100%`,
+                    tone: "rose",
+                    icon: <AlertTriangle className="w-3.5 h-3.5" />,
+                  });
+                } else if (selectedBooking.emergencyResolution) {
+                  const resLabel =
+                    selectedBooking.emergencyResolution === "pa1_reassigned"
+                      ? "Đã điều phối đổi chuyên viên thay thế (PA1 -15%)"
+                      : selectedBooking.emergencyResolution === "pa2_rescheduled"
+                        ? `Đã dời lịch & tặng Voucher đền bù (PA2${
+                            selectedBooking.voucherCodeIssued
+                              ? ` · ${selectedBooking.voucherCodeIssued}`
+                              : ""
+                          })`
+                        : "Đã hủy miễn phí & hoàn tiền 100% do nghỉ đột xuất";
+                  steps.push({
+                    key: "emergency-resolved",
+                    title: resLabel,
+                    subtitle: `Chuyên viên hiện tại: ${staffDisplayName}`,
+                    tone: "amber",
+                    icon: <RefreshCw className="w-3.5 h-3.5" />,
+                  });
+                }
+
+                if (
+                  selectedBooking.counterWeighedAt ||
+                  (selectedBooking.actualWeightKg &&
+                    !selectedBooking.weightPriceAdjustments?.length)
+                ) {
+                  const delta = Number(selectedBooking.weightAdjustmentDelta ?? 0);
+                  steps.push({
+                    key: "counter-weight",
+                    title: "Cân thực tế tại quầy Lễ tân",
+                    time: selectedBooking.counterWeighedAt
+                      ? formatDateTimeDdMmYyyy(selectedBooking.counterWeighedAt)
+                      : undefined,
+                    subtitle: `Cân thực tế: ${selectedBooking.actualWeightKg} kg${
+                      delta !== 0
+                        ? ` · Chênh lệch giá ${delta > 0 ? "+" : ""}${delta.toLocaleString("vi-VN")}₫`
+                        : " · Không phát sinh chênh lệch giá"
+                    }`,
+                    tone: "amber",
+                    icon: <Scale className="w-3.5 h-3.5" />,
+                  });
+                }
+
+                if ((selectedBooking.delayed30mCount ?? 0) > 0) {
+                  steps.push({
+                    key: "delayed-30m",
+                    title: "Dời trễ 30 phút tại quầy Lễ tân",
+                    time: selectedBooking.delayed30mAt
+                      ? formatDateTimeDdMmYyyy(selectedBooking.delayed30mAt)
+                      : undefined,
+                    subtitle: `Giờ hẹn mới: ${selectedBooking.timeSlot || selectedBooking.startTime || ""}`,
+                    tone: "amber",
+                    icon: <CalendarClock className="w-3.5 h-3.5" />,
+                  });
+                }
 
                 selectedBooking.serviceChanges?.forEach((change, idx) => {
                   steps.push({
@@ -895,6 +1089,7 @@ export function BookingDetailDrawer({
                   });
                 });
 
+                const hasCareLog = Boolean(selectedBooking.careProgressLog?.length);
                 selectedBooking.careProgressLog?.forEach((log, idx) => {
                   const mapLabel: Record<string, string> = {
                     checked_in: "Đã Check-in tại quầy Lễ tân",
@@ -912,13 +1107,65 @@ export function BookingDetailDrawer({
                   });
                 });
 
+                if (
+                  !hasCareLog &&
+                  (selectedBooking.checkedInAt ||
+                    displayStatus === "Đã đến" ||
+                    displayStatus === "Đang làm" ||
+                    displayStatus === "Hoàn thành")
+                ) {
+                  steps.push({
+                    key: "sql-checked-in",
+                    title: "Đã Check-in tại quầy Lễ tân",
+                    time: selectedBooking.checkedInAt
+                      ? formatDateTimeDdMmYyyy(selectedBooking.checkedInAt)
+                      : undefined,
+                    subtitle: `Tiếp nhận bé ${selectedBooking.petName} vào hàng đợi phục vụ`,
+                    tone: "sky",
+                    icon: <CheckCircle2 className="w-3.5 h-3.5" />,
+                  });
+                }
+
+                if (
+                  !hasCareLog &&
+                  (selectedBooking.startedAt ||
+                    displayStatus === "Đang làm" ||
+                    displayStatus === "Hoàn thành")
+                ) {
+                  steps.push({
+                    key: "sql-in-progress",
+                    title: "Đang thực hiện dịch vụ",
+                    time: selectedBooking.startedAt
+                      ? formatDateTimeDdMmYyyy(selectedBooking.startedAt)
+                      : undefined,
+                    subtitle: `${selectedBooking.service} · ${staffDisplayName}`,
+                    tone: "sky",
+                    icon: <Sparkles className="w-3.5 h-3.5" />,
+                  });
+                }
+
+                if (selectedBooking.noShowRevertedAt) {
+                  steps.push({
+                    key: "noshow-reverted",
+                    title: "Lễ tân đã hoàn tác đánh dấu Không đến",
+                    time: formatDateTimeDdMmYyyy(selectedBooking.noShowRevertedAt),
+                    subtitle: selectedBooking.noShowRevertReason,
+                    tone: "amber",
+                    icon: <RefreshCw className="w-3.5 h-3.5" />,
+                  });
+                }
+
                 if (displayStatus === "Hoàn thành") {
                   steps.push({
                     key: "done",
                     title: "Hoàn thành & Bàn giao thú cưng",
-                    time: selectedBooking.completedAt
-                      ? formatDateTimeDdMmYyyy(selectedBooking.completedAt)
-                      : undefined,
+                    time:
+                      selectedBooking.completedAt || selectedBooking.updatedAt
+                        ? formatDateTimeDdMmYyyy(
+                            selectedBooking.completedAt || selectedBooking.updatedAt
+                          )
+                        : undefined,
+                    subtitle: `Đã hoàn tất dịch vụ ${selectedBooking.service}`,
                     tone: "emerald",
                     icon: <CheckCircle2 className="w-3.5 h-3.5" />,
                   });
@@ -929,7 +1176,7 @@ export function BookingDetailDrawer({
                     time: selectedBooking.cancelledAt
                       ? formatDateTimeDdMmYyyy(selectedBooking.cancelledAt)
                       : undefined,
-                    subtitle: selectedBooking.cancelReason,
+                    subtitle: selectedBooking.cancelReason || "Lịch hẹn đã được hủy",
                     tone: "rose",
                     icon: <XCircle className="w-3.5 h-3.5" />,
                   });
@@ -948,10 +1195,50 @@ export function BookingDetailDrawer({
                   steps.push({
                     key: "expired",
                     title: "Hết hạn giữ chỗ 10 phút",
-                    subtitle: "Slot đã tự động nhả, không tính violation.",
+                    time: selectedBooking.holdExpiresAt
+                      ? formatDateTimeDdMmYyyy(selectedBooking.holdExpiresAt)
+                      : undefined,
+                    subtitle: "Slot đã tự động nhả, không tính vi phạm.",
                     tone: "rose",
                     icon: <Timer className="w-3.5 h-3.5" />,
                   });
+                } else {
+                  // Hiển thị rõ bước tiếp theo dự kiến cho các lịch đang chạy
+                  const nextStepMap: Record<
+                    string,
+                    { title: string; subtitle: string }
+                  > = {
+                    "Giữ chỗ": {
+                      title: "Bước tiếp theo: Xác nhận lịch hẹn",
+                      subtitle: "Tự động chuyển Đã xác nhận ngay sau khi thanh toán thành công",
+                    },
+                    "Đã xác nhận": {
+                      title: "Bước tiếp theo: Check-in tại quầy Lễ tân",
+                      subtitle: `Khách đưa bé ${selectedBooking.petName} đến trước giờ hẹn ${selectedBooking.timeSlot || ""}`,
+                    },
+                    "Cần điều phối": {
+                      title: "Bước tiếp theo: Chốt phương án điều phối",
+                      subtitle: "Quản lý chọn PA1 đổi chuyên viên, PA2 dời lịch + Voucher 15% hoặc hủy hoàn 100%",
+                    },
+                    "Đã đến": {
+                      title: "Bước tiếp theo: Bắt đầu thực hiện dịch vụ",
+                      subtitle: `${staffDisplayName} tiếp nhận bé ${selectedBooking.petName}`,
+                    },
+                    "Đang làm": {
+                      title: "Bước tiếp theo: Hoàn thành & Bàn giao",
+                      subtitle: "Cập nhật kết quả chăm sóc / bệnh án và bàn giao cho khách hàng",
+                    },
+                  };
+                  const upcoming = nextStepMap[displayStatus];
+                  if (upcoming) {
+                    steps.push({
+                      key: "upcoming-next",
+                      title: upcoming.title,
+                      subtitle: upcoming.subtitle,
+                      tone: "pending",
+                      icon: <Clock className="w-3.5 h-3.5" />,
+                    });
+                  }
                 }
 
                 const toneClasses: Record<
@@ -979,60 +1266,165 @@ export function BookingDetailDrawer({
                     title: "text-rose-600 dark:text-rose-400",
                   },
                   pending: {
-                    dot: "bg-zinc-100 dark:bg-muted text-zinc-400 border-dashed border-zinc-300",
+                    dot: "bg-zinc-100 dark:bg-muted text-zinc-400 border-dashed border-zinc-300 dark:border-zinc-600",
                     line: "bg-zinc-200 dark:bg-border",
-                    title: "text-zinc-400",
+                    title: "text-zinc-500 dark:text-muted-foreground",
                   },
                 };
 
                 return (
-                  <ol className="space-y-0">
-                    {steps.map((step, index) => {
-                      const isLast = index === steps.length - 1;
-                      const style = toneClasses[step.tone];
-                      return (
-                        <li
-                          key={step.key}
-                          className="relative flex items-stretch gap-3"
-                        >
-                          <div className="flex flex-col items-center shrink-0">
-                            <span
-                              className={`w-7 h-7 rounded-full border flex items-center justify-center shrink-0 ${style.dot}`}
+                  <>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="font-bold text-zinc-900 dark:text-foreground inline-flex items-center gap-1.5">
+                        <Clock className="w-4 h-4 text-[#FF7F6B]" />
+                        <span>Tiến Trình &amp; Biến Động Lịch Hẹn</span>
+                      </div>
+                      <span
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                          isTerminalAbnormal
+                            ? "bg-rose-500/12 text-rose-600 dark:text-rose-400"
+                            : displayStatus === "Hoàn thành"
+                              ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-400"
+                              : displayStatus === "Giữ chỗ"
+                                ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                                : "bg-sky-500/12 text-sky-700 dark:text-sky-300"
+                        }`}
+                      >
+                        {displayStatus === "Hoàn thành"
+                          ? "Hoàn tất 5/5"
+                          : isTerminalAbnormal
+                            ? displayStatus
+                            : `Bước ${activeStageIdx + 1}/5 · ${displayStatus}`}
+                      </span>
+                    </div>
+
+                    {/* Thanh tiến trình ngang 5 bước */}
+                    <div className="p-3 rounded-xl bg-white dark:bg-card border border-zinc-200/70 dark:border-border/80 space-y-2.5">
+                      <div className="h-1.5 w-full rounded-full bg-zinc-100 dark:bg-muted overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all duration-300 ${
+                            isTerminalAbnormal
+                              ? "bg-rose-500"
+                              : displayStatus === "Giữ chỗ"
+                                ? "bg-amber-500"
+                                : displayStatus === "Hoàn thành"
+                                  ? "bg-emerald-500"
+                                  : "bg-[#6B1F2E] dark:bg-[#FF7F6B]"
+                          }`}
+                          style={{ width: `${Math.max(10, progressPercent)}%` }}
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-5 gap-1">
+                        {PROGRESS_STAGES.map((stage, idx) => {
+                          const isDone =
+                            displayStatus === "Hoàn thành" ||
+                            idx < activeStageIdx ||
+                            (idx === activeStageIdx &&
+                              !isTerminalAbnormal &&
+                              displayStatus !== "Giữ chỗ" &&
+                              displayStatus !== "Cần điều phối");
+                          const isCurrent =
+                            !isTerminalAbnormal &&
+                            displayStatus !== "Hoàn thành" &&
+                            ((displayStatus === "Giữ chỗ" && idx === 0) ||
+                              (displayStatus === "Cần điều phối" && idx === 1) ||
+                              (displayStatus !== "Giữ chỗ" &&
+                                displayStatus !== "Cần điều phối" &&
+                                idx === activeStageIdx));
+                          const isStoppedHere =
+                            isTerminalAbnormal && idx === activeStageIdx;
+
+                          return (
+                            <div
+                              key={stage.id}
+                              className="flex flex-col items-center text-center gap-1"
                             >
-                              {step.icon}
-                            </span>
-                            {!isLast && (
                               <span
-                                className={`w-0.5 flex-1 min-h-5 ${style.line}`}
-                              />
-                            )}
-                          </div>
-                          <div
-                            className={`flex-1 min-w-0 pt-0.5 ${
-                              isLast ? "pb-0" : "pb-4"
-                            }`}
-                          >
-                            <div className="flex flex-wrap items-baseline justify-between gap-2">
-                              <span className={`font-bold text-xs ${style.title}`}>
-                                {step.title}
+                                className={`w-5 h-5 rounded-full text-[10px] font-extrabold inline-flex items-center justify-center border transition-colors ${
+                                  isStoppedHere
+                                    ? "bg-rose-500 text-white border-rose-500"
+                                    : isCurrent &&
+                                        (displayStatus === "Giữ chỗ" ||
+                                          displayStatus === "Cần điều phối")
+                                      ? displayStatus === "Cần điều phối"
+                                        ? "bg-rose-500 text-white border-rose-500"
+                                        : "bg-amber-500 text-white border-amber-500"
+                                      : isDone
+                                        ? "bg-emerald-500 text-white border-emerald-500"
+                                        : "bg-zinc-100 dark:bg-muted text-zinc-400 border-zinc-200 dark:border-border"
+                                }`}
+                              >
+                                {isStoppedHere ? "!" : isDone ? "✓" : idx + 1}
                               </span>
-                              {step.time && (
-                                <span className="font-mono text-[10px] text-zinc-400 shrink-0">
-                                  {step.time}
-                                </span>
+                              <span
+                                className={`text-[10px] leading-tight font-semibold ${
+                                  isStoppedHere
+                                    ? "text-rose-600 dark:text-rose-400"
+                                    : isCurrent
+                                      ? "text-zinc-900 dark:text-foreground font-bold"
+                                      : isDone
+                                        ? "text-emerald-700 dark:text-emerald-400"
+                                        : "text-zinc-400"
+                                }`}
+                              >
+                                {stage.label}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Timeline chi tiết từng mốc */}
+                    <ol className="space-y-0 pt-1">
+                      {steps.map((step, index) => {
+                        const isLast = index === steps.length - 1;
+                        const style = toneClasses[step.tone];
+                        return (
+                          <li
+                            key={step.key}
+                            className="relative flex items-stretch gap-3"
+                          >
+                            <div className="flex flex-col items-center shrink-0">
+                              <span
+                                className={`w-7 h-7 rounded-full border flex items-center justify-center shrink-0 ${style.dot}`}
+                              >
+                                {step.icon}
+                              </span>
+                              {!isLast && (
+                                <span
+                                  className={`w-0.5 flex-1 min-h-5 ${style.line}`}
+                                />
                               )}
                             </div>
-                            {step.subtitle && (
-                              <p className="text-[11px] text-zinc-500 dark:text-muted-foreground mt-0.5">
-                                {step.subtitle}
-                              </p>
-                            )}
-                            {step.detail}
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ol>
+                            <div
+                              className={`flex-1 min-w-0 pt-0.5 ${
+                                isLast ? "pb-0" : "pb-4"
+                              }`}
+                            >
+                              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                                <span className={`font-bold text-xs ${style.title}`}>
+                                  {step.title}
+                                </span>
+                                {step.time && (
+                                  <span className="font-mono text-[10px] text-zinc-400 shrink-0">
+                                    {step.time}
+                                  </span>
+                                )}
+                              </div>
+                              {step.subtitle && (
+                                <p className="text-[11px] text-zinc-500 dark:text-muted-foreground mt-0.5">
+                                  {step.subtitle}
+                                </p>
+                              )}
+                              {step.detail}
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ol>
+                  </>
                 );
               })()}
             </div>
@@ -1040,11 +1432,7 @@ export function BookingDetailDrawer({
         </ScrollArea>
 
         {/* Footer tuân thủ ranh giới RBAC v1.5 (LT độc quyền quầy, QL giám sát & điều phối đột xuất) */}
-        <div className="px-6 py-4 border-t border-border shrink-0 flex items-center justify-between gap-3 text-xs">
-          <span className="text-[11px] text-muted-foreground">
-            Phân quyền vận hành: Check-in, Dời 30p, Cân quầy &amp; Thu tiền thuộc{" "}
-            <strong>Lễ tân (/receptionist)</strong>.
-          </span>
+        <div className="px-6 py-4 border-t border-border shrink-0 flex items-center justify-end gap-3 text-xs">
           <button
             type="button"
             onClick={onClose}

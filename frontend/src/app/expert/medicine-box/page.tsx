@@ -1,8 +1,7 @@
 "use client";
 
-import React, { Suspense, useCallback, useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "next/navigation";
-import { BriefcaseMedical, Plus, Stethoscope, X } from "lucide-react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { AlertCircle, BriefcaseMedical, Loader2, Plus, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { useExpert } from "@/components/expert/ExpertProvider";
 import { VetRouteGuard } from "@/components/expert/VetOnly";
@@ -16,36 +15,133 @@ import { MedicineRequestHistoryCard } from "@/components/expert/medicine-box/Med
 import { MedicineUsageLedgerCard } from "@/components/expert/medicine-box/MedicineUsageLedgerCard";
 import { MedicineUsageModal } from "@/components/expert/medicine-box/MedicineUsageModal";
 import { MedicineRequestModal } from "@/components/expert/medicine-box/MedicineRequestModal";
+import {
+  cancelDoctorProposalApi,
+  consumeClinicalSuppliesApi,
+  createDoctorProposalApi,
+  fetchDoctorProposalsApi,
+  fetchDoctorWarehouseMedicinesApi,
+  fetchDoctorWarehouseUsageLogsApi,
+  type DoctorWarehouseMedicineRow,
+  type DoctorWarehouseUsageLogRow,
+  type WarehouseProposalRow,
+} from "@/services/animora/clinicApi";
 import type {
-  ExpertAppointment,
   MedicineBoxCategory,
   MedicineBoxItem,
   MedicineBoxLogEntry,
   MedicineBoxRequest,
   MedicineBoxRequestType,
+  PetSpeciesCode,
 } from "@/types/expert.type";
-import {
-  MEDICINE_BOX_SYNC_EVENT,
-  cancelMedicineBoxRequest,
-  readMedicineBoxItems,
-  readMedicineBoxLogs,
-  readMedicineBoxRequests,
-  recordDoctorMedicineUsage,
-  reportOutOfStockToManager,
-  submitMedicineBoxRequest,
-} from "@/utils/medicineBoxSync";
-import { STOCK_LEDGER_SYNC_EVENT } from "@/utils/stockLedger";
-import { ORDERS_SYNC_EVENT } from "@/utils/orderSync";
 
-function ExpertMedicineBoxContent() {
+const VALID_SPECIES = new Set<PetSpeciesCode>(["dog", "cat", "rabbit", "hamster"]);
+
+function parseSpeciesHint(raw?: string | null): PetSpeciesCode[] {
+  if (!raw) return ["dog", "cat"];
+  const list = raw
+    .split(/[,;|/\s]+/)
+    .map((s) => s.trim().toLowerCase())
+    .filter((s): s is PetSpeciesCode => VALID_SPECIES.has(s as PetSpeciesCode));
+  return list.length > 0 ? list : ["dog", "cat"];
+}
+
+function mapMedicineRowToItem(row: DoctorWarehouseMedicineRow): MedicineBoxItem {
+  const isVaccine = String(row.product_type || "").toUpperCase() === "VACCINE";
+  const stock = Number(row.stock_quantity ?? 0);
+  const minThreshold = Number(row.min_stock_threshold ?? 5);
+  return {
+    id: row.sku || row.product_code || `PROD-${row.product_id}`,
+    shopProductId: String(row.product_id),
+    itemType: isVaccine ? "vaccine" : "medicine",
+    name: row.product_name,
+    activeIngredient:
+      row.brand?.trim() ||
+      (row.description ? row.description.slice(0, 65) : "") ||
+      (isVaccine ? "Vắc-xin phòng bệnh thú y" : "Thuốc thú y chuyên dụng"),
+    form: row.unit_name || "Đơn vị",
+    unit: row.unit_name || "đơn vị",
+    speciesHint: parseSpeciesHint(row.target_species_codes),
+    shelfStock: stock,
+    warehouseStock: stock,
+    usedByDoctorCount: Number(row.used_by_doctor_count ?? 0),
+    minShelfThreshold: minThreshold,
+    isHidden: Boolean(row.is_hidden),
+    lastUpdatedAt: new Date().toISOString(),
+  };
+}
+
+function mapProposalRowToRequest(
+  row: WarehouseProposalRow,
+  expertId: string,
+  expertName: string
+): MedicineBoxRequest {
+  const pType = String(row.proposal_type || "RESTOCK").toUpperCase();
+  const statusUpper = String(row.proposal_status || "PENDING").toUpperCase();
+  return {
+    id: String(row.proposal_id),
+    expertId,
+    expertName,
+    type: pType === "DISCONTINUE" ? "discontinue" : "add",
+    shopProductId: row.product_id ? String(row.product_id) : undefined,
+    medicineName:
+      row.product_name || row.proposed_product_name || `Đề xuất #${row.proposal_code}`,
+    unit: row.unit_name || "đơn vị",
+    quantity: Number(row.proposed_quantity ?? 0),
+    isNewMedicineProposal: pType === "NEW_DRUG",
+    discontinueAction: pType === "DISCONTINUE" ? "hide" : undefined,
+    reason: row.reason,
+    status:
+      statusUpper === "APPROVED"
+        ? "approved"
+        : statusUpper === "REJECTED"
+          ? "rejected"
+          : "pending",
+    createdAt: row.created_at,
+    reviewedAt: row.reviewed_at || undefined,
+    adminNote: row.review_note || undefined,
+    linkedPoCode: row.linked_po_code || undefined,
+  };
+}
+
+function mapUsageLogRowToEntry(
+  row: DoctorWarehouseUsageLogRow,
+  expertId: string,
+  expertName: string
+): MedicineBoxLogEntry {
+  const isImport = String(row.movement_type || "").toUpperCase() === "IMPORT";
+  return {
+    id: String(row.movement_id),
+    expertId: isImport ? "warehouse" : expertId,
+    expertName: row.actor_name || expertName,
+    shopProductId: String(row.product_id),
+    medicineName: row.product_name,
+    unit: row.unit_name || "đơn vị",
+    action: isImport ? "po_allocation" : "usage",
+    quantityDelta: Number(row.quantity_delta ?? 0),
+    beforeShelfStock: Number(row.stock_before ?? 0),
+    afterShelfStock: Number(row.stock_after ?? 0),
+    actorLabel: row.actor_name || (isImport ? "Kho chung Animora" : expertName),
+    referenceCode:
+      row.appointment_code ||
+      (row.reference_id
+        ? `${row.reference_type || "REF"}#${row.reference_id}`
+        : undefined),
+    note: row.reason || undefined,
+    createdAt: row.created_at,
+  };
+}
+
+export default function ExpertMedicineBoxPage() {
   const { profile, store, allPets } = useExpert();
-  const searchParams = useSearchParams();
-  const queryApptCode = searchParams.get("appointmentCode")?.trim() || "";
-  const [contextApptCode, setContextApptCode] = useState<string>(queryApptCode);
 
   const [items, setItems] = useState<MedicineBoxItem[]>([]);
   const [requests, setRequests] = useState<MedicineBoxRequest[]>([]);
   const [logs, setLogs] = useState<MedicineBoxLogEntry[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>("all");
   const [warehouseFilter, setWarehouseFilter] =
@@ -70,43 +166,54 @@ function ExpertMedicineBoxContent() {
   const [usageRefCode, setUsageRefCode] = useState("");
   const [usageNote, setUsageNote] = useState("");
 
-  const syncData = useCallback(() => {
-    const nextItems = readMedicineBoxItems(profile.id);
-    const nextReqs = readMedicineBoxRequests().filter(
-      (r) => r.expertId === profile.id
-    );
-    // Đọc sổ cái hợp nhất SSOT (stock_movements + log quản trị) để BS đối chiếu cả xuất dùng lẫn biến động kho chung
-    const nextLogs = readMedicineBoxLogs();
-    setItems(nextItems);
-    setRequests(nextReqs);
-    setLogs(nextLogs);
-    if (!selectedProductId && nextItems.length > 0) {
-      setSelectedProductId(nextItems[0].shopProductId);
+  const loadWarehouseData = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [medRows, proposalRows, logRows] = await Promise.all([
+        fetchDoctorWarehouseMedicinesApi(),
+        fetchDoctorProposalsApi(),
+        fetchDoctorWarehouseUsageLogsApi(80),
+      ]);
+
+      const mappedItems = medRows.map(mapMedicineRowToItem);
+      const mappedRequests = proposalRows.map((r) =>
+        mapProposalRowToRequest(r, profile.id, profile.fullName)
+      );
+      const mappedLogs = logRows.map((l) =>
+        mapUsageLogRowToEntry(l, profile.id, profile.fullName)
+      );
+
+      setItems(mappedItems);
+      setRequests(mappedRequests);
+      setLogs(mappedLogs);
+      setSelectedProductId((prev) =>
+        prev || (mappedItems.length > 0 ? mappedItems[0].shopProductId : "")
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Không thể tải dữ liệu kho thuốc chung từ máy chủ SQL."
+      );
+    } finally {
+      setLoading(false);
     }
-  }, [profile.id, selectedProductId]);
+  }, [profile.id, profile.fullName]);
 
   useEffect(() => {
-    const id = window.setTimeout(syncData, 0);
-    window.addEventListener(MEDICINE_BOX_SYNC_EVENT, syncData);
-    window.addEventListener(STOCK_LEDGER_SYNC_EVENT, syncData);
-    window.addEventListener(ORDERS_SYNC_EVENT, syncData);
-    window.addEventListener("storage", syncData);
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) void loadWarehouseData();
+    });
     return () => {
-      window.clearTimeout(id);
-      window.removeEventListener(MEDICINE_BOX_SYNC_EVENT, syncData);
-      window.removeEventListener(STOCK_LEDGER_SYNC_EVENT, syncData);
-      window.removeEventListener(ORDERS_SYNC_EVENT, syncData);
-      window.removeEventListener("storage", syncData);
+      cancelled = true;
     };
-  }, [syncData]);
+  }, [loadWarehouseData]);
 
   const stats = useMemo(() => {
-    const activeItems = items.filter((i) => !i.isHidden);
-    const inStockTypes = activeItems.filter((i) => i.warehouseStock > 0).length;
-    const totalWarehouseUnits = activeItems.reduce(
-      (s, i) => s + i.warehouseStock,
-      0
-    );
+    const inStockTypes = items.filter((i) => i.warehouseStock > 0).length;
+    const totalWarehouseUnits = items.reduce((s, i) => s + i.warehouseStock, 0);
     const totalUsedByMe = items.reduce(
       (s, i) => s + (i.usedByDoctorCount ?? 0),
       0
@@ -114,11 +221,11 @@ function ExpertMedicineBoxContent() {
     const usedTypesByMe = items.filter(
       (i) => (i.usedByDoctorCount ?? 0) > 0
     ).length;
-    const lowWarehouseCount = activeItems.filter(
-      (i) => i.warehouseStock < i.minShelfThreshold
+    const lowWarehouseCount = items.filter(
+      (i) => !i.isHidden && i.warehouseStock < i.minShelfThreshold
     ).length;
-    const safeWarehouseCount = activeItems.filter(
-      (i) => i.warehouseStock >= i.minShelfThreshold
+    const safeWarehouseCount = items.filter(
+      (i) => !i.isHidden && i.warehouseStock >= i.minShelfThreshold
     ).length;
     const pendingRequestsCount = requests.filter(
       (r) => r.status === "pending"
@@ -127,7 +234,7 @@ function ExpertMedicineBoxContent() {
     const vaccineCount = items.filter((i) => i.itemType === "vaccine").length;
     return {
       inStockTypes,
-      totalTypes: activeItems.length,
+      totalTypes: items.length,
       totalWarehouseUnits,
       totalUsedByMe,
       usedTypesByMe,
@@ -172,36 +279,19 @@ function ExpertMedicineBoxContent() {
     [items, selectedProductId]
   );
 
-  const activeDoctorAppointments = useMemo(() => {
-    const rank = (a: ExpertAppointment) => {
-      if (a.status === "in_progress") return 0;
-      if (a.status === "upcoming" && a.checkedInAt) return 1;
-      if (a.status === "completed") return 2;
-      return 3;
-    };
-    return store.appointments
-      .filter(
+  const activeDoctorAppointments = useMemo(
+    () =>
+      store.appointments.filter(
         (a) =>
           a.status === "in_progress" ||
-          a.status === "completed" ||
-          a.status === "upcoming"
-      )
-      .sort((a, b) => {
-        const diff = rank(a) - rank(b);
-        return diff !== 0 ? diff : b.startAt.localeCompare(a.startAt);
-      });
-  }, [store.appointments]);
-
-  const cancelledAppointmentCodes = useMemo(
-    () =>
-      store.appointments
-        .filter((a) => a.status === "cancelled")
-        .map((a) => a.code.trim().toUpperCase()),
+          a.status === "upcoming" ||
+          a.status === "completed"
+      ),
     [store.appointments]
   );
 
   const openRequestModal = (
-    type: MedicineBoxRequestType,
+    type: "add" | "discontinue",
     item?: MedicineBoxItem,
     proposeNew = false
   ) => {
@@ -218,130 +308,189 @@ function ExpertMedicineBoxContent() {
     setModalOpen(true);
   };
 
-  const handleSwitchReqType = (nextType: MedicineBoxRequestType) => {
+  const handleSwitchReqType = (nextType: "add" | "discontinue") => {
     setReqType(nextType);
     setIsNewProposal(false);
     setQuantity(nextType === "add" ? 10 : 1);
   };
 
-  const handleSubmitRequest = (e: React.FormEvent) => {
+  const handleSubmitRequest = async (e: React.FormEvent) => {
     e.preventDefault();
-    const targetItem = !isNewProposal ? selectedItem : undefined;
-    const finalQty = reqType === "discontinue" ? 0 : Math.trunc(quantity);
+    if (submitting) return;
 
-    const result = submitMedicineBoxRequest({
-      expertId: profile.id,
-      expertName: profile.fullName,
-      type: reqType,
-      itemType: isNewProposal ? customItemType : targetItem?.itemType,
-      medicineId: targetItem?.id,
-      shopProductId: targetItem?.shopProductId,
-      medicineName: isNewProposal ? customName : targetItem?.name || "",
-      activeIngredient: isNewProposal
-        ? customIngredient
-        : targetItem?.activeIngredient,
-      unit: isNewProposal ? customUnit : targetItem?.unit || "đơn vị",
-      quantity: finalQty,
-      isNewMedicineProposal: reqType === "add" && isNewProposal,
-      discontinueAction: reqType === "discontinue" ? "hide" : undefined,
-      reason,
-    });
-
-    if (!result.ok) {
-      toast.error(result.error || "Không thể gửi yêu cầu.");
+    const trimmedReason = reason.trim();
+    if (trimmedReason.length < 5) {
+      toast.error("Vui lòng nhập lý do gửi Quản lý tối thiểu 5 ký tự.");
       return;
     }
 
-    toast.success(
-      reqType === "add"
-        ? "Đã gửi yêu cầu bổ sung / đề xuất thuốc mới tới Quản lý duyệt!"
-        : reqType === "remove"
-        ? "Đã gửi đề xuất báo hỏng / hết hạn (xuất hủy) tới Quản lý duyệt!"
-        : "Đã gửi đề xuất ngừng kinh doanh thuốc khỏi Shop tới Quản lý!"
-    );
-    setModalOpen(false);
-    setCustomName("");
-    setCustomIngredient("");
-    setReason("");
-    syncData();
+    const targetItem = !isNewProposal ? selectedItem : undefined;
+    if (!isNewProposal && !targetItem) {
+      toast.error("Vui lòng chọn mặt hàng trong kho chung.");
+      return;
+    }
+    if (isNewProposal && reqType === "add" && customName.trim().length < 2) {
+      toast.error("Vui lòng nhập tên thuốc / vắc-xin mới đề xuất.");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      if (reqType === "discontinue") {
+        await createDoctorProposalApi({
+          proposalType: "DISCONTINUE",
+          productId: Number(targetItem!.shopProductId),
+          proposedQuantity: null,
+          reason: trimmedReason,
+        });
+        toast.success(
+          "Đã gửi đề xuất ngừng kinh doanh thuốc khỏi Shop tới Quản lý duyệt!"
+        );
+      } else if (isNewProposal) {
+        const displayName = customIngredient.trim()
+          ? `${customName.trim()} (${customIngredient.trim()})`
+          : customName.trim();
+        const typeTag = customItemType === "vaccine" ? "Vắc-xin" : "Thuốc";
+        await createDoctorProposalApi({
+          proposalType: "NEW_DRUG",
+          productId: null,
+          proposedProductName: displayName,
+          proposedQuantity: Math.max(1, Math.trunc(quantity)),
+          reason: `[${typeTag} · ĐVT: ${customUnit.trim() || "đơn vị"}] ${trimmedReason}`,
+        });
+        toast.success("Đã gửi đề xuất thuốc / vắc-xin mới tới Quản lý duyệt!");
+      } else {
+        await createDoctorProposalApi({
+          proposalType: "RESTOCK",
+          productId: Number(targetItem!.shopProductId),
+          proposedQuantity: Math.max(1, Math.trunc(quantity)),
+          reason: trimmedReason,
+        });
+        toast.success(
+          "Đã gửi yêu cầu bổ sung kho tới Quản lý — khi được duyệt sẽ tự động cộng vào Gợi ý nhập hàng!"
+        );
+      }
+
+      setModalOpen(false);
+      setCustomName("");
+      setCustomIngredient("");
+      setReason("");
+      await loadWarehouseData();
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Không thể gửi yêu cầu tới máy chủ."
+      );
+    } finally {
+      setSubmitting(false);
+    }
   };
 
-  const handleCancelRequest = (reqId: string) => {
-    const ok = cancelMedicineBoxRequest(reqId, profile.id);
-    if (ok) {
+  const handleCancelRequest = async (reqId: string) => {
+    try {
+      await cancelDoctorProposalApi(reqId);
       toast.success("Đã hủy yêu cầu đang chờ duyệt.");
-      syncData();
-    } else {
-      toast.error("Chỉ có thể hủy yêu cầu của chính bạn khi đang chờ duyệt.");
+      await loadWarehouseData();
+    } catch (err) {
+      toast.error(
+        err instanceof Error
+          ? err.message
+          : "Chỉ có thể hủy yêu cầu của chính bạn khi đang chờ duyệt."
+      );
     }
   };
 
   const handleOpenUsage = (item: MedicineBoxItem) => {
     setUsageTarget(item);
     setUsageQty(1);
-    setUsageRefCode(contextApptCode || activeDoctorAppointments[0]?.code || "");
+    setUsageRefCode(activeDoctorAppointments[0]?.code || "");
     setUsageNote("");
   };
 
-  const handleConfirmUsage = (e: React.FormEvent) => {
+  const handleConfirmUsage = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!usageTarget) return;
-    const cleanCode = usageRefCode.trim();
-    if (!cleanCode) {
+    if (!usageTarget || submitting) return;
+
+    const codeTrim = usageRefCode.trim();
+    if (!codeTrim) {
       toast.error(
-        "Vui lòng chọn hoặc nhập mã lịch hẹn / ca khám để lưu vào lịch sử kho chung!"
+        "Vui lòng chọn mã lịch hẹn / ca khám được phân công để ghi nhận xuất dùng!"
       );
       return;
     }
-    if (cancelledAppointmentCodes.includes(cleanCode.toUpperCase())) {
-      toast.error(
-        `Chặn xuất dùng: Mã ca khám ${cleanCode} đã ở trạng thái Đã hủy, không thể ghi xuất thuốc.`
-      );
-      return;
-    }
-    const res = recordDoctorMedicineUsage({
-      expertId: profile.id,
-      expertName: profile.fullName,
-      shopProductId: usageTarget.shopProductId,
-      quantity: Math.trunc(usageQty),
-      referenceCode: cleanCode,
-      note: usageNote,
-      preventDuplicateForReference: true,
-    });
-    if (!res.ok) {
-      toast.error(res.error || "Không thể ghi nhận xuất dùng thuốc.");
-      return;
-    }
-    toast.success(
-      `Đã xuất dùng ${Math.trunc(usageQty)} ${usageTarget.unit} ${usageTarget.name} cho ca ${usageRefCode.trim()}. Tồn kho chung còn ${res.afterWarehouseStock ?? res.afterShelfStock} ${usageTarget.unit}.`
+
+    const matchedAppt = store.appointments.find(
+      (a) =>
+        a.code.toLowerCase() === codeTrim.toLowerCase() || a.id === codeTrim
     );
-    setUsageTarget(null);
-    setUsageRefCode("");
-    setUsageNote("");
-    syncData();
+    if (!matchedAppt) {
+      toast.error(
+        "Không tìm thấy ca khám khớp với mã đã nhập trong lịch phân công của bạn. Hãy bấm chọn nhanh ca khám bên dưới!"
+      );
+      return;
+    }
+
+    const qty = Math.trunc(usageQty);
+    setSubmitting(true);
+    try {
+      await consumeClinicalSuppliesApi(matchedAppt.id, [
+        {
+          productId: Number(usageTarget.shopProductId),
+          quantity: qty,
+          note: usageNote.trim() || `Xuất dùng ca ${matchedAppt.code}`,
+        },
+      ]);
+      const nextStock = Math.max(0, usageTarget.warehouseStock - qty);
+      toast.success(
+        `Đã ghi nhận xuất dùng ${qty} ${usageTarget.unit} ${usageTarget.name} cho ca ${matchedAppt.code}. Tồn kho chung còn ${nextStock} ${usageTarget.unit}.`
+      );
+      setUsageTarget(null);
+      setUsageRefCode("");
+      setUsageNote("");
+      await loadWarehouseData();
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Không thể ghi nhận xuất dùng thuốc."
+      );
+    } finally {
+      setSubmitting(false);
+    }
   };
 
-  const handleReportOutOfStock = () => {
-    if (!usageTarget) return;
-    const res = reportOutOfStockToManager({
-      expertId: profile.id,
-      expertName: profile.fullName,
-      shopProductId: usageTarget.shopProductId,
-      requestedQty: Math.trunc(usageQty),
-      availableQty: usageTarget.warehouseStock,
-      referenceCode: usageRefCode.trim() || undefined,
-    });
-    if (!res.ok) {
-      toast.error(res.error || "Không thể gửi cảnh báo cho Quản lý.");
-      return;
-    }
-    toast.success(
-      `Đã chặn xuất âm & gửi cảnh báo thiếu thuốc "${usageTarget.name}" tới Quản lý nghiệp vụ ngay lập tức!`
+  const handleReportOutOfStock = async () => {
+    if (!usageTarget || submitting) return;
+    const requested = Math.max(1, Math.trunc(usageQty));
+    const suggestedTopUp = Math.max(
+      10,
+      requested - usageTarget.warehouseStock + usageTarget.minShelfThreshold
     );
-    setUsageTarget(null);
-    setUsageRefCode("");
-    setUsageNote("");
-    syncData();
+    const refPart = usageRefCode.trim()
+      ? ` phục vụ ca khám ${usageRefCode.trim()}`
+      : "";
+
+    setSubmitting(true);
+    try {
+      await createDoctorProposalApi({
+        proposalType: "RESTOCK",
+        productId: Number(usageTarget.shopProductId),
+        proposedQuantity: suggestedTopUp,
+        reason: `Cảnh báo thiếu thuốc tại phòng khám${refPart}: cần ${requested} ${usageTarget.unit}, tồn kho chung chỉ còn ${usageTarget.warehouseStock} ${usageTarget.unit}. Đề nghị Quản lý nhập bổ sung gấp.`,
+      });
+      toast.success(
+        `Đã chặn xuất âm & gửi đề xuất bổ sung gấp "${usageTarget.name}" tới Quản lý nghiệp vụ!`
+      );
+      setUsageTarget(null);
+      setUsageRefCode("");
+      setUsageNote("");
+      await loadWarehouseData();
+    } catch (err) {
+      toast.error(
+        err instanceof Error
+          ? err.message
+          : "Không thể gửi cảnh báo thiếu thuốc cho Quản lý."
+      );
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -356,18 +505,26 @@ function ExpertMedicineBoxContent() {
                 Kho Thuốc Chung &amp; Sổ Xuất Dùng ({profile.fullName})
               </h1>
               <span className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-[#6B1F2E]/10 text-[#6B1F2E] dark:bg-[#FF7F6B]/20 dark:text-[#FF7F6B]">
-                Kho chung v1.5 • Ghi mã bác sĩ &amp; lịch hẹn mỗi lần xuất dùng
+                Đồng bộ SQL trực tiếp • Kết nối Gợi ý nhập hàng
               </span>
             </div>
             <p className="text-xs text-zinc-500 mt-1">
               Mọi thuốc và vắc-xin nằm trong một kho chung duy nhất (bỏ kệ riêng
-              bác sĩ). Xem tồn thuốc (chỉ đọc), lọc &ldquo;Thuốc tôi đã
-              dùng&rdquo;, ghi nhận thuốc xuất dùng tại phòng khám (chặn xuất âm
-              &amp; báo Quản lý ngay khi thiếu tồn).
+              bác sĩ). Mỗi lượt xuất dùng và đề xuất bổ sung thuốc (RESTOCK) được
+              ghi trực tiếp vào SQL để tính Tốc độ tiêu thụ &amp; Gợi ý nhập hàng cho Quản lý.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => void loadWarehouseData()}
+              disabled={loading}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border border-zinc-200 dark:border-border bg-white dark:bg-card hover:bg-zinc-50 dark:hover:bg-muted text-zinc-700 dark:text-foreground cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
+              <span>Làm mới</span>
+            </button>
             <button
               type="button"
               onClick={() => openRequestModal("add", undefined, true)}
@@ -379,55 +536,54 @@ function ExpertMedicineBoxContent() {
           </div>
         </div>
 
-        <MedicineWarehouseStats doctorName={profile.fullName} stats={stats} />
-
-        {contextApptCode && (
-          <div className="p-3.5 rounded-2xl border border-[#6B1F2E]/25 dark:border-[#FF7F6B]/35 bg-[#FFF4E8]/80 dark:bg-[#4D1B2A]/40 flex items-center justify-between gap-3 text-xs">
-            <div className="flex items-center gap-2 text-[#6B1F2E] dark:text-[#FF7F6B] font-bold">
-              <Stethoscope className="w-4 h-4 shrink-0" />
-              <span>
-                Đang mở từ ca khám{" "}
-                <strong className="font-mono">{contextApptCode}</strong> — bấm{" "}
-                <strong>Xuất dùng</strong> ở bất kỳ thuốc/vắc-xin nào bên dưới sẽ
-                tự điền sẵn mã ca khám này.
-              </span>
+        {error && (
+          <div className="p-4 rounded-2xl border border-rose-500/30 bg-rose-500/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-rose-700 dark:text-rose-300">
+            <div className="flex items-center gap-2 font-semibold">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{error}</span>
             </div>
             <button
               type="button"
-              onClick={() => setContextApptCode("")}
-              className="p-1 rounded-lg text-zinc-500 hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer shrink-0"
-              title="Bỏ ghim mã ca khám"
+              onClick={() => void loadWarehouseData()}
+              className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold cursor-pointer self-start sm:self-auto"
             >
-              <X className="w-4 h-4" />
+              Thử lại
             </button>
           </div>
         )}
 
-        <MedicineWarehouseTable
-          items={items}
-          filteredItems={filteredItems}
-          search={search}
-          onChangeSearch={setSearch}
-          categoryFilter={categoryFilter}
-          onChangeCategoryFilter={setCategoryFilter}
-          warehouseFilter={warehouseFilter}
-          onChangeWarehouseFilter={setWarehouseFilter}
-          counts={stats}
-          onOpenUsage={handleOpenUsage}
-          onOpenRequest={(type, it) => openRequestModal(type, it)}
-        />
+        {loading && items.length === 0 ? (
+          <div className="p-12 rounded-3xl border border-zinc-200/80 dark:border-border bg-white/80 dark:bg-card/80 text-center text-xs text-zinc-500 flex items-center justify-center gap-2">
+            <Loader2 className="w-4 h-4 animate-spin text-[#6B1F2E]" />
+            <span>Đang đồng bộ danh mục kho thuốc chung từ SQL Server...</span>
+          </div>
+        ) : (
+          <>
+            <MedicineWarehouseStats doctorName={profile.fullName} stats={stats} />
 
-        <MedicineRequestHistoryCard
-          expertId={profile.id}
-          requests={requests}
-          onCancelRequest={handleCancelRequest}
-        />
+            <MedicineWarehouseTable
+              items={items}
+              filteredItems={filteredItems}
+              search={search}
+              onChangeSearch={setSearch}
+              categoryFilter={categoryFilter}
+              onChangeCategoryFilter={setCategoryFilter}
+              warehouseFilter={warehouseFilter}
+              onChangeWarehouseFilter={setWarehouseFilter}
+              counts={stats}
+              onOpenUsage={handleOpenUsage}
+              onOpenRequest={(type, it) => openRequestModal(type, it)}
+            />
 
-        <MedicineUsageLedgerCard
-          expertId={profile.id}
-          doctorName={profile.fullName}
-          logs={logs}
-        />
+            <MedicineRequestHistoryCard
+              expertId={profile.id}
+              requests={requests}
+              onCancelRequest={(id) => void handleCancelRequest(id)}
+            />
+
+            <MedicineUsageLedgerCard doctorName={profile.fullName} logs={logs} />
+          </>
+        )}
 
         <MedicineUsageModal
           usageTarget={usageTarget}
@@ -438,11 +594,10 @@ function ExpertMedicineBoxContent() {
           usageNote={usageNote}
           onChangeNote={setUsageNote}
           activeAppointments={activeDoctorAppointments}
-          cancelledAppointmentCodes={cancelledAppointmentCodes}
           allPets={allPets}
           onClose={() => setUsageTarget(null)}
-          onConfirm={handleConfirmUsage}
-          onReportOutOfStock={handleReportOutOfStock}
+          onConfirm={(e) => void handleConfirmUsage(e)}
+          onReportOutOfStock={() => void handleReportOutOfStock()}
         />
 
         <MedicineRequestModal
@@ -468,23 +623,9 @@ function ExpertMedicineBoxContent() {
           onChangeQuantity={setQuantity}
           reason={reason}
           onChangeReason={setReason}
-          onSubmit={handleSubmitRequest}
+          onSubmit={(e) => void handleSubmitRequest(e)}
         />
       </div>
     </VetRouteGuard>
-  );
-}
-
-export default function ExpertMedicineBoxPage() {
-  return (
-    <Suspense
-      fallback={
-        <div className="p-8 text-center text-xs text-zinc-400">
-          Đang tải Kho thuốc chung &amp; Sổ xuất dùng...
-        </div>
-      }
-    >
-      <ExpertMedicineBoxContent />
-    </Suspense>
   );
 }

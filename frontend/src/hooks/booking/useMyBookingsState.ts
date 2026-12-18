@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { toast } from 'sonner';
 import { Booking, Language, Pet, UserAccount } from '@/types';
 import {
   TIME_SLOT_CONFIG,
@@ -27,9 +28,15 @@ import {
   splitBookingsForReviews,
 } from '@/utils/bookingHistoryUtils';
 import { triggerTextDownload } from '@/utils/downloadFile';
-import { cancelBookingApi, rescheduleBookingApi } from '@/services/animora/bookingApi';
-import { revertVoucherUsageInStorage } from '@/utils/voucherSync';
-import { ApiClientError, isBusinessConflictOrValidationError } from '@/services/animora/apiClient';
+import {
+  cancelBookingApi,
+  lookupPublicBookingApi,
+  mapBackendBookingToFrontend,
+  rescheduleBookingApi,
+} from '@/services/animora/bookingApi';
+import { createPayosPaymentLinkApi } from '@/services/animora/paymentApi';
+import { isBusinessConflictOrValidationError } from '@/services/animora/apiClient';
+import { normalizePa1BookingPricing } from '@/policies/bookingPolicy';
 import { useBookingLifecycleSync } from './useBookingLifecycleSync';
 import { useBookingReviewDialog } from './useBookingReviewDialog';
 
@@ -68,7 +75,11 @@ export function useMyBookingsState({
   onShowToast,
 }: UseMyBookingsStateParams) {
   const isVi = lang === 'vi';
-  useBookingLifecycleSync(bookings, onUpdateBooking);
+  const normalizedBookings = useMemo(
+    () => bookings.map((b) => normalizePa1BookingPricing(b)),
+    [bookings]
+  );
+  useBookingLifecycleSync(normalizedBookings);
   const [referenceNow, setReferenceNow] = useState<Date>(() => getSafeNow());
   const todayIso = useMemo(() => getTodayLocalIso(referenceNow), [referenceNow]);
   const maxDateIso = useMemo(
@@ -98,9 +109,12 @@ export function useMyBookingsState({
   const [lookupPhoneTouched, setLookupPhoneTouched] = useState(false);
   const [lookupCodeTouched, setLookupCodeTouched] = useState(false);
   const [lookupError, setLookupError] = useState<string | null>(null);
+  const [isLookingUp, setIsLookingUp] = useState<boolean>(false);
   const [verifiedVisitorBookingCode, setVerifiedVisitorBookingCode] = useState<
     string | null
   >(null);
+  const [verifiedVisitorBookingRecord, setVerifiedVisitorBookingRecord] =
+    useState<Booking | null>(null);
   const lookupHoneypotRef = useRef<HTMLInputElement | null>(null);
 
   // Detail Drawer/Page
@@ -179,19 +193,32 @@ export function useMyBookingsState({
 
   const userBookings = useMemo(() => {
     if (!currentUser) return [];
-    return bookings.filter((b) => doesBookingBelongToUser(b, currentUser));
-  }, [bookings, currentUser]);
+    return normalizedBookings.filter((b) => doesBookingBelongToUser(b, currentUser));
+  }, [normalizedBookings, currentUser]);
 
   const verifiedVisitorBooking = useMemo(() => {
     if (currentUser || !verifiedVisitorBookingCode) return null;
+    if (
+      verifiedVisitorBookingRecord &&
+      (verifiedVisitorBookingRecord.code || verifiedVisitorBookingRecord.id)
+        .trim()
+        .toUpperCase() === verifiedVisitorBookingCode.trim().toUpperCase()
+    ) {
+      return normalizePa1BookingPricing(verifiedVisitorBookingRecord);
+    }
     return (
-      bookings.find(
+      normalizedBookings.find(
         (b) =>
           (b.code || '').trim().toUpperCase() ===
           verifiedVisitorBookingCode.trim().toUpperCase()
       ) || null
     );
-  }, [bookings, currentUser, verifiedVisitorBookingCode]);
+  }, [
+    normalizedBookings,
+    currentUser,
+    verifiedVisitorBookingCode,
+    verifiedVisitorBookingRecord,
+  ]);
 
   const isBookingVerifiedForViewer = (
     bk: Booking | null | undefined
@@ -213,7 +240,16 @@ export function useMyBookingsState({
 
   const activeDetailBooking = useMemo(() => {
     if (!openDetailCode) return null;
-    const found = bookings.find(
+    if (
+      !currentUser &&
+      verifiedVisitorBooking &&
+      (verifiedVisitorBooking.code || verifiedVisitorBooking.id)
+        .trim()
+        .toUpperCase() === openDetailCode.trim().toUpperCase()
+    ) {
+      return verifiedVisitorBooking;
+    }
+    const found = normalizedBookings.find(
       (b) =>
         (b.code || '').trim().toUpperCase() === openDetailCode.trim().toUpperCase()
     );
@@ -228,7 +264,13 @@ export function useMyBookingsState({
       return found;
     }
     return null;
-  }, [openDetailCode, bookings, currentUser, verifiedVisitorBookingCode]);
+  }, [
+    openDetailCode,
+    normalizedBookings,
+    currentUser,
+    verifiedVisitorBookingCode,
+    verifiedVisitorBooking,
+  ]);
 
   // Dedicated action pages (/lich-hen/[code]/doi-lich | /huy)
   const reschedulingBooking = action === 'reschedule' ? activeDetailBooking : null;
@@ -405,6 +447,17 @@ export function useMyBookingsState({
 
   // Cancel & reschedule now live on dedicated pages: these just navigate.
   const openCancelDialog = (bk: Booking, triggerEl?: HTMLElement | null) => {
+    if (!currentUser) {
+      onShowToast(
+        isVi
+          ? 'Vui lòng đăng nhập tài khoản để thực hiện hủy lịch hẹn.'
+          : 'Please sign in to cancel this appointment.'
+      );
+      onNavigateUrl(
+        `/login?continue=${encodeURIComponent(bookingPath(bk, '/huy'))}`
+      );
+      return;
+    }
     if (triggerEl) detailTriggerRef.current = triggerEl;
     setOpenDetailCode(bk.code || bk.id);
     onNavigateUrl(bookingPath(bk, '/huy'));
@@ -437,50 +490,38 @@ export function useMyBookingsState({
       : 'No reason given';
 
     const numericBookingId = Number(cancellingBooking.id);
-    if (Number.isInteger(numericBookingId) && numericBookingId > 0) {
-      try {
-        await cancelBookingApi(numericBookingId, baseReason);
-      } catch (err) {
-        if (isBusinessConflictOrValidationError(err)) {
-          onShowToast(err.message);
-          return;
-        }
-        if (!(err instanceof ApiClientError && (err.statusCode === 401 || err.isNetworkError))) {
-          onShowToast(isVi ? 'Không thể hủy lịch hẹn lúc này' : 'Could not cancel appointment');
-          return;
-        }
-      }
-    }
-
-    const updated: Booking = {
-      ...cancellingBooking,
-      status: 'Đã hủy',
-      cancelledAt: new Date().toISOString(),
-      cancelReason:
-        fee > 0
-          ? `${baseReason} (Hủy < 3h — giữ ${outcome.feePercent}%: ${fee.toLocaleString('vi-VN')}đ, hoàn ${outcome.refundAmount.toLocaleString('vi-VN')}đ)`
-          : outcome.addsViolation
-          ? `${baseReason} (Hủy trả sau < 3h — 0đ, +1 vi phạm)`
-          : baseReason,
-      cancellationFee: fee,
-      refundAmount: outcome.refundAmount,
-      paymentState:
-        fee > 0
-          ? 'partial_fee'
-          : cancellingBooking.paymentState === 'paid'
-          ? 'refunded'
-          : cancellingBooking.paymentState,
-    };
-    onUpdateBooking(updated);
-
-    // BR-VCH-07 / EC-VCH-04: Chỉ hoàn lượt voucher khi hủy miễn phí ≥ 3h (không hoàn nếu hủy phạt < 3h)
-    if (cancellingBooking.voucherCode && fee === 0 && !outcome.addsViolation) {
-      revertVoucherUsageInStorage(
-        cancellingBooking.code || cancellingBooking.id,
-        'Khách hủy lịch miễn phí trước ≥ 3 giờ',
-        'Hệ thống tự động'
+    if (!Number.isInteger(numericBookingId) || numericBookingId <= 0) {
+      onShowToast(
+        isVi ? 'Mã lịch hẹn không hợp lệ trên hệ thống.' : 'Invalid appointment ID.'
       );
+      return;
     }
+
+    let updated: Booking;
+    try {
+      const apiRes = await cancelBookingApi(numericBookingId, baseReason);
+      updated = apiRes?.booking
+        ? mapBackendBookingToFrontend(apiRes.booking)
+        : {
+            ...cancellingBooking,
+            status: 'Đã hủy',
+            cancelledAt: new Date().toISOString(),
+            cancelReason: baseReason,
+            cancellationFee: Number(apiRes?.cancel_fee ?? fee),
+            refundAmount: outcome.refundAmount,
+          };
+    } catch (err) {
+      onShowToast(
+        isBusinessConflictOrValidationError(err) || err instanceof Error
+          ? err.message
+          : isVi
+            ? 'Không thể hủy lịch hẹn lúc này'
+            : 'Could not cancel appointment'
+      );
+      return;
+    }
+
+    onUpdateBooking(updated);
 
     let msg: string;
     if (outcome.kind === 'refund_full') {
@@ -510,6 +551,17 @@ export function useMyBookingsState({
   };
 
   const openRescheduleDialog = (bk: Booking, triggerEl?: HTMLElement | null) => {
+    if (!currentUser) {
+      onShowToast(
+        isVi
+          ? 'Vui lòng đăng nhập tài khoản để thực hiện đổi giờ lịch hẹn.'
+          : 'Please sign in to reschedule this appointment.'
+      );
+      onNavigateUrl(
+        `/login?continue=${encodeURIComponent(bookingPath(bk, '/doi-lich'))}`
+      );
+      return;
+    }
     if (triggerEl) detailTriggerRef.current = triggerEl;
     setOpenDetailCode(bk.code || bk.id);
     onNavigateUrl(bookingPath(bk, '/doi-lich'));
@@ -529,7 +581,7 @@ export function useMyBookingsState({
     const durationMinutes =
       reschedulingBooking.durationMinutes ||
       getServiceDurationMinutes(reschedulingBooking.serviceSlug || reschedulingBooking.service);
-    return getTimeSlotsForDate(rescheduleDate, bookings, referenceNow, undefined, {
+    return getTimeSlotsForDate(rescheduleDate, normalizedBookings, referenceNow, undefined, {
       petName: reschedulingBooking.petName,
       doctorId: reschedulingBooking.doctorId,
       userId: reschedulingBooking.userId,
@@ -537,7 +589,7 @@ export function useMyBookingsState({
       excludeBookingId: reschedulingBooking.id,
       excludeBookingCode: reschedulingBooking.code,
     });
-  }, [rescheduleDate, bookings, reschedulingBooking, referenceNow]);
+  }, [rescheduleDate, normalizedBookings, reschedulingBooking, referenceNow]);
 
   const handleSaveReschedule = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -593,7 +645,7 @@ export function useMyBookingsState({
     const durationMinutes =
       reschedulingBooking.durationMinutes ||
       getServiceDurationMinutes(reschedulingBooking.serviceSlug || reschedulingBooking.service);
-    const latestSlots = getTimeSlotsForDate(rescheduleDate, bookings, now, undefined, {
+    const latestSlots = getTimeSlotsForDate(rescheduleDate, normalizedBookings, now, undefined, {
       petName: reschedulingBooking.petName,
       doctorId: reschedulingBooking.doctorId,
       userId: reschedulingBooking.userId,
@@ -613,65 +665,61 @@ export function useMyBookingsState({
     }
 
     const numericBookingId = Number(reschedulingBooking.id);
-    if (Number.isInteger(numericBookingId) && numericBookingId > 0) {
-      try {
-        const newScheduledIso = new Date(`${rescheduleDate}T${rescheduleSlot}:00`).toISOString();
-        await rescheduleBookingApi(numericBookingId, newScheduledIso, 'Khách hàng đổi lịch');
-      } catch (err) {
-        if (isBusinessConflictOrValidationError(err)) {
-          setRescheduleError(err.message);
-          return;
-        }
-        if (!(err instanceof ApiClientError && (err.statusCode === 401 || err.isNetworkError))) {
-          setRescheduleError(
-            isVi ? 'Không thể đổi lịch hẹn lúc này.' : 'Could not reschedule appointment.'
-          );
-          return;
-        }
-      }
+    if (!Number.isInteger(numericBookingId) || numericBookingId <= 0) {
+      setRescheduleError(
+        isVi ? 'Mã lịch hẹn không hợp lệ.' : 'Invalid appointment ID.'
+      );
+      return;
     }
 
-    const endTime = calculateServiceEndTime(rescheduleSlot, durationMinutes);
-    const formattedSlot = `${rescheduleSlot} - ${endTime}`;
-
-    const historyEntry = {
-      fromDate: reschedulingBooking.date,
-      fromTimeSlot: reschedulingBooking.timeSlot,
-      toDate: rescheduleDate,
-      toTimeSlot: formattedSlot,
-      changedAt: new Date().toISOString(),
-    };
-
-    const updated: Booking = {
-      ...reschedulingBooking,
-      date: rescheduleDate,
-      timeSlot: formattedSlot,
-      startTime: rescheduleSlot,
-      endTime: endTime,
-      durationMinutes: durationMinutes,
-      status: 'Mới',
-      rescheduledFrom: [
-        ...(reschedulingBooking.rescheduledFrom || []),
-        historyEntry,
-      ],
-    };
+    let updated: Booking;
+    try {
+      const newScheduledIso = `${rescheduleDate}T${rescheduleSlot}:00+07:00`;
+      const apiRes = await rescheduleBookingApi(
+        numericBookingId,
+        newScheduledIso,
+        'Khách hàng đổi lịch'
+      );
+      updated = mapBackendBookingToFrontend(apiRes);
+    } catch (err) {
+      setRescheduleError(
+        err instanceof Error
+          ? err.message
+          : isVi
+            ? 'Không thể đổi lịch hẹn lúc này.'
+            : 'Could not reschedule appointment.'
+      );
+      return;
+    }
 
     onUpdateBooking(updated);
     setActiveTab('upcoming');
 
     const toastText = isVi
-      ? 'Đã đổi giờ lịch hẹn. Chúng tôi sẽ xác nhận lại sớm nhất!'
-      : 'Appointment rescheduled! Waiting for confirmation.';
+      ? 'Đã đổi giờ lịch hẹn thành công!'
+      : 'Appointment rescheduled successfully!';
     onShowToast(toastText);
     setLiveAnnouncement(toastText);
     onNavigateUrl(bookingPath(updated));
   };
 
-  const handleLookupSubmit = (e: React.FormEvent) => {
+  const handleLookupSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isLookingUp) return;
     setLookupCodeTouched(true);
     setLookupPhoneTouched(true);
     setLookupError(null);
+
+    const trimmedCode = lookupCode.trim();
+    const cleanedPhone = lookupPhoneDigits.replace(/\D/g, '');
+    if (!trimmedCode || cleanedPhone.length < 9) {
+      setLookupError(
+        isVi
+          ? 'Vui lòng nhập đầy đủ mã đặt lịch và số điện thoại hợp lệ.'
+          : 'Please enter a valid booking code and phone number.'
+      );
+      return;
+    }
 
     let storedTimestamps: number[] = [];
     try {
@@ -704,8 +752,29 @@ export function useMyBookingsState({
     }
 
     const hpVal = lookupHoneypotRef.current?.value || '';
+    if (hpVal.trim()) {
+      return;
+    }
+
+    // 1. Tra cứu trực tiếp trên Backend SQL Server (public endpoint POST /bookings/lookup)
+    setIsLookingUp(true);
+    try {
+      const serverBooking = await lookupPublicBookingApi(trimmedCode, cleanedPhone);
+      if (serverBooking) {
+        setVerifiedVisitorBookingRecord(serverBooking);
+        setVerifiedVisitorBookingCode(serverBooking.code || serverBooking.id);
+        setLookupError(null);
+        return;
+      }
+    } catch {
+      // Fallback sang local cache nếu backend chưa kết nối
+    } finally {
+      setIsLookingUp(false);
+    }
+
+    // 2. Fallback cục bộ nếu có sẵn trong state
     const result = lookupSingleBooking(
-      bookings,
+      normalizedBookings,
       lookupCode,
       lookupPhoneDigits,
       lang,
@@ -713,30 +782,56 @@ export function useMyBookingsState({
     );
 
     if (!result.found) {
+      setVerifiedVisitorBookingRecord(null);
       setVerifiedVisitorBookingCode(null);
       setLookupError(result.error);
       return;
     }
 
+    setVerifiedVisitorBookingRecord(result.found);
     setVerifiedVisitorBookingCode(result.found.code || result.found.id);
     setLookupError(null);
   };
 
-  const handlePayHoldBooking = (bk: Booking) => {
-    if (bk.status !== 'Giữ chỗ') return;
-    const updated: Booking = {
-      ...bk,
-      status: 'Đã xác nhận',
-      paymentState: 'paid',
-      confirmedAt: new Date().toISOString(),
-      holdExpiresAt: undefined,
-    };
-    onUpdateBooking(updated);
-    onShowToast(
-      isVi
-        ? `Thanh toán thành công! Lịch hẹn ${bk.code || bk.id} đã được xác nhận.`
-        : `Payment completed! Appointment ${bk.code || bk.id} is confirmed.`
-    );
+  const handlePayHoldBooking = async (bk: Booking) => {
+    const hasTopupDue =
+      bk.paymentTiming === 'prepaid' &&
+      (bk.paidAmount ?? 0) > 0 &&
+      (bk.serviceBalanceDue ?? 0) > 0 &&
+      bk.status !== 'Đã hủy' &&
+      bk.status !== 'Không đến';
+    if (bk.status !== 'Giữ chỗ' && !hasTopupDue) return;
+    const numericId = Number(bk.id);
+    if (!Number.isInteger(numericId) || numericId <= 0) {
+      onShowToast(isVi ? 'Mã lịch hẹn không hợp lệ.' : 'Invalid appointment ID.');
+      return;
+    }
+    try {
+      const origin =
+        typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
+      const encodedCode = encodeURIComponent(bk.code || '');
+      const payRes = await createPayosPaymentLinkApi({
+        appointment_id: numericId,
+        return_url: `${origin}/payment-result?provider=payos&type=booking&bookingId=${numericId}&bookingCode=${encodedCode}`,
+        cancel_url: `${origin}/payment-result?provider=payos&type=booking&cancel=true&bookingId=${numericId}&bookingCode=${encodedCode}`,
+      });
+      const redirectUrl = payRes?.checkoutUrl || payRes?.checkout_url;
+      if (redirectUrl) {
+        window.location.assign(redirectUrl);
+        return;
+      }
+      toast.error(
+        isVi ? 'Không nhận được liên kết thanh toán PayOS.' : 'Missing PayOS checkout URL.'
+      );
+    } catch (err) {
+      toast.error(
+        err instanceof Error
+          ? err.message
+          : isVi
+            ? 'Không thể khởi tạo thanh toán PayOS lúc này.'
+            : 'Could not start PayOS payment right now.'
+      );
+    }
   };
 
   return {
@@ -767,6 +862,7 @@ export function useMyBookingsState({
     lookupCodeTouched,
     setLookupCodeTouched,
     lookupError,
+    isLookingUp,
     lookupHoneypotRef,
     verifiedVisitorBooking,
     openDetailCode,

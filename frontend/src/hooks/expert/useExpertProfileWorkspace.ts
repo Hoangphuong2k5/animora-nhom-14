@@ -11,7 +11,6 @@ import {
 import {
   formatExpertDisplayName,
   getExpertHonorificPrefix,
-  SEED_EXPERTS,
   stripExpertPrefix,
 } from "@/data/expertPortalData";
 import { ExpertCertificate } from "@/types/expert.type";
@@ -115,21 +114,14 @@ export function useExpertProfileWorkspace() {
   );
 
   const displayCertificates = useMemo<ExpertCertificate[]>(() => {
-    const seedCerts = SEED_EXPERTS[profile.id]?.certificates || [];
-    const currentIds = new Set(profile.certificates.map((c) => c.id));
-    const enrichedExisting = profile.certificates.map((c) => {
-      const matchedSeed = seedCerts.find((s) => s.id === c.id);
-      return {
-        id: c.id,
-        name: normalizeVietnameseSentenceTitle(c.name),
-        issuer: c.issuer,
-        year: c.year,
-        scanUrl: c.scanUrl || matchedSeed?.scanUrl,
-      };
-    });
-    const missingSeedCerts = seedCerts.filter((s) => !currentIds.has(s.id));
-    return [...enrichedExisting, ...missingSeedCerts];
-  }, [profile.id, profile.certificates]);
+    return profile.certificates.map((c) => ({
+      id: c.id,
+      name: normalizeVietnameseSentenceTitle(c.name),
+      issuer: c.issuer,
+      year: c.year,
+      scanUrl: c.scanUrl,
+    }));
+  }, [profile.certificates]);
 
   const isDirty = useMemo(() => {
     const cleanCurrentName = stripExpertPrefix(pureFullName).trim();
@@ -283,11 +275,10 @@ export function useExpertProfileWorkspace() {
 
     setIsSaving(true);
     try {
-      await new Promise((resolve) => setTimeout(resolve, 450));
       const cleanPureName = stripExpertPrefix(pureFullName).trim();
       const parsedExp = Number(yearsOfExperienceInput.trim());
 
-      updateProfile(
+      await updateProfile(
         {
           fullName: formatExpertDisplayName(
             cleanPureName,
@@ -310,12 +301,14 @@ export function useExpertProfileWorkspace() {
       setTouchedFields({});
       setHasAttemptedSave(false);
 
-      toast.success(lang === "en" ? "Profile saved" : "Đã lưu hồ sơ");
-    } catch {
+      toast.success(lang === "en" ? "Profile saved to server" : "Đã lưu hồ sơ lên máy chủ");
+    } catch (err) {
       toast.error(
-        lang === "en"
-          ? "An unexpected error occurred while saving your profile. Please try again."
-          : "Đã xảy ra lỗi khi lưu hồ sơ. Vui lòng thử lại sau."
+        err instanceof Error
+          ? err.message
+          : lang === "en"
+            ? "An unexpected error occurred while saving your profile. Please try again."
+            : "Đã xảy ra lỗi khi lưu hồ sơ. Vui lòng thử lại sau."
       );
     } finally {
       setIsSaving(false);

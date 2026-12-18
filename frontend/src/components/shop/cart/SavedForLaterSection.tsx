@@ -5,7 +5,7 @@ import {
   formatVnd,
   getCartItemKey,
   resolveProductSpecDetails,
-} from '@/utils/cartLogic';
+} from '@/policies/cartLogic';
 import { handleSpaLinkClick } from '@/utils/spaNavigation';
 
 interface SavedForLaterSectionProps {

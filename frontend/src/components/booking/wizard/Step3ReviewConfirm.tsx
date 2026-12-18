@@ -1,5 +1,5 @@
 import React from 'react';
-import { Edit3 } from 'lucide-react';
+import { AlertCircle, Edit3 } from 'lucide-react';
 import { Language, UserAccount } from '@/types';
 import { Checkbox } from '@/components/ui/checkbox';
 import { ShopVoucherPicker } from '@/components/shop/shared/ShopVoucherPicker';
@@ -23,6 +23,7 @@ interface Step3ReviewConfirmProps {
   multiServicePlan?: WizardMultiServicePlan;
   estimatedPriceDisplay: string;
   submitError: string | null;
+  step3Submitted?: boolean;
   errorTextColor: string;
   stepHeadingRef: React.RefObject<HTMLHeadingElement | null>;
   consentCheckboxRef: React.RefObject<HTMLButtonElement | null>;
@@ -48,6 +49,7 @@ export const Step3ReviewConfirm = ({
   multiServicePlan,
   estimatedPriceDisplay,
   submitError,
+  step3Submitted = false,
   errorTextColor,
   stepHeadingRef,
   consentCheckboxRef,
@@ -63,7 +65,7 @@ export const Step3ReviewConfirm = ({
   onBehalfOfCustomer = false,
 }: Step3ReviewConfirmProps) => {
   const isVi = lang === 'vi';
-  const { policies, payment, transferPreviewExample } = useLiveClinicSettings();
+  const { policies } = useLiveClinicSettings();
   const refundPct = Math.max(0, 100 - policies.lateCancelFeePct);
   const paymentTiming =
     formState.paymentTiming || resolveServicePaymentTiming(selectedService);
@@ -151,8 +153,15 @@ export const Step3ReviewConfirm = ({
               {multiServicePlan && multiServicePlan.preferredStaffSurcharge > 0 && (
                 <span className="block text-[11px] font-semibold text-amber-700 dark:text-amber-300">
                   {isVi
-                    ? `Đã gồm +10% phụ phí chọn đích danh (+${multiServicePlan.preferredStaffSurcharge.toLocaleString('vi-VN')}₫)`
-                    : `Includes +10% preferred staff fee (+${multiServicePlan.preferredStaffSurcharge.toLocaleString('vi-VN')}₫)`}
+                    ? `Đã gồm +10% phụ phí chọn đích danh (+${multiServicePlan.preferredStaffSurcharge.toLocaleString('vi-VN')}đ)`
+                    : `Includes +10% preferred staff fee (+${multiServicePlan.preferredStaffSurcharge.toLocaleString('vi-VN')}đ)`}
+                </span>
+              )}
+              {appliedVoucherCode && voucherDiscountAmount > 0 && (
+                <span className="block text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                  {isVi
+                    ? `Đã áp mã ${appliedVoucherCode} (-${voucherDiscountAmount.toLocaleString('vi-VN')}đ)`
+                    : `Voucher ${appliedVoucherCode} applied (-${voucherDiscountAmount.toLocaleString('vi-VN')}đ)`}
                 </span>
               )}
             </div>
@@ -268,7 +277,10 @@ export const Step3ReviewConfirm = ({
                       }}
                     >
                       {paymentTiming === 'postpaid' && (
-                        <span className="size-1.5 rounded-full bg-white" />
+                        <span
+                          className="size-1.5 rounded-full"
+                          style={{ backgroundColor: 'var(--on-primary)' }}
+                        />
                       )}
                     </span>
                   </div>
@@ -284,9 +296,7 @@ export const Step3ReviewConfirm = ({
                   data-testid="payment-timing-prepaid-btn"
                   onClick={() => {
                     onUpdateField('paymentTiming', 'prepaid');
-                    if (formState.paymentMethod === 'counter') {
-                      onUpdateField('paymentMethod', 'vnpay');
-                    }
+                    onUpdateField('paymentMethod', 'vnpay');
                   }}
                   className="p-3.5 rounded-2xl border text-left flex flex-col justify-between transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-[#FF7F6B]"
                   style={{
@@ -299,7 +309,7 @@ export const Step3ReviewConfirm = ({
                 >
                   <div className="flex items-center justify-between w-full">
                     <span className="font-bold text-sm" style={{ color: 'var(--text)' }}>
-                      {isVi ? 'Thanh toán trước trực tuyến' : 'Prepay online'}
+                      {isVi ? 'Thanh toán trước trực tuyến (PayOS)' : 'Prepay online (PayOS)'}
                     </span>
                     <span
                       className="size-4 rounded-full border flex items-center justify-center shrink-0"
@@ -311,102 +321,22 @@ export const Step3ReviewConfirm = ({
                       }}
                     >
                       {paymentTiming === 'prepaid' && (
-                        <span className="size-1.5 rounded-full bg-white" />
+                        <span
+                          className="size-1.5 rounded-full"
+                          style={{ backgroundColor: 'var(--on-primary)' }}
+                        />
                       )}
                     </span>
                   </div>
                   <span className="text-xs font-medium mt-1" style={{ color: 'var(--text-muted)' }}>
                     {isVi
-                      ? `Giữ chỗ ${policies.prepaidHoldMinutes} phút qua PayOS QR / Chuyển khoản (Hủy ≥ ${policies.lateCancelThresholdHours}h hoàn 100%; hủy < ${policies.lateCancelThresholdHours}h giữ ${policies.lateCancelFeePct}%, hoàn ${refundPct}%).`
-                      : `${policies.prepaidHoldMinutes}-min hold via PayOS QR / Bank Transfer (100% refund ≥ ${policies.lateCancelThresholdHours}h; ${policies.lateCancelFeePct}% retention / ${refundPct}% refund < ${policies.lateCancelThresholdHours}h).`}
+                      ? `Chuyển thẳng sang cổng PayOS (VietQR), giữ chỗ ${policies.prepaidHoldMinutes} phút (Hủy ≥ ${policies.lateCancelThresholdHours}h hoàn 100%; hủy < ${policies.lateCancelThresholdHours}h giữ ${policies.lateCancelFeePct}%, hoàn ${refundPct}%).`
+                      : `Redirect directly to PayOS (VietQR), ${policies.prepaidHoldMinutes}-min hold (100% refund ≥ ${policies.lateCancelThresholdHours}h; ${policies.lateCancelFeePct}% retention / ${refundPct}% refund < ${policies.lateCancelThresholdHours}h).`}
                   </span>
                 </button>
               </div>
             </div>
           </div>
-
-          {paymentTiming === 'prepaid' && (
-            <div
-              data-testid="prepaid-method-box"
-              className="mt-3 p-4 rounded-xl border space-y-2.5"
-              style={{
-                backgroundColor: 'var(--surface-2)',
-                borderColor: 'var(--border)',
-              }}
-            >
-              <span
-                className="block text-xs font-extrabold uppercase tracking-wider"
-                style={{ color: 'var(--primary)' }}
-              >
-                {isVi
-                  ? 'Chọn phương thức thanh toán trước *'
-                  : 'Select online prepayment method *'}
-              </span>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {([
-                  ...(payment.payosQrEnabled
-                    ? [
-                        {
-                          id: 'vnpay' as const,
-                          vi: 'PayOS QR (Xác nhận ngay)',
-                          en: 'PayOS QR (Instant)',
-                        },
-                      ]
-                    : []),
-                  ...(payment.bankTransferEnabled
-                    ? [
-                        {
-                          id: 'bank' as const,
-                          vi: 'Chuyển khoản ngân hàng',
-                          en: 'Bank Transfer',
-                        },
-                      ]
-                    : []),
-                ]).map((pm) => {
-                  const selected =
-                    (formState.paymentMethod === 'counter'
-                      ? payment.payosQrEnabled
-                        ? 'vnpay'
-                        : 'bank'
-                      : formState.paymentMethod) === pm.id;
-                  return (
-                    <button
-                      key={pm.id}
-                      type="button"
-                      onClick={() => onUpdateField('paymentMethod', pm.id)}
-                      className="p-3 rounded-xl border text-left text-xs font-bold cursor-pointer transition-all"
-                      style={{
-                        backgroundColor: selected ? 'var(--primary)' : 'var(--bg)',
-                        color: selected ? 'var(--on-primary)' : 'var(--text)',
-                        borderColor: selected ? 'var(--primary)' : 'var(--border)',
-                      }}
-                    >
-                      {isVi ? pm.vi : pm.en}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div
-                className="p-3 rounded-xl border text-[11px] space-y-0.5"
-                style={{
-                  backgroundColor: 'var(--bg)',
-                  borderColor: 'var(--border)',
-                  color: 'var(--text-muted)',
-                }}
-              >
-                <div className="font-bold" style={{ color: 'var(--text)' }}>
-                  {payment.bankName} · STK: {payment.accountNumber}
-                </div>
-                <div>
-                  {isVi ? 'Chủ TK' : 'Account Holder'}:{' '}
-                  <strong style={{ color: 'var(--text)' }}>{payment.accountHolder}</strong> ·{' '}
-                  {isVi ? 'Nội dung mẫu' : 'Ref'}:{' '}
-                  <code className="font-bold">{transferPreviewExample}</code>
-                </div>
-              </div>
-            </div>
-          )}
 
           {/* Bộ chọn & áp dụng Voucher dịch vụ / đền bù PA2 15% (BR-VCH-01, BR-VCH-06) */}
           <ShopVoucherPicker
@@ -539,36 +469,60 @@ export const Step3ReviewConfirm = ({
 
       {/* Checkboxes */}
       <div className="space-y-3 pt-1">
-        <label
-          htmlFor="booking-consent-checkbox"
-          className="flex items-start gap-3 p-3.5 rounded-2xl border cursor-pointer select-none focus-within:outline-2 focus-within:outline-[#FF7F6B]"
-          style={{
-            backgroundColor: 'var(--bg)',
-            borderColor: 'var(--border)',
-          }}
-        >
-          <Checkbox
-            ref={consentCheckboxRef}
-            id="booking-consent-checkbox"
-            data-testid="booking-consent-checkbox"
-            aria-required="true"
-            checked={formState.consentContact}
-            onCheckedChange={(checked) =>
-              onUpdateField('consentContact', Boolean(checked))
-            }
-            className="mt-1 size-5 rounded shrink-0 cursor-pointer data-checked:bg-[var(--primary)] data-checked:border-[var(--primary)] data-checked:text-[var(--on-primary)]"
-          />
-          <span
-            className="text-sm font-bold leading-relaxed"
-            style={{ color: 'var(--text)' }}
+        <div className="space-y-1.5">
+          <label
+            htmlFor="booking-consent-checkbox"
+            className="flex items-start gap-3 p-3.5 rounded-2xl border cursor-pointer select-none focus-within:outline-2 focus-within:outline-[#FF7F6B]"
+            style={{
+              backgroundColor: 'var(--bg)',
+              borderColor:
+                step3Submitted && !formState.consentContact
+                  ? errorTextColor
+                  : 'var(--border)',
+            }}
           >
-            {isVi
-              ? 'Tôi đồng ý để Animora liên hệ xác nhận lịch hẹn *'
-              : 'I agree to let Animora contact me to confirm the appointment *'}
-          </span>
-        </label>
+            <Checkbox
+              ref={consentCheckboxRef}
+              id="booking-consent-checkbox"
+              data-testid="booking-consent-checkbox"
+              aria-required="true"
+              aria-invalid={step3Submitted && !formState.consentContact}
+              checked={formState.consentContact}
+              onCheckedChange={(checked) =>
+                onUpdateField('consentContact', Boolean(checked))
+              }
+              className="mt-1 size-5 rounded shrink-0 cursor-pointer data-checked:bg-[var(--primary)] data-checked:border-[var(--primary)] data-checked:text-[var(--on-primary)]"
+            />
+            <span
+              className="text-sm font-bold leading-relaxed"
+              style={{ color: 'var(--text)' }}
+            >
+              {isVi
+                ? 'Tôi đồng ý để Animora liên hệ xác nhận lịch hẹn *'
+                : 'I agree to let Animora contact me to confirm the appointment *'}
+            </span>
+          </label>
+          {step3Submitted && !formState.consentContact && (
+            <p
+              role="alert"
+              aria-live="assertive"
+              className="text-xs font-bold flex items-center gap-1.5 px-1"
+              style={{ color: errorTextColor }}
+            >
+              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                {isVi
+                  ? 'Vui lòng đánh dấu đồng ý để Animora liên hệ xác nhận lịch hẹn.'
+                  : 'Please check the confirmation consent box before submitting.'}
+              </span>
+            </p>
+          )}
+        </div>
 
-        {selectedService.id === 'spa' && (
+        {(selectedService.category === 'spa' ||
+          Boolean(
+            multiServicePlan?.services.some((srv) => srv.category === 'spa')
+          )) && (
           <label
             htmlFor="booking-vaccine-checkbox"
             className="flex items-start gap-3 p-3.5 rounded-2xl border cursor-pointer select-none focus-within:outline-2 focus-within:outline-[#FF7F6B]"

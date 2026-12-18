@@ -1,11 +1,10 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   Calendar,
   CalendarCheck,
-  Clock,
   Dog,
   LayoutDashboard,
   Package,
@@ -20,36 +19,17 @@ import { ROUTES } from "@/constants/config.constant";
 import { toast } from "sonner";
 import {
   PortalHeader,
-  PortalNotificationItem,
   PortalNotificationPopover,
   PortalQuickSearch,
   PortalSearchResultItem,
   PortalUserMenu,
 } from "@/components/shared/portal";
-import {
-  MANAGER_NOTIF_STORAGE_KEY,
-  MANAGER_NOTIF_SYNC_EVENT,
-  markAllManagerNotificationsRead,
-  markManagerNotificationRead,
-  readManagerNotifications,
-  type ManagerNotificationRecord,
-} from "@/utils/clinicalSync";
+import { useOperationalNotifications } from "@/hooks/portal/useOperationalNotifications";
 import { useLiveDashboardSnapshot } from "@/hooks/portal/useLiveDashboardSnapshot";
 import {
   searchPortalEntities,
   type PortalEntitySearchHit,
-} from "@/utils/dashboardPolicy";
-
-function getManagerNotifIcon(type: ManagerNotificationRecord["type"]) {
-  switch (type) {
-    case "staff":
-      return <UserCheck className="size-4 text-indigo-500" />;
-    case "booking":
-      return <Clock className="size-4 text-sky-500" />;
-    case "stock":
-      return <Package className="size-4 text-amber-500" />;
-  }
-}
+} from "@/policies/dashboardPolicy";
 
 function getEntityIcon(category: PortalEntitySearchHit["category"]) {
   switch (category) {
@@ -77,24 +57,16 @@ export default function ManagerHeader() {
   const { entities } = useLiveDashboardSnapshot("30d");
 
   const [searchQuery, setSearchQuery] = useState("");
-  const [showNotifications, setShowNotifications] = useState(false);
-  const [notifications, setNotifications] = useState<
-    ManagerNotificationRecord[]
-  >([]);
-
-  useEffect(() => {
-    const sync = () => setNotifications(readManagerNotifications());
-    sync();
-    const handleStorage = (e: StorageEvent) => {
-      if (e.key === MANAGER_NOTIF_STORAGE_KEY) sync();
-    };
-    window.addEventListener(MANAGER_NOTIF_SYNC_EVENT, sync);
-    window.addEventListener("storage", handleStorage);
-    return () => {
-      window.removeEventListener(MANAGER_NOTIF_SYNC_EVENT, sync);
-      window.removeEventListener("storage", handleStorage);
-    };
-  }, []);
+  const {
+    showNotifications,
+    popoverItems,
+    unreadCount,
+    isRefreshing,
+    handleNotificationsOpenChange,
+    refreshNotifications,
+    markAllAsRead,
+    handleSelectNotification,
+  } = useOperationalNotifications("manager");
 
   const managerQuickLinks: PortalSearchResultItem[] = useMemo(
     () => [
@@ -205,6 +177,7 @@ export default function ManagerHeader() {
       vouchers: entities.vouchers,
       customers: entities.customers,
       pets: entities.pets,
+      staff: entities.staff,
     }).map((hit) => ({
       id: hit.id,
       title: hit.title,
@@ -229,35 +202,6 @@ export default function ManagerHeader() {
     }
   };
 
-  const markAllAsRead = () => {
-    setNotifications(markAllManagerNotificationsRead());
-    toast.success("Đã đánh dấu tất cả thông báo là đã đọc!");
-  };
-
-  const handleSelectNotification = (item: PortalNotificationItem) => {
-    setNotifications(markManagerNotificationRead(item.id));
-    if (item.href) {
-      setShowNotifications(false);
-      router.push(item.href);
-    }
-  };
-
-  const unreadCount = notifications.filter((n) => n.unread).length;
-
-  const popoverItems: PortalNotificationItem[] = useMemo(
-    () =>
-      notifications.map((n) => ({
-        id: n.id,
-        title: n.title,
-        description: n.desc,
-        time: n.time,
-        unread: n.unread,
-        icon: getManagerNotifIcon(n.type),
-        href: n.href,
-      })),
-    [notifications]
-  );
-
   return (
     <PortalHeader
       searchSlot={
@@ -280,7 +224,9 @@ export default function ManagerHeader() {
           items={popoverItems}
           unreadCount={unreadCount}
           open={showNotifications}
-          onOpenChange={setShowNotifications}
+          onOpenChange={handleNotificationsOpenChange}
+          onRefresh={refreshNotifications}
+          isRefreshing={isRefreshing}
           title="Thông báo vận hành"
           markAllReadLabel="Đọc tất cả"
           emptyLabel="Không có thông báo mới."

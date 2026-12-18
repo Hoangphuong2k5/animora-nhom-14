@@ -26,7 +26,7 @@ export const AboutSpeciesAndValuesSection: React.FC<AboutSpeciesAndValuesSection
         <div className="text-center max-w-3xl mx-auto space-y-3">
           <span
             className="inline-block uppercase font-bold tracking-widest text-xs"
-            style={{ color: 'var(--coral)' }}
+            style={{ color: 'var(--coral-text)' }}
           >
             {isVi ? 'PHƯƠNG PHÁP CHĂM SÓC ĐA LOÀI' : 'OUR APPROACH'}
           </span>
@@ -71,7 +71,7 @@ export const AboutSpeciesAndValuesSection: React.FC<AboutSpeciesAndValuesSection
 
                     {/* Species Badge */}
                     <div className="absolute top-4 left-4 flex items-center gap-2">
-                      <span className="px-3 py-1 rounded-full text-xs font-bold bg-white/95 text-[#6B1F2E] shadow-sm backdrop-blur-sm">
+                      <span className="eco-no-blur px-3 py-1 rounded-full text-xs font-bold bg-white/95 text-[#6B1F2E] shadow-sm backdrop-blur-sm">
                         {isVi ? spec.badgeVi : spec.badgeEn}
                       </span>
                     </div>
@@ -93,7 +93,7 @@ export const AboutSpeciesAndValuesSection: React.FC<AboutSpeciesAndValuesSection
                     <div className="space-y-1">
                       <span
                         className="text-xs font-bold uppercase tracking-wide block"
-                        style={{ color: 'var(--coral)' }}
+                        style={{ color: 'var(--coral-text)' }}
                       >
                         {isVi ? 'Trọng tâm chăm sóc' : 'Key Focus Areas'}
                       </span>
@@ -154,7 +154,7 @@ export const AboutSpeciesAndValuesSection: React.FC<AboutSpeciesAndValuesSection
         <div className="text-center max-w-3xl mx-auto space-y-3">
           <span
             className="inline-block uppercase font-bold tracking-widest text-xs"
-            style={{ color: 'var(--coral)' }}
+            style={{ color: 'var(--coral-text)' }}
           >
             {isVi ? 'TRIẾT LÝ HOẠT ĐỘNG' : 'OUR CORE PILLARS'}
           </span>
@@ -187,8 +187,11 @@ export const AboutSpeciesAndValuesSection: React.FC<AboutSpeciesAndValuesSection
                 <div className="space-y-4">
                   {/* Icon */}
                   <div
-                    className="w-14 h-14 rounded-2xl flex items-center justify-center text-white shadow-md transition-transform duration-300 group-hover:rotate-6"
-                    style={{ backgroundColor: 'var(--primary)' }}
+                    className="w-14 h-14 rounded-2xl flex items-center justify-center shadow-md transition-transform duration-300 group-hover:rotate-6"
+                    style={{
+                      backgroundColor: 'var(--primary)',
+                      color: 'var(--on-primary)',
+                    }}
                   >
                     <Icon className="w-7 h-7" />
                   </div>
@@ -202,7 +205,7 @@ export const AboutSpeciesAndValuesSection: React.FC<AboutSpeciesAndValuesSection
                     </h3>
                     <p
                       className="text-xs font-bold uppercase tracking-wider"
-                      style={{ color: 'var(--coral)' }}
+                      style={{ color: 'var(--coral-text)' }}
                     >
                       {isVi ? val.subVi : val.subEn}
                     </p>

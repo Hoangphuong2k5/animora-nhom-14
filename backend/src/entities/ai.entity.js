@@ -1,50 +1,35 @@
 import { EntitySchema } from 'typeorm';
 
 /**
- * Entities phân hệ Trợ lý AI - bảng AIConversations, AIConversationMessages, AIUsageLogs
+ * Entities phân hệ Trợ lý AI — khớp 100% Animora.sql
+ * (`dbo.ai_conversations`, `dbo.ai_messages`).
  */
 const AiConversationEntity = new EntitySchema({
   name: 'AiConversation',
-  tableName: 'AIConversations',
+  tableName: 'ai_conversations',
   columns: {
-    AIConversationID: { type: 'bigint', primary: true, generated: 'increment' },
-    CustomerID: { type: 'bigint', nullable: false },
-    ConversationTitle: { type: 'nvarchar', length: 200, nullable: true },
-    ConversationStatus: { type: 'nvarchar', length: 30, default: 'Active' },
-    StartedAt: { type: 'datetime2', precision: 0, createDate: true },
-    EndedAt: { type: 'datetime2', precision: 0, nullable: true },
+    conversation_id: { type: 'bigint', primary: true, generated: 'increment' },
+    customer_id: { type: 'bigint', nullable: false },
+    pet_id: { type: 'bigint', nullable: true },
+    title: { type: 'nvarchar', length: 200, nullable: true },
+    started_at: { type: 'datetime2', precision: 0, createDate: true },
+    updated_at: { type: 'datetime2', precision: 0, updateDate: true },
   },
 });
 
 const AiMessageEntity = new EntitySchema({
   name: 'AiMessage',
-  tableName: 'AIConversationMessages',
+  tableName: 'ai_messages',
   columns: {
-    AIConversationMessageID: { type: 'bigint', primary: true, generated: 'increment' },
-    AIConversationID: { type: 'bigint', nullable: false },
-    SenderType: { type: 'nvarchar', length: 20, nullable: false }, // Customer | Assistant | System
-    MessageContent: { type: 'nvarchar', length: 'MAX', nullable: false },
-    SentAt: { type: 'datetime2', precision: 0, createDate: true },
-    TokenCount: { type: 'int', nullable: true },
+    message_id: { type: 'bigint', primary: true, generated: 'increment' },
+    conversation_id: { type: 'bigint', nullable: false },
+    sender_role: { type: 'nvarchar', length: 20, nullable: false }, // CUSTOMER | ASSISTANT
+    content: { type: 'nvarchar', length: 'MAX', nullable: false },
+    created_at: { type: 'datetime2', precision: 0, createDate: true },
   },
 });
 
-const AiUsageLogEntity = new EntitySchema({
-  name: 'AiUsageLog',
-  tableName: 'AIUsageLogs',
-  columns: {
-    AIUsageLogID: { type: 'bigint', primary: true, generated: 'increment' },
-    CustomerID: { type: 'bigint', nullable: true },
-    AIConversationID: { type: 'bigint', nullable: true },
-    AIModelName: { type: 'nvarchar', length: 150, nullable: true },
-    InputTokens: { type: 'int', nullable: true },
-    OutputTokens: { type: 'int', nullable: true },
-    EstimatedCost: { type: 'decimal', precision: 18, scale: 6, nullable: true },
-    ResponseTimeMilliseconds: { type: 'int', nullable: true },
-    WasEscalatedToDoctor: { type: 'bit', default: false },
-    CreatedAt: { type: 'datetime2', precision: 0, createDate: true },
-  },
-});
+const AiUsageLogEntity = AiConversationEntity;
 
 export { AiConversationEntity, AiMessageEntity, AiUsageLogEntity };
 export default { AiConversationEntity, AiMessageEntity, AiUsageLogEntity };

@@ -5,7 +5,7 @@ import { AlertTriangle, Dog, Lock, Syringe } from "lucide-react";
 import type {
   PetDirectoryFilterState,
   PetDirectoryKpiStats,
-} from "@/utils/petDirectoryPolicy";
+} from "@/policies/petDirectoryPolicy";
 
 interface PetsKpiStripProps {
   kpis: PetDirectoryKpiStats;

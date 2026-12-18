@@ -2,6 +2,9 @@
 import crypto from 'crypto';
 import dayjs from 'dayjs';
 import { AppDataSource } from '../config/data-source.js';
+import { availableStaff } from './leave-coordination.repository.js';
+import settingsCacheService from '../services/settings-cache.service.js';
+import violationPolicyService from '../services/violation-policy.service.js';
 import {
   AppointmentEntity,
   AppointmentItemEntity,
@@ -38,7 +41,11 @@ class BookingRepository {
         return result;
       } catch (err) {
         if (queryRunner.isTransactionActive) {
-          await queryRunner.rollbackTransaction();
+          try {
+            await queryRunner.rollbackTransaction();
+          } catch {
+            // Transaction may already have been aborted by a SQL Server trigger
+          }
         }
         throw err;
       } finally {
@@ -46,6 +53,16 @@ class BookingRepository {
       }
     }
     return await this.dataSource.transaction(callback);
+  }
+
+  async isClinicHoliday(dateStr, manager = null) {
+    if (!dateStr) return false;
+    const mgr = manager || this.dataSource;
+    const rows = await mgr.query(
+      `SELECT TOP 1 holiday_id, holiday_name FROM dbo.clinic_holidays WHERE holiday_date = @0 AND is_active = 1`,
+      [dateStr]
+    );
+    return rows && rows.length > 0 ? rows[0] : null;
   }
 
   async resolveCustomerByUserId(userId, manager = null) {
@@ -83,7 +100,8 @@ class BookingRepository {
   async findServicesByIds(serviceIds, manager = null) {
     if (!serviceIds || serviceIds.length === 0) return [];
     const mgr = manager || this.dataSource;
-    const placeholders = serviceIds.map((_, i) => `@${i}`).join(', ');
+    const uniqueIds = [...new Set(serviceIds.map(Number).filter((n) => Number.isInteger(n) && n > 0))];
+    if (!uniqueIds.length) return [];
     return await mgr.query(
       `SELECT s.service_id AS ServiceID, s.service_id, s.service_code, s.service_name AS ServiceName, s.service_name,
               s.service_kind, s.is_weight_based, s.is_weight_based AS is_tiered_by_weight,
@@ -97,13 +115,14 @@ class BookingRepository {
                 0
               ) AS base_price
        FROM dbo.services s
-       WHERE s.service_id IN (${placeholders}) AND s.is_active = 1`,
-      serviceIds.map(Number)
+       WHERE s.service_id IN (SELECT TRY_CAST(j.[value] AS BIGINT) FROM OPENJSON(@0) j)
+         AND s.is_active = 1`,
+      [JSON.stringify(uniqueIds)]
     );
   }
 
   async getServicePriceAndTier(serviceId, speciesId, weightKg, manager = null) {
-    const mgr = manager || this.dataSource;
+    const mgr = manager && typeof manager.query === 'function' ? manager : this.dataSource;
     const [service] = await mgr.query(
       `SELECT service_id, service_code, service_name, service_kind, is_weight_based, duration_minutes
        FROM dbo.services
@@ -120,7 +139,7 @@ class BookingRepository {
         `SELECT TOP 1 weight_tier_id, tier_name, min_weight_kg, max_weight_kg
          FROM dbo.weight_tiers
          WHERE species_id = @0
-           AND (@1 > min_weight_kg AND (@1 <= max_weight_kg OR max_weight_kg IS NULL))
+           AND (@1 >= min_weight_kg AND (@1 < max_weight_kg OR max_weight_kg IS NULL))
          ORDER BY min_weight_kg DESC`,
         [Number(speciesId), Number(weightKg)]
       );
@@ -161,20 +180,17 @@ class BookingRepository {
 
   async hasOverlappingPetAppointment(petId, scheduledDate, startTime, endTime, excludeAppointmentId = null, manager = null) {
     const mgr = manager || this.dataSource;
-    let query = `
-      SELECT TOP 1 appointment_id
-      FROM dbo.appointments
-      WHERE pet_id = @0
-        AND scheduled_date = @1
-        AND appointment_status NOT IN (N'CANCELLED', N'HOLD_EXPIRED', N'NO_SHOW')
-        AND start_time < @3 AND end_time > @2
-    `;
-    const params = [Number(petId), scheduledDate, startTime, endTime];
-    if (excludeAppointmentId) {
-      query += ` AND appointment_id != @4`;
-      params.push(Number(excludeAppointmentId));
-    }
-    const rows = await mgr.query(query, params);
+    const excludeIdParam = excludeAppointmentId ? Number(excludeAppointmentId) : null;
+    const rows = await mgr.query(
+      `SELECT TOP 1 appointment_id
+       FROM dbo.appointments
+       WHERE pet_id = @0
+         AND scheduled_date = @1
+         AND appointment_status NOT IN (N'CANCELLED', N'HOLD_EXPIRED', N'NO_SHOW')
+         AND start_time < @3 AND end_time > @2
+         AND (@4 IS NULL OR appointment_id != @4)`,
+      [Number(petId), scheduledDate, startTime, endTime, excludeIdParam]
+    );
     return rows && rows.length > 0;
   }
 
@@ -210,26 +226,34 @@ class BookingRepository {
 
   async hasOverlappingExpertAppointment(staffUserId, scheduledDate, startTime, endTime, excludeAppointmentId = null, manager = null) {
     const mgr = manager || this.dataSource;
-    let query = `
-      SELECT TOP 1 ai.appointment_item_id
-      FROM dbo.appointment_items ai
-      JOIN dbo.appointments a ON ai.appointment_id = a.appointment_id
-      WHERE ai.assigned_staff_user_id = @0
-        AND a.scheduled_date = @1
-        AND a.appointment_status NOT IN (N'CANCELLED', N'HOLD_EXPIRED', N'NO_SHOW')
-        AND ai.item_status NOT IN (N'CANCELLED')
-        AND ai.item_start_time < @3 AND ai.item_end_time > @2
-    `;
-    const params = [Number(staffUserId), scheduledDate, startTime, endTime];
-    if (excludeAppointmentId) {
-      query += ` AND a.appointment_id != @4`;
-      params.push(Number(excludeAppointmentId));
-    }
-    const rows = await mgr.query(query, params);
+    const excludeIdParam = excludeAppointmentId ? Number(excludeAppointmentId) : null;
+    const rows = await mgr.query(
+      `SELECT TOP 1 ai.appointment_item_id
+       FROM dbo.appointment_items ai
+       JOIN dbo.appointments a ON ai.appointment_id = a.appointment_id
+       WHERE ai.assigned_staff_user_id = @0
+         AND a.scheduled_date = @1
+         AND a.appointment_status NOT IN (N'CANCELLED', N'HOLD_EXPIRED', N'NO_SHOW')
+         AND (a.appointment_status <> N'HOLDING' OR a.hold_expires_at > SYSDATETIME())
+         AND ai.item_status NOT IN (N'CANCELLED')
+         AND ai.item_start_time < @3 AND ai.item_end_time > @2
+         AND (@4 IS NULL OR a.appointment_id != @4)
+       UNION ALL
+       SELECT TOP (1) CAST(NULL AS bigint)
+       FROM dbo.leave_requests
+       WHERE staff_user_id = @0 AND leave_date = @1 AND blocks_booking_slots = 1
+         AND leave_status IN (N'PENDING', N'APPROVED')
+       UNION ALL
+       SELECT TOP (1) CAST(NULL AS bigint)
+       FROM dbo.extra_shifts
+       WHERE staff_user_id = @0 AND work_date = @1 AND shift_kind = N'TEMP_LOCK'
+         AND start_time < CONVERT(time(0), @3) AND end_time > CONVERT(time(0), @2)`,
+      [Number(staffUserId), scheduledDate, startTime, endTime, excludeIdParam]
+    );
     return rows && rows.length > 0;
   }
 
-  async autoAssignStaff({ serviceKind, scheduledDate, startTime, endTime, preferredStaffUserId = null }, manager = null) {
+  async autoAssignStaff({ serviceKind, scheduledDate, startTime, endTime, preferredStaffUserId = null, excludeAppointmentId = null }, manager = null) {
     const mgr = manager || this.dataSource;
     const requiredRole = String(serviceKind || '').toUpperCase() === 'MEDICAL' ? 'BS' : 'NVCS';
 
@@ -243,81 +267,69 @@ class BookingRepository {
           reason: `Nhân sự được chọn không phù hợp với loại dịch vụ (${requiredRole})`,
         };
       }
-      const isBusy = await this.hasOverlappingExpertAppointment(preferredStaffUserId, scheduledDate, startTime, endTime, null, mgr);
-      if (isBusy) {
+      const candidate = await availableStaff(mgr, {
+        date: scheduledDate,
+        from: startTime,
+        to: endTime,
+        role: requiredRole,
+        appointmentId: excludeAppointmentId ? Number(excludeAppointmentId) : null,
+        candidate: Number(preferredStaffUserId),
+      });
+      if (!candidate) {
         return {
           available: false,
           staff: preferred,
-          reason: 'Nhân sự được yêu cầu đã có lịch hẹn trong khung giờ này',
+          reason: 'Nhân sự được yêu cầu đã có lịch hẹn, bị khóa khung giờ hoặc nghỉ phép trong khung giờ này',
         };
       }
       return { available: true, staff: preferred };
     }
 
-    // Thuật toán tự gán: Người rảnh cùng chuyên môn có ít ca nhất trong ngày, hòa thì theo staff_code ASC
-    const candidates = await mgr.query(
-      `SELECT u.user_id, sp.staff_code, u.full_name, sp.staff_role,
-              (SELECT COUNT(*)
-               FROM dbo.appointment_items ai
-               JOIN dbo.appointments a ON ai.appointment_id = a.appointment_id
-               WHERE ai.assigned_staff_user_id = u.user_id
-                 AND a.scheduled_date = @0
-                 AND a.appointment_status NOT IN (N'CANCELLED', N'HOLD_EXPIRED', N'NO_SHOW')
-                 AND ai.item_status NOT IN (N'CANCELLED')
-              ) AS daily_load
-       FROM dbo.staff_profiles sp
-       JOIN dbo.users u ON sp.user_id = u.user_id
-       WHERE sp.staff_role = @1
-         AND sp.is_active = 1
-         AND u.account_status = N'ACTIVE'
-         AND u.user_id NOT IN (
-             SELECT ai.assigned_staff_user_id
-             FROM dbo.appointment_items ai
-             JOIN dbo.appointments a ON ai.appointment_id = a.appointment_id
-             WHERE a.scheduled_date = @0
-               AND a.appointment_status NOT IN (N'CANCELLED', N'HOLD_EXPIRED', N'NO_SHOW')
-               AND ai.item_status NOT IN (N'CANCELLED')
-               AND ai.item_start_time < @3
-               AND ai.item_end_time > @2
-         )
-       ORDER BY daily_load ASC, sp.staff_code ASC`,
-      [scheduledDate, requiredRole, startTime, endTime]
-    );
+    const staff = await availableStaff(mgr, {
+      date: scheduledDate,
+      from: startTime,
+      to: endTime,
+      role: requiredRole,
+      appointmentId: excludeAppointmentId ? Number(excludeAppointmentId) : null,
+    });
 
-    if (!candidates || candidates.length === 0) {
+    if (!staff) {
       return { available: false, staff: null, reason: `Không còn nhân sự ${requiredRole} rảnh trong khung giờ này` };
     }
 
-    return { available: true, staff: candidates[0] };
+    return { available: true, staff };
   }
 
   async checkCustomerViolationCount(customerId, manager = null) {
     const mgr = manager || this.dataSource;
+    const settings = await settingsCacheService.getSystemSettings({ manager: mgr });
+    const windowDays = settings.violationWindowDays;
+    const lockThreshold = settings.violationLockThresholdCount;
+
     const rows = await mgr.query(
       `SELECT c.is_postpaid_locked, c.violation_reset_at,
               (SELECT COUNT(*)
-               FROM dbo.appointments a
-               WHERE a.customer_id = c.customer_id
-                 AND (
-                   a.appointment_status = N'NO_SHOW'
-                   OR (
-                     a.appointment_status = N'CANCELLED'
-                     AND a.payment_timing = N'POSTPAID'
-                     AND DATEDIFF(minute, a.cancelled_at, a.scheduled_at) < 180
-                   )
-                 )
-                 AND a.created_at >= DATEADD(day, -90, SYSDATETIME())
-                 AND (c.violation_reset_at IS NULL OR a.created_at > c.violation_reset_at)
+               FROM dbo.customer_violations cv
+               WHERE cv.customer_id = c.customer_id
+                 AND cv.is_reverted = 0
+                 AND cv.occurred_at >= CASE
+                   WHEN c.violation_reset_at IS NOT NULL
+                        AND c.violation_reset_at > DATEADD(day, -@1, SYSDATETIME())
+                     THEN c.violation_reset_at
+                   ELSE DATEADD(day, -@1, SYSDATETIME())
+                 END
               ) AS active_violations
        FROM dbo.customers c
        WHERE c.customer_id = @0`,
-      [Number(customerId)]
+      [Number(customerId), Number(windowDays)]
     );
-    if (!rows || rows.length === 0) return { isLocked: false, violationCount: 0 };
+    if (!rows || rows.length === 0) return { isLocked: false, violationCount: 0, lockThreshold };
     const r = rows[0];
     return {
-      isLocked: Boolean(r.is_postpaid_locked) || Number(r.active_violations) >= 2,
+      isLocked: Boolean(r.is_postpaid_locked) || Number(r.active_violations) >= lockThreshold,
+      isDbLocked: Boolean(r.is_postpaid_locked),
       violationCount: Number(r.active_violations),
+      lockThreshold,
     };
   }
 
@@ -431,14 +443,14 @@ class BookingRepository {
     if (voucher?.user_voucher_id) {
       await mgr.query(
         `UPDATE dbo.user_vouchers
-         SET is_used = 1, used_at = SYSDATETIME(), appointment_id = @0
-         WHERE user_voucher_id = @1`,
-        [appointmentId, Number(voucher.user_voucher_id)]
+         SET voucher_status = N'USED', used_at = SYSDATETIME()
+         WHERE user_voucher_id = @0 AND voucher_status = N'UNUSED'`,
+        [Number(voucher.user_voucher_id)]
       );
       if (voucher.voucher_id) {
         await mgr.query(
           `UPDATE dbo.vouchers
-           SET current_usage_count = current_usage_count + 1
+           SET used_count = used_count + 1, row_version = row_version + 1
            WHERE voucher_id = @0`,
           [Number(voucher.voucher_id)]
         );
@@ -450,70 +462,84 @@ class BookingRepository {
 
   async findAppointments({ customerId = null, page = 1, limit = 10, status = null, pet_id = null, from_date = null, to_date = null }, manager = null) {
     const mgr = manager || this.dataSource;
-    const offset = (Number(page) - 1) * Number(limit);
-    const whereClauses = [];
-    const params = [];
+    const safePage = Math.max(1, Math.trunc(Number(page) || 1));
+    const safeLimit = Math.min(500, Math.max(1, Math.trunc(Number(limit) || 10)));
+    const safeOffset = (safePage - 1) * safeLimit;
+    const customerIdParam = customerId ? Number(customerId) : null;
+    const statusParam = status
+      ? status === 'Pending'
+        ? 'HOLDING'
+        : status === 'Confirmed'
+          ? 'CONFIRMED'
+          : String(status).trim()
+      : null;
+    const petIdParam = pet_id ? Number(pet_id) : null;
+    const fromDateParam = from_date && String(from_date).trim() ? String(from_date).trim() : null;
+    const toDateParam = to_date && String(to_date).trim() ? String(to_date).trim() : null;
 
-    if (customerId) {
-      whereClauses.push(`a.customer_id = @${params.length}`);
-      params.push(Number(customerId));
-    }
-    if (status) {
-      const normalizedStatus = status === 'Pending' ? 'HOLDING' : (status === 'Confirmed' ? 'CONFIRMED' : status);
-      whereClauses.push(`a.appointment_status = @${params.length}`);
-      params.push(normalizedStatus);
-    }
-    if (pet_id) {
-      whereClauses.push(`a.pet_id = @${params.length}`);
-      params.push(Number(pet_id));
-    }
-    if (from_date) {
-      whereClauses.push(`a.scheduled_date >= @${params.length}`);
-      params.push(from_date);
-    }
-    if (to_date) {
-      whereClauses.push(`a.scheduled_date <= @${params.length}`);
-      params.push(to_date);
-    }
+    const filterParams = [customerIdParam, statusParam, petIdParam, fromDateParam, toDateParam];
 
-    const whereStr = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
-
-    const countSql = `SELECT COUNT(*) AS total FROM dbo.appointments a ${whereStr}`;
-    const countRes = await mgr.query(countSql, params);
+    const countSql = `
+      SELECT COUNT(*) AS total
+      FROM dbo.appointments a
+      WHERE (@0 IS NULL OR a.customer_id = @0)
+        AND (@1 IS NULL OR a.appointment_status = @1)
+        AND (@2 IS NULL OR a.pet_id = @2)
+        AND (@3 IS NULL OR a.scheduled_date >= TRY_CONVERT(DATE, @3))
+        AND (@4 IS NULL OR a.scheduled_date <= TRY_CONVERT(DATE, @4));
+    `;
+    const countRes = await mgr.query(countSql, filterParams);
     const totalItems = Number(countRes[0]?.total || 0);
 
     const listSql = `
       SELECT a.*,
+             CONVERT(VARCHAR(10), a.scheduled_date, 23) AS scheduled_date_str,
+             CONVERT(VARCHAR(5), a.start_time, 108) AS start_time_str,
+             CONVERT(VARCHAR(5), a.end_time, 108) AS end_time_str,
              p.pet_name, s.species_name, b.breed_name, p.weight_kg,
-             c.user_id, u.full_name AS customer_name, u.phone_number AS customer_phone
+             c.user_id, u.full_name AS customer_name, u.phone_number AS customer_phone,
+             sr.review_id AS service_review_id,
+             sr.rating AS service_review_rating,
+             sr.comment AS service_review_comment,
+             sr.review_status AS service_review_status,
+             sr.is_reported AS service_review_is_reported,
+             sr.created_at AS service_review_created_at
       FROM dbo.appointments a
       JOIN dbo.pets p ON a.pet_id = p.pet_id
       JOIN dbo.pet_species s ON p.species_id = s.species_id
       LEFT JOIN dbo.pet_breeds b ON p.breed_id = b.breed_id
       JOIN dbo.customers c ON a.customer_id = c.customer_id
       JOIN dbo.users u ON c.user_id = u.user_id
-      ${whereStr}
+      LEFT JOIN dbo.service_reviews sr ON sr.appointment_id = a.appointment_id
+      WHERE (@0 IS NULL OR a.customer_id = @0)
+        AND (@1 IS NULL OR a.appointment_status = @1)
+        AND (@2 IS NULL OR a.pet_id = @2)
+        AND (@3 IS NULL OR a.scheduled_date >= TRY_CONVERT(DATE, @3))
+        AND (@4 IS NULL OR a.scheduled_date <= TRY_CONVERT(DATE, @4))
       ORDER BY a.scheduled_at DESC, a.appointment_id DESC
-      OFFSET ${offset} ROWS FETCH NEXT ${Number(limit)} ROWS ONLY;
+      OFFSET CAST(@5 AS INT) ROWS FETCH NEXT CAST(@6 AS INT) ROWS ONLY;
     `;
 
-    const rows = await mgr.query(listSql, params);
+    const rows = await mgr.query(listSql, [...filterParams, safeOffset, safeLimit]);
     if (!rows || rows.length === 0) {
       return { items: [], totalItems };
     }
 
-    const aptIds = rows.map((r) => Number(r.appointment_id));
+    const aptIds = [...new Set(rows.map((r) => Number(r.appointment_id)).filter((n) => Number.isInteger(n) && n > 0))];
     const itemsSql = `
-      SELECT ai.*, s.service_name, s.service_code, s.service_kind,
+      SELECT ai.*,
+             CONVERT(VARCHAR(5), ai.item_start_time, 108) AS item_start_time_str,
+             CONVERT(VARCHAR(5), ai.item_end_time, 108) AS item_end_time_str,
+             s.service_name, s.service_code, s.service_kind,
              u.full_name AS staff_name, sp.staff_code
       FROM dbo.appointment_items ai
       JOIN dbo.services s ON ai.service_id = s.service_id
       JOIN dbo.users u ON ai.assigned_staff_user_id = u.user_id
       JOIN dbo.staff_profiles sp ON u.user_id = sp.user_id
-      WHERE ai.appointment_id IN (${aptIds.map((_, i) => `@${i}`).join(', ')})
+      WHERE ai.appointment_id IN (SELECT TRY_CAST(j.[value] AS BIGINT) FROM OPENJSON(@0) j)
       ORDER BY ai.sequence_order ASC;
     `;
-    const itemRows = await mgr.query(itemsSql, aptIds);
+    const itemRows = aptIds.length > 0 ? await mgr.query(itemsSql, [JSON.stringify(aptIds)]) : [];
 
     const itemsMap = new Map();
     for (const it of itemRows) {
@@ -524,6 +550,9 @@ class BookingRepository {
 
     const items = rows.map((r) => ({
       ...r,
+      scheduled_date: r.scheduled_date_str || r.scheduled_date,
+      start_time: r.start_time_str || r.start_time,
+      end_time: r.end_time_str || r.end_time,
       pet: {
         pet_id: r.pet_id,
         pet_name: r.pet_name,
@@ -537,50 +566,176 @@ class BookingRepository {
         full_name: r.customer_name,
         phone_number: r.customer_phone,
       },
-      services: itemsMap.get(Number(r.appointment_id)) || [],
+      services: (itemsMap.get(Number(r.appointment_id)) || []).map((it) => ({
+        ...it,
+        item_start_time: it.item_start_time_str || it.item_start_time,
+        item_end_time: it.item_end_time_str || it.item_end_time,
+      })),
+      review: r.service_review_id
+        ? {
+            review_id: Number(r.service_review_id),
+            rating: Number(r.service_review_rating),
+            comment: r.service_review_comment ?? null,
+            review_status: r.service_review_status ?? 'PUBLISHED',
+            is_reported: Boolean(r.service_review_is_reported),
+            created_at: r.service_review_created_at ?? null,
+          }
+        : null,
     }));
 
     return { items, totalItems };
   }
 
+  async findAppointmentByCodeAndPhone(code, phone, manager = null) {
+    const mgr = manager || this.dataSource;
+    const cleanCode = String(code || '').trim().toUpperCase();
+    const normalizePhone = (raw) => {
+      const digits = String(raw || '').replace(/\D/g, '');
+      if (digits.startsWith('84') && digits.length === 11) {
+        return `0${digits.slice(2)}`;
+      }
+      return digits;
+    };
+    const cleanPhone = normalizePhone(phone);
+    if (!cleanCode || cleanPhone.length < 9) return null;
+
+    const rows = await mgr.query(
+      `SELECT TOP 5 a.appointment_id, u.phone_number
+       FROM dbo.appointments a
+       JOIN dbo.customers c ON a.customer_id = c.customer_id
+       JOIN dbo.users u ON c.user_id = u.user_id
+       WHERE UPPER(LTRIM(RTRIM(a.appointment_code))) = @0`,
+      [cleanCode]
+    );
+    if (!rows || rows.length === 0) return null;
+
+    const matched = rows.find((row) => normalizePhone(row.phone_number) === cleanPhone);
+    if (!matched) return null;
+
+    return await this.findAppointmentById(Number(matched.appointment_id), null, mgr);
+  }
+
   async findAppointmentById(appointmentId, customerId = null, manager = null) {
     const mgr = manager || this.dataSource;
-    let sql = `
+    const customerIdParam = customerId ? Number(customerId) : null;
+    const sql = `
       SELECT a.*,
+             CONVERT(VARCHAR(10), a.scheduled_date, 23) AS scheduled_date_str,
+             CONVERT(VARCHAR(5), a.start_time, 108) AS start_time_str,
+             CONVERT(VARCHAR(5), a.end_time, 108) AS end_time_str,
              p.pet_name, s.species_name, b.breed_name, p.weight_kg,
-             c.user_id, u.full_name AS customer_name, u.phone_number AS customer_phone
+             c.user_id, u.full_name AS customer_name, u.phone_number AS customer_phone,
+             sr.review_id AS service_review_id,
+             sr.rating AS service_review_rating,
+             sr.comment AS service_review_comment,
+             sr.review_status AS service_review_status,
+             sr.is_reported AS service_review_is_reported,
+             sr.created_at AS service_review_created_at
       FROM dbo.appointments a
       JOIN dbo.pets p ON a.pet_id = p.pet_id
       JOIN dbo.pet_species s ON p.species_id = s.species_id
       LEFT JOIN dbo.pet_breeds b ON p.breed_id = b.breed_id
       JOIN dbo.customers c ON a.customer_id = c.customer_id
       JOIN dbo.users u ON c.user_id = u.user_id
+      LEFT JOIN dbo.service_reviews sr ON sr.appointment_id = a.appointment_id
       WHERE a.appointment_id = @0
+        AND (@1 IS NULL OR a.customer_id = @1)
     `;
-    const params = [Number(appointmentId)];
-    if (customerId) {
-      sql += ` AND a.customer_id = @1`;
-      params.push(Number(customerId));
-    }
 
-    const rows = await mgr.query(sql, params);
+    const rows = await mgr.query(sql, [Number(appointmentId), customerIdParam]);
     if (!rows || rows.length === 0) return null;
     const r = rows[0];
 
-    const itemRows = await mgr.query(
-      `SELECT ai.*, s.service_name, s.service_code, s.service_kind,
-              u.full_name AS staff_name, sp.staff_code
-       FROM dbo.appointment_items ai
-       JOIN dbo.services s ON ai.service_id = s.service_id
-       JOIN dbo.users u ON ai.assigned_staff_user_id = u.user_id
-       JOIN dbo.staff_profiles sp ON u.user_id = sp.user_id
-       WHERE ai.appointment_id = @0
-       ORDER BY ai.sequence_order ASC;`,
-      [Number(appointmentId)]
-    );
+    const [itemRows, medRows, rawPrescriptions, rxItems, invoiceRows] = await Promise.all([
+      mgr.query(
+        `SELECT ai.*,
+                CONVERT(VARCHAR(5), ai.item_start_time, 108) AS item_start_time_str,
+                CONVERT(VARCHAR(5), ai.item_end_time, 108) AS item_end_time_str,
+                s.service_name, s.service_code, s.service_kind,
+                u.full_name AS staff_name, sp.staff_code
+         FROM dbo.appointment_items ai
+         JOIN dbo.services s ON ai.service_id = s.service_id
+         JOIN dbo.users u ON ai.assigned_staff_user_id = u.user_id
+         JOIN dbo.staff_profiles sp ON u.user_id = sp.user_id
+         WHERE ai.appointment_id = @0
+         ORDER BY ai.sequence_order ASC;`,
+        [Number(appointmentId)]
+      ),
+      mgr.query(
+        `SELECT TOP 1
+                mr.medical_record_id, mr.record_code, mr.pet_id, mr.appointment_id,
+                mr.doctor_user_id, u.full_name AS doctor_name,
+                CONVERT(VARCHAR(10), mr.visit_date, 23) AS visit_date,
+                mr.subjective_symptoms, mr.objective_findings,
+                mr.actual_weight_kg, mr.temperature_c,
+                mr.assessment_diagnosis, mr.severity_level,
+                mr.plan_treatment, mr.doctor_advice, mr.care_notes_for_staff,
+                CONVERT(VARCHAR(10), mr.follow_up_date, 23) AS follow_up_date,
+                mr.created_at
+         FROM dbo.medical_records mr
+         LEFT JOIN dbo.users u ON u.user_id = mr.doctor_user_id
+         WHERE mr.appointment_id = @0`,
+        [Number(appointmentId)]
+      ),
+      mgr.query(
+        `SELECT pr.prescription_id, pr.prescription_code, pr.medical_record_id,
+                pr.appointment_id, pr.pet_id, pr.doctor_user_id,
+                u.full_name AS doctor_name,
+                CONVERT(VARCHAR(10), pr.prescribed_date, 23) AS prescribed_date,
+                pr.severity_level, pr.max_refills, pr.used_refills,
+                pr.prescription_status, pr.counter_payment_status, pr.counter_paid_at,
+                pr.notes, pr.created_at,
+                mr.assessment_diagnosis AS diagnosis
+         FROM dbo.prescriptions pr
+         LEFT JOIN dbo.users u ON u.user_id = pr.doctor_user_id
+         LEFT JOIN dbo.medical_records mr ON mr.medical_record_id = pr.medical_record_id
+         WHERE pr.appointment_id = @0
+         ORDER BY pr.prescription_id DESC`,
+        [Number(appointmentId)]
+      ),
+      mgr.query(
+        `SELECT pi.prescription_item_id, pi.prescription_id, pi.product_id,
+                prod.product_code, prod.product_name, prod.unit_name AS unit,
+                pi.quantity, pi.dosage, pi.duration_days, pi.unit_price_snapshot,
+                pi.usage_instructions AS instructions,
+                (pi.quantity * pi.unit_price_snapshot) AS line_total
+         FROM dbo.prescription_items pi
+         JOIN dbo.prescriptions pr ON pr.prescription_id = pi.prescription_id
+         JOIN dbo.products prod ON prod.product_id = pi.product_id
+         WHERE pr.appointment_id = @0
+         ORDER BY pi.prescription_item_id ASC`,
+        [Number(appointmentId)]
+      ),
+      mgr.query(
+        `SELECT TOP 1 invoice_id, invoice_code, service_total, prescription_total,
+                discount_total, grand_total, issued_at, notes
+         FROM dbo.invoices
+         WHERE appointment_id = @0`,
+        [Number(appointmentId)]
+      ),
+    ]);
+
+    const itemsByRx = new Map();
+    for (const item of rxItems || []) {
+      const key = Number(item.prescription_id);
+      if (!itemsByRx.has(key)) itemsByRx.set(key, []);
+      itemsByRx.get(key).push(item);
+    }
+
+    const prescriptions = (rawPrescriptions || []).map((rx) => {
+      const lines = itemsByRx.get(Number(rx.prescription_id)) || [];
+      return {
+        ...rx,
+        items: lines,
+        total_amount: lines.reduce((sum, it) => sum + Number(it.line_total || 0), 0),
+      };
+    });
 
     return {
       ...r,
+      scheduled_date: r.scheduled_date_str || r.scheduled_date,
+      start_time: r.start_time_str || r.start_time,
+      end_time: r.end_time_str || r.end_time,
       pet: {
         pet_id: r.pet_id,
         pet_name: r.pet_name,
@@ -594,11 +749,53 @@ class BookingRepository {
         full_name: r.customer_name,
         phone_number: r.customer_phone,
       },
-      services: itemRows || [],
+      services: (itemRows || []).map((it) => ({
+        ...it,
+        item_start_time: it.item_start_time_str || it.item_start_time,
+        item_end_time: it.item_end_time_str || it.item_end_time,
+      })),
+      medical_record: medRows && medRows.length > 0 ? medRows[0] : null,
+      prescriptions,
+      invoice: invoiceRows && invoiceRows.length > 0 ? invoiceRows[0] : null,
+      review: r.service_review_id
+        ? {
+            review_id: Number(r.service_review_id),
+            rating: Number(r.service_review_rating),
+            comment: r.service_review_comment ?? null,
+            review_status: r.service_review_status ?? 'PUBLISHED',
+            is_reported: Boolean(r.service_review_is_reported),
+            created_at: r.service_review_created_at ?? null,
+          }
+        : null,
     };
   }
 
-  async cancelAppointment(appointmentId, { userId, cancelSource, cancelReason, cancellationFee, refundedAmount, paymentStatus }, manager = null) {
+  async revertAppointmentVoucher({ voucherId = null, userVoucherId = null }, manager = null) {
+    const mgr = manager || this.dataSource;
+    if (voucherId) {
+      await mgr.query(
+        `UPDATE dbo.vouchers
+         SET used_count = CASE WHEN used_count > 0 THEN used_count - 1 ELSE 0 END,
+             row_version = row_version + 1
+         WHERE voucher_id = @0`,
+        [Number(voucherId)]
+      );
+    }
+    if (userVoucherId) {
+      await mgr.query(
+        `UPDATE dbo.user_vouchers
+         SET voucher_status = N'UNUSED', used_at = NULL
+         WHERE user_voucher_id = @0`,
+        [Number(userVoucherId)]
+      );
+    }
+  }
+
+  async cancelAppointment(
+    appointmentId,
+    { userId, cancelSource, cancelReason, cancellationFee, refundedAmount, paymentStatus, revertVoucher = false, voucherId = null, userVoucherId = null },
+    manager = null
+  ) {
     const mgr = manager || this.dataSource;
     await mgr.query(
       `UPDATE dbo.appointments
@@ -610,13 +807,18 @@ class BookingRepository {
            cancellation_fee = @4,
            refunded_amount = @5,
            payment_status = @6,
-           updated_at = SYSDATETIME()
+           updated_at = SYSDATETIME(),
+           row_version = row_version + 1
        WHERE appointment_id = @0;
-       
+
        UPDATE dbo.appointment_items
        SET item_status = N'CANCELLED',
            cancelled_reason = @3
-       WHERE appointment_id = @0 AND item_status = N'WAITING';`,
+       WHERE appointment_id = @0 AND item_status NOT IN (N'COMPLETED', N'CANCELLED');
+
+       UPDATE dbo.appointment_payments
+       SET payment_tx_status = N'CANCELLED'
+       WHERE appointment_id = @0 AND payment_tx_status = N'PENDING';`,
       [
         Number(appointmentId),
         Number(userId),
@@ -628,64 +830,234 @@ class BookingRepository {
       ]
     );
 
+    if (revertVoucher && (voucherId || userVoucherId)) {
+      await this.revertAppointmentVoucher({ voucherId, userVoucherId }, mgr);
+    }
+
     return await this.findAppointmentById(appointmentId, null, mgr);
   }
 
-  async recordCustomerViolation(customerId, manager = null) {
+  async recordCustomerViolation(
+    customerId,
+    manager = null,
+    { appointmentId = null, violationType = 'LATE_CANCEL_POSTPAID', reason = null, actorUserId = null, actorRole = 'KH' } = {}
+  ) {
     const mgr = manager || this.dataSource;
-    // Kiểm tra xem khách có vượt mốc 2 vi phạm không để khóa trả sau
-    const { isLocked, violationCount } = await this.checkCustomerViolationCount(customerId, mgr);
-    if (violationCount >= 2 && !isLocked) {
-      await mgr.query(
-        `UPDATE dbo.customers
-         SET is_postpaid_locked = 1,
-             postpaid_locked_at = SYSDATETIME(),
-             postpaid_lock_reason = N'Vi phạm hủy lịch dưới 3 giờ hoặc không đến quá 2 lần trong 90 ngày',
-             updated_at = SYSDATETIME()
-         WHERE customer_id = @0`,
-        [Number(customerId)]
-      );
-    }
+    return await violationPolicyService.recordViolationAndSyncLock({
+      customerId,
+      appointmentId,
+      violationType,
+      reason,
+      actorUserId,
+      actorRole,
+      manager: mgr,
+    });
   }
 
-  async getBusySlotsForDate({ dateStr, petId = null, expertId = null }) {
+  async getBusySlotsForDate({ dateStr, petId = null, expertId = null, serviceIds = [] }) {
     const mgr = this.dataSource;
     const busySlots = [];
 
+    const parseHhmmssToMin = (hhmmss) => {
+      const [h = 0, m = 0] = String(hhmmss || '').split(':').map(Number);
+      return h * 60 + m;
+    };
+    const minToHhmmss = (min) => {
+      const h = Math.floor(min / 60);
+      const m = min % 60;
+      return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:00`;
+    };
+    const toLocalIso = (hhmmss) => `${dateStr}T${String(hhmmss || '00:00:00').slice(0, 8)}+07:00`;
+
     if (petId) {
       const petBookings = await mgr.query(
-        `SELECT start_time, end_time, scheduled_at, end_at
+        `SELECT CONVERT(char(8), start_time, 108) AS start_hhmmss,
+                CONVERT(char(8), end_time, 108) AS end_hhmmss
          FROM dbo.appointments
          WHERE pet_id = @0 AND scheduled_date = @1
-           AND appointment_status NOT IN (N'CANCELLED', N'HOLD_EXPIRED', N'NO_SHOW')`,
+           AND appointment_status NOT IN (N'CANCELLED', N'HOLD_EXPIRED', N'NO_SHOW')
+           AND (appointment_status <> N'HOLDING' OR hold_expires_at > SYSDATETIME())`,
         [Number(petId), dateStr]
       );
       for (const b of petBookings) {
         busySlots.push({
           type: 'pet',
-          start_time: b.start_time,
-          end_time: b.end_time,
+          source: 'pet_appointment',
+          start_at: toLocalIso(b.start_hhmmss),
+          end_at: toLocalIso(b.end_hhmmss),
+          start_time: b.start_hhmmss,
+          end_time: b.end_hhmmss,
         });
       }
     }
 
     if (expertId) {
       const expertBookings = await mgr.query(
-        `SELECT ai.item_start_time, ai.item_end_time
+        `SELECT CONVERT(char(8), ai.item_start_time, 108) AS start_hhmmss,
+                CONVERT(char(8), ai.item_end_time, 108) AS end_hhmmss
          FROM dbo.appointment_items ai
          JOIN dbo.appointments a ON ai.appointment_id = a.appointment_id
-         WHERE (ai.assigned_staff_user_id = @0)
+         WHERE ai.assigned_staff_user_id = @0
            AND a.scheduled_date = @1
            AND a.appointment_status NOT IN (N'CANCELLED', N'HOLD_EXPIRED', N'NO_SHOW')
-           AND ai.item_status NOT IN (N'CANCELLED')`,
+           AND (a.appointment_status <> N'HOLDING' OR a.hold_expires_at > SYSDATETIME())
+           AND ai.item_status NOT IN (N'CANCELLED')
+         UNION ALL
+         SELECT TOP (1) '08:00:00', '17:00:00'
+         FROM dbo.leave_requests
+         WHERE staff_user_id = @0 AND leave_date = @1 AND blocks_booking_slots = 1
+           AND leave_status IN (N'PENDING', N'APPROVED')
+         UNION ALL
+         SELECT CONVERT(char(8), es.start_time, 108) AS start_hhmmss,
+                CONVERT(char(8), es.end_time, 108) AS end_hhmmss
+         FROM dbo.extra_shifts es
+         WHERE es.staff_user_id = @0 AND es.work_date = @1 AND es.shift_kind = N'TEMP_LOCK'`,
         [Number(expertId), dateStr]
       );
       for (const b of expertBookings) {
         busySlots.push({
           type: 'expert',
-          start_time: b.item_start_time,
-          end_time: b.item_end_time,
+          source: 'expert_appointment',
+          start_at: toLocalIso(b.start_hhmmss),
+          end_at: toLocalIso(b.end_hhmmss),
+          start_time: b.start_hhmmss,
+          end_time: b.end_hhmmss,
         });
+      }
+    }
+
+    const [leaveRows, lockRows] = dateStr
+      ? await Promise.all([
+          mgr.query(
+            `SELECT staff_user_id
+             FROM dbo.leave_requests
+             WHERE leave_date = @0 AND blocks_booking_slots = 1 AND leave_status IN (N'PENDING', N'APPROVED')`,
+            [dateStr]
+          ),
+          mgr.query(
+            `SELECT staff_user_id,
+                    CONVERT(char(8), start_time, 108) AS start_hhmmss,
+                    CONVERT(char(8), end_time, 108) AS end_hhmmss
+             FROM dbo.extra_shifts
+             WHERE work_date = @0 AND shift_kind = N'TEMP_LOCK'`,
+            [dateStr]
+          ),
+        ])
+      : [[], []];
+
+    const normalizedServiceIds = (Array.isArray(serviceIds) ? serviceIds : [])
+      .map((id) => Number(id))
+      .filter((id) => Number.isInteger(id) && id > 0);
+
+    if (normalizedServiceIds.length > 0) {
+      const uniqueIds = [...new Set(normalizedServiceIds)];
+      const placeholders = uniqueIds.map((_, idx) => `@${idx}`).join(', ');
+      const serviceRows = await mgr.query(
+        `SELECT service_id, service_kind, duration_minutes
+         FROM dbo.services
+         WHERE is_active = 1 AND service_id IN (${placeholders})`,
+        uniqueIds
+      );
+      const svcById = new Map((serviceRows || []).map((r) => [Number(r.service_id), r]));
+      const orderedServices = normalizedServiceIds
+        .map((id) => svcById.get(id))
+        .filter(Boolean);
+
+      if (orderedServices.length > 0) {
+        const [staffRows, itemRows] = await Promise.all([
+          mgr.query(
+            `SELECT sp.user_id, sp.staff_role
+             FROM dbo.staff_profiles sp
+             JOIN dbo.users u ON u.user_id = sp.user_id
+             WHERE sp.is_active = 1 AND u.account_status = N'ACTIVE' AND sp.staff_role IN (N'BS', N'NVCS')`
+          ),
+          mgr.query(
+            `SELECT ai.assigned_staff_user_id AS staff_user_id,
+                    CONVERT(char(8), ai.item_start_time, 108) AS start_hhmmss,
+                    CONVERT(char(8), ai.item_end_time, 108) AS end_hhmmss
+             FROM dbo.appointment_items ai
+             JOIN dbo.appointments a ON ai.appointment_id = a.appointment_id
+             WHERE a.scheduled_date = @0
+               AND a.appointment_status NOT IN (N'CANCELLED', N'HOLD_EXPIRED', N'NO_SHOW')
+               AND (a.appointment_status <> N'HOLDING' OR a.hold_expires_at > SYSDATETIME())
+               AND ai.item_status <> N'CANCELLED'`,
+            [dateStr]
+          ),
+        ]);
+
+        const onLeaveSet = new Set((leaveRows || []).map((r) => Number(r.staff_user_id)));
+        const busyByStaff = new Map();
+        const pushBusyWindow = (userId, startHhmmss, endHhmmss) => {
+          const uid = Number(userId);
+          if (!uid) return;
+          const s = parseHhmmssToMin(startHhmmss);
+          const e = parseHhmmssToMin(endHhmmss);
+          if (!busyByStaff.has(uid)) busyByStaff.set(uid, []);
+          busyByStaff.get(uid).push([s, e]);
+        };
+        for (const r of lockRows || []) pushBusyWindow(r.staff_user_id, r.start_hhmmss, r.end_hhmmss);
+        for (const r of itemRows || []) pushBusyWindow(r.staff_user_id, r.start_hhmmss, r.end_hhmmss);
+
+        const isStaffFree = (userId, segStart, segEnd) => {
+          if (onLeaveSet.has(userId)) return false;
+          const intervals = busyByStaff.get(userId);
+          if (!intervals) return true;
+          return !intervals.some(([bs, be]) => bs < segEnd && be > segStart);
+        };
+
+        const staffByRole = {
+          BS: (staffRows || []).filter((s) => s.staff_role === 'BS').map((s) => Number(s.user_id)),
+          NVCS: (staffRows || []).filter((s) => s.staff_role === 'NVCS').map((s) => Number(s.user_id)),
+        };
+
+        const preferredUid = expertId ? Number(expertId) : null;
+        const preferredStaff = preferredUid
+          ? (staffRows || []).find((s) => Number(s.user_id) === preferredUid) || null
+          : null;
+
+        for (const hour of [8, 9, 10, 11, 13, 14, 15, 16]) {
+          let cursor = hour * 60;
+          const segments = orderedServices.map((svc) => {
+            const dur = Math.max(15, Number(svc.duration_minutes || 45));
+            const seg = {
+              start: cursor,
+              end: cursor + dur,
+              role: String(svc.service_kind || '').toUpperCase() === 'MEDICAL' ? 'BS' : 'NVCS',
+            };
+            cursor += dur;
+            return seg;
+          });
+
+          if (cursor > 17 * 60) continue;
+          if (hour * 60 < 13 * 60 && cursor > 12 * 60) continue;
+
+          let blockedRole = null;
+          for (const seg of segments) {
+            const candidates =
+              preferredStaff && preferredStaff.staff_role === seg.role
+                ? [Number(preferredStaff.user_id)]
+                : staffByRole[seg.role] || [];
+            const hasFree = candidates.some((uid) => isStaffFree(uid, seg.start, seg.end));
+            if (!hasFree) {
+              blockedRole = seg.role;
+              break;
+            }
+          }
+
+          if (blockedRole) {
+            const startHhmmss = minToHhmmss(hour * 60);
+            const endHhmmss = minToHhmmss(cursor);
+            busySlots.push({
+              type: 'staff_pool_exhausted',
+              source: 'staff_pool_exhausted',
+              role: blockedRole,
+              start_at: toLocalIso(startHhmmss),
+              end_at: toLocalIso(endHhmmss),
+              start_time: startHhmmss,
+              end_time: endHhmmss,
+            });
+          }
+        }
       }
     }
 
@@ -694,6 +1066,19 @@ class BookingRepository {
       busy_slots: busySlots,
       pet_busy_slots: busySlots.filter((s) => s.type === 'pet'),
       expert_busy_slots: busySlots.filter((s) => s.type === 'expert'),
+      staff_busy_slots: busySlots.filter((s) => s.type === 'staff_pool_exhausted'),
+      leave_blocked_staff_ids: [
+        ...new Set(
+          (leaveRows || [])
+            .map((r) => Number(r.staff_user_id))
+            .filter((id) => Number.isInteger(id) && id > 0)
+        ),
+      ],
+      staff_locked_shifts: (lockRows || []).map((r) => ({
+        staff_user_id: Number(r.staff_user_id),
+        start_time: String(r.start_hhmmss || '').slice(0, 5),
+        end_time: String(r.end_hhmmss || '').slice(0, 5),
+      })),
     };
   }
 
@@ -717,8 +1102,51 @@ class BookingRepository {
     };
   }
 
-  async updateAppointment(appointmentId, updates) {
-    return await this.findAppointmentById(appointmentId);
+  async updateAppointment(appointmentId, updates = {}, manager = null) {
+    const mgr = manager || this.dataSource;
+    const aptId = Number(appointmentId);
+
+    const scheduledAt = updates.scheduled_at ?? updates.AppointmentAt ?? null;
+    if (scheduledAt) {
+      const scheduledDate = updates.scheduled_date || dayjs(scheduledAt).format('YYYY-MM-DD');
+      const startTime = updates.start_time || dayjs(scheduledAt).format('HH:mm:ss');
+      const endAt = updates.end_at || updates.AppointmentEndAt || scheduledAt;
+      const endTime = updates.end_time || dayjs(endAt).format('HH:mm:ss');
+
+      await mgr.query(
+        `UPDATE dbo.appointments
+         SET scheduled_date = @1,
+             start_time = CONVERT(TIME(0), @2),
+             end_time = CONVERT(TIME(0), @3),
+             scheduled_at = @4,
+             end_at = @5,
+             updated_at = SYSDATETIME(),
+             row_version = row_version + 1
+         WHERE appointment_id = @0`,
+        [aptId, scheduledDate, startTime, endTime, scheduledAt, endAt]
+      );
+
+      if (Array.isArray(updates.items) && updates.items.length > 0) {
+        for (const item of updates.items) {
+          await mgr.query(
+            `UPDATE dbo.appointment_items
+             SET item_start_time = CONVERT(TIME(0), @1),
+                 item_end_time = CONVERT(TIME(0), @2),
+                 assigned_staff_user_id = @3
+             WHERE appointment_item_id = @0 AND appointment_id = @4`,
+            [
+              Number(item.appointment_item_id),
+              item.item_start_time,
+              item.item_end_time,
+              Number(item.assigned_staff_user_id),
+              aptId,
+            ]
+          );
+        }
+      }
+    }
+
+    return await this.findAppointmentById(aptId, null, mgr);
   }
 }
 

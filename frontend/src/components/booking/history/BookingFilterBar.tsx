@@ -167,7 +167,7 @@ export const BookingFilterBar = ({
               }
               placeholder={
                 isVi
-                  ? 'Tìm mã lịch (DL-...), dịch vụ, tên bé hoặc BS/NVCS...'
+                  ? 'Tìm mã lịch (DL-...), dịch vụ, tên bé hoặc chuyên viên...'
                   : 'Search booking code, service, pet, or specialist...'
               }
               className="w-full min-w-0 bg-transparent text-xs sm:text-sm outline-none placeholder:text-[var(--text-muted)]"

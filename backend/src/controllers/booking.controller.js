@@ -9,6 +9,7 @@ class BookingController {
 
     this.listBookings = asyncHandler(this.listBookings.bind(this));
     this.getAvailability = asyncHandler(this.getAvailability.bind(this));
+    this.lookupPublicBooking = asyncHandler(this.lookupPublicBooking.bind(this));
     this.getBookingById = asyncHandler(this.getBookingById.bind(this));
     this.createBooking = asyncHandler(this.createBooking.bind(this));
     this.cancelBooking = asyncHandler(this.cancelBooking.bind(this));
@@ -16,8 +17,13 @@ class BookingController {
   }
 
   async getAvailability(req, res) {
-    const result = await this.bookingService.getBookingAvailability(req.query);
+    const result = await this.bookingService.getBookingAvailability(req.validated?.query ?? req.query);
     return successResponse(res, result, 'Kiểm tra khung giờ trống thành công');
+  }
+
+  async lookupPublicBooking(req, res) {
+    const result = await this.bookingService.lookupPublicBooking(req.validated?.body ?? req.body);
+    return successResponse(res, result, 'Tra cứu lịch hẹn thành công');
   }
 
   async listBookings(req, res) {

@@ -11,7 +11,10 @@ import type {
   BookingStaffReviewEntry,
   Language,
 } from '@/types';
-import { resolveBookingStaffInfo } from '@/data/doctorsDirectory';
+import {
+  resolveLiveBookingStaffInfo,
+  useLiveDoctorsDirectory,
+} from '@/sync/liveBookingStaff';
 import { resolveServiceBySlugOrName } from '@/data/serviceBookingData';
 import type { BookingReviewSubmitPayload } from '@/hooks/booking/useBookingReviewDialog';
 import { ServiceIcon } from '../shared/ServiceIcon';
@@ -60,9 +63,10 @@ export const ReviewBookingDialog = ({
     setError(null);
   }
 
+  const liveDoctors = useLiveDoctorsDirectory();
   const staffInfo = useMemo(
-    () => (booking ? resolveBookingStaffInfo(booking) : null),
-    [booking]
+    () => (booking ? resolveLiveBookingStaffInfo(booking, liveDoctors) : null),
+    [booking, liveDoctors]
   );
   const resolvedService = useMemo(
     () =>

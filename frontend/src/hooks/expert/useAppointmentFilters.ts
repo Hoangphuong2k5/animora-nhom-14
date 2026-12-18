@@ -4,14 +4,30 @@ import { useState, useMemo } from "react";
 import { ExpertAppointment } from "@/types/expert.type";
 import { getTodayLocalIso } from "@/utils/dateFormat";
 
+const VALID_TABS = new Set(["all", "pending", "upcoming", "in_progress", "completed", "cancelled"]);
+const VALID_DATE_RANGES = new Set(["all", "today", "week"]);
+
 export function useAppointmentFilters(
   appointments: ExpertAppointment[],
-  queryCode?: string | null
+  queryCode?: string | null,
+  queryTab?: string | null,
+  queryDate?: string | null
 ) {
-  const [activeTab, setActiveTab] = useState<string>("all");
+  const resolvedTab = queryTab && VALID_TABS.has(queryTab) ? queryTab : "all";
+  const resolvedDate = queryDate && VALID_DATE_RANGES.has(queryDate) ? queryDate : "all";
+
+  const [activeTab, setActiveTab] = useState<string>(resolvedTab);
   const [filterService, setFilterService] = useState<string>("all");
   const [filterPayment, setFilterPayment] = useState<string>("all");
-  const [filterDateRange, setFilterDateRange] = useState<string>("all");
+  const [filterDateRange, setFilterDateRange] = useState<string>(resolvedDate);
+
+  const paramSyncKey = `${resolvedTab}:${resolvedDate}`;
+  const [prevParamSyncKey, setPrevParamSyncKey] = useState<string>(paramSyncKey);
+  if (prevParamSyncKey !== paramSyncKey) {
+    setPrevParamSyncKey(paramSyncKey);
+    setActiveTab(resolvedTab);
+    setFilterDateRange(resolvedDate);
+  }
 
   const [selectedAppt, setSelectedAppt] = useState<ExpertAppointment | null>(() => {
     if (queryCode) {
@@ -24,11 +40,8 @@ export function useAppointmentFilters(
     typeof window !== "undefined" ? getTodayLocalIso() : "2026-11-17"
   );
 
-  const filteredAppointments = useMemo(() => {
+  const baseFilteredAppointments = useMemo(() => {
     return appointments.filter((a) => {
-      // Tab filter
-      if (activeTab !== "all" && a.status !== activeTab) return false;
-
       // Service filter
       if (filterService !== "all" && a.serviceId !== filterService) return false;
 
@@ -44,22 +57,27 @@ export function useAppointmentFilters(
 
       return true;
     });
-  }, [appointments, activeTab, filterService, filterPayment, filterDateRange, todayIso]);
+  }, [appointments, filterService, filterPayment, filterDateRange, todayIso]);
+
+  const filteredAppointments = useMemo(() => {
+    if (activeTab === "all") return baseFilteredAppointments;
+    return baseFilteredAppointments.filter((a) => a.status === activeTab);
+  }, [baseFilteredAppointments, activeTab]);
 
   const tabCounts = useMemo(() => {
     const counts: Record<string, number> = {
-      all: appointments.length,
+      all: baseFilteredAppointments.length,
       pending: 0,
       upcoming: 0,
       in_progress: 0,
       completed: 0,
       cancelled: 0,
     };
-    appointments.forEach((a) => {
+    baseFilteredAppointments.forEach((a) => {
       if (counts[a.status] !== undefined) counts[a.status]++;
     });
     return counts;
-  }, [appointments]);
+  }, [baseFilteredAppointments]);
 
   return {
     activeTab,

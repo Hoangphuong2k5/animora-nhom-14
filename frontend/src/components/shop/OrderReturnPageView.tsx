@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   CheckCircle2,
   Clock,
+  Loader2,
   MapPin,
   Package,
   RefreshCw,
@@ -14,23 +15,25 @@ import {
 } from 'lucide-react';
 import { Language } from '@/types';
 import type { CustomerOrder, ReturnRequestType } from '@/types/order.type';
-import { formatVnd } from '@/utils/cartLogic';
-import { getOrderStatusLabel } from '@/utils/orderSync';
+import { formatVnd } from '@/policies/cartLogic';
+import { getOrderStatusLabel } from '@/sync/orderSync';
 import {
   ORDER_RETURN_REASONS_EN,
   ORDER_RETURN_REASONS_VI,
   evaluateOrderReturnEligibility,
-} from '@/utils/orderReturnPolicy';
+} from '@/policies/orderReturnPolicy';
 
 interface OrderReturnPageViewProps {
   order: CustomerOrder;
   eligibleOrders: CustomerOrder[];
   lang: Language;
+  isSubmitting?: boolean;
   onSelectOrder: (order: CustomerOrder) => void;
   onBack: () => void;
   onSubmitReturn: (payload: {
     order: CustomerOrder;
     productName: string;
+    selectedItems: Array<{ shopOrderItemId: number; quantity: number }>;
     requestType: ReturnRequestType;
     reason: string;
     refundAmount: number;
@@ -41,6 +44,7 @@ export const OrderReturnPageView = ({
   order,
   eligibleOrders,
   lang,
+  isSubmitting = false,
   onSelectOrder,
   onBack,
   onSubmitReturn,
@@ -119,10 +123,23 @@ export const OrderReturnPageView = ({
         : '[Return & Refund]';
 
     const methodSuffix = `(${getMethodLabel()})`;
+    const chosenItems =
+      !isAllItems && targetItem
+        ? [targetItem]
+        : order.items;
+    const selectedItems = chosenItems
+      .filter((it): it is typeof it & { shopOrderItemId: number } =>
+        Boolean(it.shopOrderItemId && it.shopOrderItemId > 0)
+      )
+      .map((it) => ({
+        shopOrderItemId: it.shopOrderItemId,
+        quantity: Math.max(1, it.quantity),
+      }));
 
     onSubmitReturn({
       order,
       productName: selectedProductSummary,
+      selectedItems,
       requestType,
       reason: `${typePrefix} ${combinedReason} ${methodSuffix}`,
       refundAmount: Math.min(maxRefund, order.totalAmount),
@@ -687,17 +704,26 @@ export const OrderReturnPageView = ({
               <button
                 type="submit"
                 data-testid="submit-return-refund-btn"
-                className="btn-primary w-full min-h-[48px] px-6 py-3 text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer shadow-md"
+                disabled={isSubmitting}
+                className="btn-primary w-full min-h-[48px] px-6 py-3 text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed shadow-md"
               >
-                <RotateCcw className="w-4 h-4" />
+                {isSubmitting ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <RotateCcw className="w-4 h-4" />
+                )}
                 <span>
-                  {requestType === 'exchange'
+                  {isSubmitting
                     ? isVi
-                      ? 'Gửi yêu cầu đổi trả sản phẩm'
-                      : 'Submit Exchange Request'
-                    : isVi
-                    ? 'Gửi yêu cầu hoàn hàng / hoàn tiền'
-                    : 'Submit Return & Refund Request'}
+                      ? 'Đang gửi yêu cầu...'
+                      : 'Submitting request...'
+                    : requestType === 'exchange'
+                      ? isVi
+                        ? 'Gửi yêu cầu đổi trả sản phẩm'
+                        : 'Submit Exchange Request'
+                      : isVi
+                        ? 'Gửi yêu cầu hoàn hàng / hoàn tiền'
+                        : 'Submit Return & Refund Request'}
                 </span>
               </button>
 

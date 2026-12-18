@@ -3,6 +3,7 @@ import { AppDataSource } from '../config/data-source.js';
 import notificationService from '../services/notification.service.js';
 import logger from '../utils/logger.js';
 import { runWithTrace } from '../utils/traceContext.js';
+import { managerRepository } from '../repositories/manager.repository.js';
 
 /**
  * REM-03 & Rule 15, 24: Care Reminder Cron Job
@@ -35,8 +36,9 @@ async function processDueCareReminders() {
         return { processedCount: 0, skipped: true };
       }
 
-      const dueReminders = await notificationService.processDueReminders(50);
+      const dueReminders = await notificationService.processDueReminders(50, queryRunner.manager);
       await queryRunner.commitTransaction();
+      await managerRepository.processExpiredReassignments();
 
       logger.info('ReminderJob completed', { processedCount: dueReminders.length });
       return { processedCount: dueReminders.length };
@@ -59,7 +61,7 @@ async function processDueCareReminders() {
 function startReminderJob() {
   return cron.schedule('*/5 * * * *', async () => {
     await processDueCareReminders();
-  });
+  }, { noOverlap: true });
 }
 
 export {

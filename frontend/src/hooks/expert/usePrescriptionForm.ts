@@ -7,14 +7,15 @@ import {
   PrescriptionLine,
 } from "@/types/expert.type";
 import { useExpert } from "@/components/expert/ExpertProvider";
-import { MEDICINE_CATALOG } from "@/data/medicineCatalog";
-import { readLivePrescriptionCatalog } from "@/utils/medicineBoxSync";
-import { createPrescriptionAction } from "@/actions/expert.action";
+import { useLivePrescriptionCatalog } from "@/hooks/expert/useLivePrescriptionCatalog";
+import { getTodayLocalIso } from "@/utils/dateFormat";
+import { getMedicinePrescriptionPresets } from "@/utils/prescriptionPresets";
 import { toast } from "sonner";
 
 export interface UsePrescriptionFormInit {
   appointmentId?: string | null;
   petId?: string | null;
+  medicalRecordId?: string | null;
   autoApplyLatestRecord?: boolean;
 }
 
@@ -22,15 +23,19 @@ export function usePrescriptionForm(
   initialAppointmentOrInit?: ExpertAppointment | UsePrescriptionFormInit | null,
   onSuccess?: () => void
 ) {
-  const { profile, scopedPets, allPets, allOwners, store, addPrescription } = useExpert();
+  const { profile, allPets, allOwners, store, addPrescription } = useExpert();
+  const liveCatalog = useLivePrescriptionCatalog(profile.id);
 
-  // Resolve initial appointment & petId strictly scoped to the logged-in doctor by default
+  const queryMedicalRecordId =
+    initialAppointmentOrInit && !("code" in initialAppointmentOrInit)
+      ? initialAppointmentOrInit.medicalRecordId || ""
+      : "";
+
+  // Resolve initial appointment & petId from either ExpertAppointment or UsePrescriptionFormInit
   const resolvedInit = useMemo(() => {
-    const defaultPetId =
-      store.appointments[0]?.petId || scopedPets[0]?.id || allPets[0]?.id || "";
     if (!initialAppointmentOrInit) {
       return {
-        petId: defaultPetId,
+        petId: store.appointments[0]?.petId || allPets[0]?.id || "",
         appointmentId: "",
       };
     }
@@ -44,55 +49,61 @@ export function usePrescriptionForm(
     const matchedAppt = queryApptId
       ? store.appointments.find((a) => a.id === queryApptId)
       : undefined;
+    const matchedMr = initialAppointmentOrInit.medicalRecordId
+      ? store.medicalRecords.find((r) => r.id === initialAppointmentOrInit.medicalRecordId)
+      : undefined;
     const queryPetId =
       initialAppointmentOrInit.petId ||
       matchedAppt?.petId ||
-      defaultPetId;
+      matchedMr?.petId ||
+      store.appointments[0]?.petId ||
+      allPets[0]?.id ||
+      "";
     return {
       petId: queryPetId,
-      appointmentId: matchedAppt ? matchedAppt.id : "",
+      appointmentId: matchedAppt?.id || matchedMr?.appointmentId || "",
     };
-  }, [initialAppointmentOrInit, store.appointments, scopedPets, allPets]);
+  }, [initialAppointmentOrInit, store.appointments, store.medicalRecords, allPets]);
 
-  const [manualPetSelection, setManualPetSelection] = useState<{
-    expertId: string;
-    petId: string;
-  } | null>(null);
-  const [manualApptSelection, setManualApptSelection] = useState<{
-    expertId: string;
-    apptId: string;
-  } | null>(null);
+  const [manualPetId, setManualPetId] = useState<string | null>(null);
+  const [manualApptId, setManualApptId] = useState<string | null>(null);
 
-  const selectedPetId =
-    manualPetSelection && manualPetSelection.expertId === profile.id
-      ? manualPetSelection.petId
-      : resolvedInit.petId;
-  const selectedApptId =
-    manualApptSelection && manualApptSelection.expertId === profile.id
-      ? manualApptSelection.apptId
-      : resolvedInit.appointmentId;
+  const selectedPetId = manualPetId ?? resolvedInit.petId;
+  const selectedApptId = manualApptId ?? resolvedInit.appointmentId;
 
   const pet = allPets.find((p) => p.id === selectedPetId);
   const owner = pet ? allOwners.find((o) => o.id === pet.ownerId) : null;
 
-  // Latest medical record for this pet (sorted by date descending)
+  // Bệnh án SOAP liên kết (ưu tiên đúng medicalRecordId từ Chặng 1 -> đúng appointmentId -> mới nhất của bé)
   const latestMedicalRecord = useMemo(() => {
     if (!selectedPetId) return undefined;
     const records = store.medicalRecords.filter((r) => r.petId === selectedPetId);
     if (records.length === 0) return undefined;
+    if (queryMedicalRecordId && manualPetId === null && manualApptId === null) {
+      const exactMr = records.find((r) => r.id === queryMedicalRecordId);
+      if (exactMr) return exactMr;
+    }
     if (selectedApptId) {
       const apptRecord = records.find((r) => r.appointmentId === selectedApptId);
       if (apptRecord) return apptRecord;
     }
-    return [...records].sort((a, b) => b.date.localeCompare(a.date))[0];
-  }, [selectedPetId, selectedApptId, store.medicalRecords]);
+    return [...records].sort(
+      (a, b) => b.date.localeCompare(a.date) || Number(b.id) - Number(a.id)
+    )[0];
+  }, [
+    selectedPetId,
+    selectedApptId,
+    queryMedicalRecordId,
+    manualPetId,
+    manualApptId,
+    store.medicalRecords,
+  ]);
 
-  const shouldAutoApplyRecord = Boolean(
-    initialAppointmentOrInit &&
-      !("code" in initialAppointmentOrInit) &&
-      initialAppointmentOrInit.autoApplyLatestRecord &&
-      latestMedicalRecord
-  );
+  const effectiveMedicalRecordId =
+    latestMedicalRecord?.id ||
+    (queryMedicalRecordId && manualPetId === null && manualApptId === null
+      ? queryMedicalRecordId
+      : "");
 
   const [diagnosisOverride, setDiagnosisOverride] = useState<string | null>(null);
   const [severityOverride, setSeverityOverride] = useState<DiseaseSeverity | null>(null);
@@ -100,55 +111,61 @@ export function usePrescriptionForm(
   const [refillInstruction, setRefillInstruction] = useState<string>("");
   const [noteOverride, setNoteOverride] = useState<string | null>(null);
 
-  const diagnosis =
-    diagnosisOverride ??
-    (shouldAutoApplyRecord ? latestMedicalRecord?.diagnosis ?? "" : "");
-  const severity: DiseaseSeverity =
-    severityOverride ??
-    (shouldAutoApplyRecord ? latestMedicalRecord?.severity ?? "mild" : "mild");
-  const refillsAllowed =
-    refillsOverride ??
-    (shouldAutoApplyRecord && latestMedicalRecord?.severity === "severe" ? 0 : 1);
-  const note =
-    noteOverride ?? (shouldAutoApplyRecord ? latestMedicalRecord?.note ?? "" : "");
+  const isLockedSevereBySoap = latestMedicalRecord?.severity === "severe";
+
+  const diagnosis = diagnosisOverride ?? latestMedicalRecord?.diagnosis ?? "";
+  const severity: DiseaseSeverity = isLockedSevereBySoap
+    ? "severe"
+    : severityOverride ?? latestMedicalRecord?.severity ?? "mild";
+  const refillsAllowed = isLockedSevereBySoap
+    ? 0
+    : refillsOverride ?? (severity === "severe" ? 0 : 1);
+  const note = noteOverride ?? latestMedicalRecord?.note ?? "";
 
   const setDiagnosis = (val: string) => setDiagnosisOverride(val);
-  const setSeverity = (val: DiseaseSeverity) => setSeverityOverride(val);
+  const setSeverity = (val: DiseaseSeverity) => {
+    if (isLockedSevereBySoap && val === "mild") {
+      toast.info(
+        "Bệnh án SOAP đã phân loại Bệnh nặng (SEVERE), hệ thống tự động khóa 0 lượt mua lại Online."
+      );
+      return;
+    }
+    setSeverityOverride(val);
+    if (val === "severe") setRefillsOverride(0);
+  };
   const setRefillsAllowed = (val: number) =>
-    setRefillsOverride(Math.max(0, Math.floor(Number.isFinite(val) ? val : 0)));
+    setRefillsOverride(
+      isLockedSevereBySoap ? 0 : Math.max(0, Math.min(10, Math.floor(Number.isFinite(val) ? val : 0)))
+    );
   const setNote = (val: string) => setNoteOverride(val);
 
-  const [lines, setLines] = useState<PrescriptionLine[]>(() => {
-    const firstInStock =
-      MEDICINE_CATALOG.find((m) => m.stock > 0) || MEDICINE_CATALOG[0];
-    return [
-      {
-        medicineId: firstInStock.id,
-        dosage: "1 viên",
-        days: 7,
-        instruction: "Uống 2 lần/ngày sau bữa ăn",
-      },
-    ];
-  });
-
+  const [lines, setLines] = useState<PrescriptionLine[]>([]);
   const [loading, setLoading] = useState(false);
 
   const handleSelectPet = (newPetId: string) => {
-    setManualPetSelection({ expertId: profile.id, petId: newPetId });
+    setManualPetId(newPetId);
+    setDiagnosisOverride(null);
+    setSeverityOverride(null);
+    setRefillsOverride(null);
+    setNoteOverride(null);
     if (selectedApptId) {
       const currentAppt = store.appointments.find((a) => a.id === selectedApptId);
       if (currentAppt && currentAppt.petId !== newPetId) {
-        setManualApptSelection({ expertId: profile.id, apptId: "" });
+        setManualApptId("");
       }
     }
   };
 
   const handleSelectAppt = (newApptId: string) => {
-    setManualApptSelection({ expertId: profile.id, apptId: newApptId });
+    setManualApptId(newApptId);
+    setDiagnosisOverride(null);
+    setSeverityOverride(null);
+    setRefillsOverride(null);
+    setNoteOverride(null);
     if (newApptId) {
       const matched = store.appointments.find((a) => a.id === newApptId);
       if (matched && matched.petId !== selectedPetId) {
-        setManualPetSelection({ expertId: profile.id, petId: matched.petId });
+        setManualPetId(matched.petId);
       }
     }
   };
@@ -165,27 +182,37 @@ export function usePrescriptionForm(
   };
 
   const handleAddLine = () => {
-    const liveCatalog = readLivePrescriptionCatalog(profile.id);
+    const usedIds = new Set(lines.map((l) => l.medicineId));
     const defaultMed =
+      liveCatalog.find((m) => m.stock > 0 && !usedIds.has(m.id)) ||
       liveCatalog.find((m) => m.stock > 0) ||
-      liveCatalog[0] ||
-      MEDICINE_CATALOG[0];
+      liveCatalog[0];
+    if (!defaultMed) {
+      toast.error("Danh mục thuốc từ máy chủ đang trống hoặc đang tải.");
+      return;
+    }
+    if (usedIds.has(defaultMed.id)) {
+      toast.info("Tất cả thuốc còn tồn kho trong danh mục đã nằm trên đơn thuốc.");
+      return;
+    }
+    const presets = getMedicinePrescriptionPresets(defaultMed);
     setLines((prev) => [
       ...prev,
       {
         medicineId: defaultMed.id,
-        dosage: "1 viên",
-        days: 5,
-        instruction: "Dùng theo chỉ định",
+        medicineName: defaultMed.name,
+        unit: defaultMed.unit,
+        unitPrice: defaultMed.price,
+        quantity: presets.defaultQuantity,
+        dosage: presets.defaultDosage,
+        days: presets.defaultDays,
+        instruction: presets.defaultInstruction,
       },
     ]);
   };
 
   const handleAddMedicineFromCatalog = (medicineId: string) => {
-    const liveCatalog = readLivePrescriptionCatalog(profile.id);
-    const med =
-      liveCatalog.find((m) => m.id === medicineId) ||
-      MEDICINE_CATALOG.find((m) => m.id === medicineId);
+    const med = liveCatalog.find((m) => m.id === medicineId);
     if (!med) return;
     if (med.stock <= 0) {
       toast.error(`Thuốc "${med.name}" hiện đã hết tồn kho trong Kho thuốc chung!`);
@@ -198,44 +225,56 @@ export function usePrescriptionForm(
       return;
     }
 
-    const defaultDosage =
-      med.unit.includes("lọ")
-        ? "3 giọt"
-        : med.unit.includes("tuýp")
-        ? "1 lớp mỏng"
-        : med.unit.includes("ống")
-        ? "1 ống"
-        : "1 viên";
-
-    const defaultInstruction =
-      med.form.toLowerCase().includes("nhỏ tai")
-        ? "Nhỏ vào ống tai 2 lần/ngày sau khi vệ sinh sạch"
-        : med.form.toLowerCase().includes("tra mắt")
-        ? "Tra mắt 2 - 3 lần/ngày"
-        : med.form.toLowerCase().includes("ngoài da")
-        ? "Nhỏ trực tiếp lên vùng da gáy (1 liều duy nhất)"
-        : "Uống 2 lần/ngày (sáng - tối) sau bữa ăn";
+    const presets = getMedicinePrescriptionPresets(med);
 
     setLines((prev) => [
       ...prev,
       {
         medicineId: med.id,
-        dosage: defaultDosage,
-        days: med.unit.includes("ống") ? 1 : 7,
-        instruction: defaultInstruction,
+        medicineName: med.name,
+        unit: med.unit,
+        unitPrice: med.price,
+        quantity: presets.defaultQuantity,
+        dosage: presets.defaultDosage,
+        days: presets.defaultDays,
+        instruction: presets.defaultInstruction,
       },
     ]);
-    toast.success(`Đã thêm "${med.name}" vào tờ đơn thuốc`);
+    toast.success(`Đã thêm "${med.name}" vào tờ đơn thuốc ℞`);
   };
 
   const handleRemoveLine = (idx: number) => {
-    if (lines.length <= 1) return;
     setLines((prev) => prev.filter((_, i) => i !== idx));
   };
 
   const handleUpdateLine = (idx: number, patch: Partial<PrescriptionLine>) => {
     setLines((prev) =>
-      prev.map((l, i) => (i === idx ? { ...l, ...patch } : l))
+      prev.map((l, i) => {
+        if (i !== idx) return l;
+        const isSwitchingMedicine =
+          Boolean(patch.medicineId) && patch.medicineId !== l.medicineId;
+        const nextMed = isSwitchingMedicine
+          ? liveCatalog.find((m) => m.id === patch.medicineId)
+          : undefined;
+        const nextPresets = nextMed
+          ? getMedicinePrescriptionPresets(nextMed)
+          : undefined;
+        return {
+          ...l,
+          ...patch,
+          ...(nextMed && nextPresets
+            ? {
+                medicineName: nextMed.name,
+                unit: nextMed.unit,
+                unitPrice: nextMed.price,
+                quantity: patch.quantity ?? nextPresets.defaultQuantity,
+                dosage: patch.dosage ?? nextPresets.defaultDosage,
+                days: patch.days ?? nextPresets.defaultDays,
+                instruction: patch.instruction ?? nextPresets.defaultInstruction,
+              }
+            : {}),
+        };
+      })
     );
   };
 
@@ -244,48 +283,77 @@ export function usePrescriptionForm(
       toast.error("Vui lòng chọn thú cưng và chủ nuôi!");
       return;
     }
+    if (!effectiveMedicalRecordId) {
+      toast.error(
+        "Bé chưa có Bệnh án SOAP cho ca khám này. Vui lòng hoàn tất Chặng 1 (Ghi Bệnh án SOAP) trước khi kê đơn thuốc!"
+      );
+      return;
+    }
     if (!diagnosis.trim()) {
       toast.error("Vui lòng nhập chẩn đoán xác định bệnh!");
       return;
     }
-    if (lines.length === 0 || lines.some((l) => !l.dosage.trim() || !l.instruction.trim())) {
+    if (lines.length === 0) {
+      toast.error("Vui lòng thêm ít nhất 1 loại thuốc vào đơn!");
+      return;
+    }
+    if (lines.some((l) => !l.dosage.trim() || !l.instruction.trim())) {
       toast.error("Vui lòng nhập đầy đủ liều dùng và hướng dẫn sử dụng cho tất cả thuốc!");
       return;
     }
-    const liveCatalog = readLivePrescriptionCatalog(profile.id);
-    const outOfStockLine = lines.find((l) => {
-      const m =
-        liveCatalog.find((item) => item.id === l.medicineId) ||
-        MEDICINE_CATALOG.find((item) => item.id === l.medicineId);
-      return !m || m.stock <= 0;
-    });
-    if (outOfStockLine) {
-      toast.error("Đơn thuốc có dược phẩm đã hết tồn kho trong Shop. Vui lòng chọn thuốc khác!");
-      return;
+    const seenIds = new Set<string>();
+    for (const l of lines) {
+      if (seenIds.has(l.medicineId)) {
+        toast.error("Đơn thuốc bị trùng sản phẩm. Vui lòng gộp số lượng trên 1 dòng duy nhất!");
+        return;
+      }
+      seenIds.add(l.medicineId);
+      const qty = Math.max(1, Math.round(Number(l.quantity ?? 1) || 1));
+      const m = liveCatalog.find((item) => item.id === l.medicineId);
+      if (!m || m.stock <= 0) {
+        toast.error(`Thuốc "${m?.name || l.medicineName || l.medicineId}" hiện đã hết tồn kho!`);
+        return;
+      }
+      if (qty > m.stock) {
+        toast.error(
+          `Thuốc "${m.name}" chỉ còn ${m.stock} ${m.unit} trong kho (đang kê ${qty} ${m.unit}).`
+        );
+        return;
+      }
     }
 
     setLoading(true);
     try {
-      const res = await createPrescriptionAction({
+      const normalizedLines: PrescriptionLine[] = lines.map((l) => ({
+        ...l,
+        quantity: Math.max(1, Math.round(Number(l.quantity ?? 1) || 1)),
+        days: Math.max(1, Math.round(Number(l.days ?? 5) || 5)),
+        dosage: l.dosage.trim(),
+        instruction: l.instruction.trim(),
+      }));
+
+      const res = await addPrescription({
+        id: "",
+        code: "",
+        expertId: profile.id,
         petId: pet.id,
         ownerId: owner.id,
-        appointmentId: selectedApptId || undefined,
+        appointmentId: selectedApptId || latestMedicalRecord?.appointmentId || undefined,
+        medicalRecordId: effectiveMedicalRecordId,
+        issuedAt: getTodayLocalIso(),
         diagnosis: diagnosis.trim(),
         severity,
         refillsAllowed: severity === "severe" ? 0 : refillsAllowed,
         refillInstruction: refillInstruction.trim() || undefined,
-        lines,
-        note: note.trim(),
+        refillsUsed: 0,
+        refillLog: [],
+        lines: normalizedLines,
+        note: note.trim() || undefined,
       });
 
-      if (res.success && res.data) {
-        addPrescription(res.data);
+      if (res.ok) {
         onSuccess?.();
-      } else {
-        toast.error(res.message || "Không thể phát hành đơn thuốc.");
       }
-    } catch {
-      toast.error("Đã xảy ra lỗi khi tạo đơn thuốc.");
     } finally {
       setLoading(false);
     }

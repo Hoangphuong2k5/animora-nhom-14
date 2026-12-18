@@ -33,8 +33,17 @@ export const AboutClinicTourAndFaqSection: React.FC<AboutClinicTourAndFaqSection
   onToggleFaq,
   onNavigate,
 }) => {
-  const { clinic, phoneHref, mailtoHref, openingHoursVi, openingHoursEn } =
-    useLiveClinicSettings();
+  const {
+    clinic,
+    policies,
+    phoneHref,
+    mailtoHref,
+    openingHoursVi,
+    openingHoursEn,
+    openingHoursShortVi,
+    openingHoursShortEn,
+    lunchWindowLabel,
+  } = useLiveClinicSettings();
   return (
     <>
       {/* ========================================================
@@ -45,7 +54,7 @@ export const AboutClinicTourAndFaqSection: React.FC<AboutClinicTourAndFaqSection
         <div className="text-center max-w-3xl mx-auto space-y-3">
           <span
             className="inline-block uppercase font-bold tracking-widest text-xs"
-            style={{ color: 'var(--coral)' }}
+            style={{ color: 'var(--coral-text)' }}
           >
             {isVi ? 'CƠ SỞ VẬT CHẤT TIÊU CHUẨN' : 'OUR SANCTUARY & CLINIC'}
           </span>
@@ -110,7 +119,7 @@ export const AboutClinicTourAndFaqSection: React.FC<AboutClinicTourAndFaqSection
             <div className="space-y-2">
               <span
                 className="text-xs font-bold uppercase tracking-wider"
-                style={{ color: 'var(--coral)' }}
+                style={{ color: 'var(--coral-text)' }}
               >
                 {isVi ? 'Tiêu chuẩn quốc tế' : 'International Standard'}
               </span>
@@ -174,6 +183,14 @@ export const AboutClinicTourAndFaqSection: React.FC<AboutClinicTourAndFaqSection
             <div className="space-y-3">
               {faqs.map((faq, fIdx) => {
                 const isOpen = openFaqIdx === fIdx;
+                const answerText =
+                  fIdx === 2
+                    ? isVi
+                      ? `Ba mẹ đặt lịch trực tuyến trước tối thiểu ${policies.onlineMinLeadHours} giờ trong khung giờ hoạt động ${openingHoursShortVi} (nghỉ trưa ${lunchWindowLabel}). Hệ thống minh bạch bảng giá theo loài và cân nặng, hỗ trợ thanh toán VietQR PayOS hoặc tại quầy.`
+                      : `Book online at least ${policies.onlineMinLeadHours} hours ahead during ${openingHoursShortEn} (lunch break ${lunchWindowLabel}). Transparent species & weight pricing with PayOS VietQR or counter payment.`
+                    : isVi
+                      ? faq.aVi
+                      : faq.aEn;
                 return (
                   <div
                     key={fIdx}
@@ -181,6 +198,7 @@ export const AboutClinicTourAndFaqSection: React.FC<AboutClinicTourAndFaqSection
                   >
                     <button
                       type="button"
+                      aria-expanded={isOpen}
                       onClick={() => onToggleFaq(fIdx)}
                       className="w-full p-5 text-left flex items-center justify-between gap-4 font-bold text-sm sm:text-base cursor-pointer"
                       style={{ color: 'var(--text)' }}
@@ -190,7 +208,7 @@ export const AboutClinicTourAndFaqSection: React.FC<AboutClinicTourAndFaqSection
                         className={`w-4 h-4 shrink-0 transition-transform ${
                           isOpen ? 'rotate-180' : ''
                         }`}
-                        style={{ color: 'var(--coral)' }}
+                        style={{ color: 'var(--coral-text)' }}
                       />
                     </button>
                     {isOpen && (
@@ -201,7 +219,7 @@ export const AboutClinicTourAndFaqSection: React.FC<AboutClinicTourAndFaqSection
                           color: 'var(--text-muted)',
                         }}
                       >
-                        {isVi ? faq.aVi : faq.aEn}
+                        {answerText}
                       </div>
                     )}
                   </div>
@@ -220,7 +238,7 @@ export const AboutClinicTourAndFaqSection: React.FC<AboutClinicTourAndFaqSection
           >
             <span
               className="inline-block uppercase font-bold tracking-widest text-xs"
-              style={{ color: 'var(--coral)' }}
+              style={{ color: 'var(--coral-text)' }}
             >
               {isVi ? 'THÔNG TIN LIÊN HỆ' : 'VISIT & CONTACT'}
             </span>

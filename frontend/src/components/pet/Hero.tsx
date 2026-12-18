@@ -1,6 +1,28 @@
+'use client';
+
+import { useSyncExternalStore } from 'react';
 import { Language } from '@/types';
 import { translations } from '@/data/translations';
-import { CONTACT_INFO } from '@/constants/contact.constant';
+import { useLiveClinicSettings } from '@/hooks/portal/useLiveClinicSettings';
+
+function subscribeEffectsAttribute(callback: () => void) {
+  if (typeof document === 'undefined') return () => {};
+  const observer = new MutationObserver(callback);
+  observer.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ['data-effects'],
+  });
+  return () => observer.disconnect();
+}
+
+function getEffectsEnabledSnapshot(): boolean {
+  if (typeof document === 'undefined') return false;
+  return document.documentElement.getAttribute('data-effects') !== 'disabled';
+}
+
+function getServerEffectsSnapshot(): boolean {
+  return false;
+}
 
 interface HeroProps {
   lang: Language;
@@ -16,6 +38,16 @@ const PawIcon = ({ className = 'w-5 h-5' }: { className?: string }) => (
 
 export const Hero = ({ lang, darkMode = false, onOpenConsultation }: HeroProps) => {
   const t = translations[lang].hero;
+  const liveSettings = useLiveClinicSettings();
+  const effectsEnabled = useSyncExternalStore(
+    subscribeEffectsAttribute,
+    getEffectsEnabledSnapshot,
+    getServerEffectsSnapshot
+  );
+  const callLabel =
+    lang === 'vi'
+      ? `Gọi ngay: ${liveSettings.clinic.hotline}`
+      : `Call us: ${liveSettings.clinic.hotline}`;
 
   return (
     <section
@@ -36,7 +68,9 @@ export const Hero = ({ lang, darkMode = false, onOpenConsultation }: HeroProps) 
       >
         {/* Bottom-left tilted Paw Print Icon (matching reference layout, above wave) */}
         <div
-          className="hidden sm:block absolute left-[9%] min-[960px]:left-[13%] bottom-[22%] opacity-45 transition-transform duration-700 animate-float-slow z-20"
+          className={`hidden sm:block absolute left-[9%] min-[960px]:left-[13%] bottom-[22%] opacity-45 z-20 ${
+            effectsEnabled ? 'transition-transform duration-700 animate-float-slow' : ''
+          }`}
           style={{
             color: 'var(--text)',
             transform: 'rotate(-16deg)',
@@ -53,7 +87,7 @@ export const Hero = ({ lang, darkMode = false, onOpenConsultation }: HeroProps) 
             alt="Animora Pet Care Spa — Dog, Cat, Rabbit and Hamster"
             loading="eager"
             fetchPriority="high"
-            decoding="sync"
+            decoding="async"
             className="h-full w-auto object-contain object-bottom translate-x-[2%] -translate-y-[clamp(22px,2.8vw,42px)]"
           />
         </picture>
@@ -72,14 +106,18 @@ export const Hero = ({ lang, darkMode = false, onOpenConsultation }: HeroProps) 
               alt="Animora Pet Care Spa — Dog, Cat, Rabbit and Hamster"
               loading="eager"
               fetchPriority="high"
-              decoding="sync"
+              decoding="async"
               className="h-[290px] sm:h-[350px] w-auto object-contain object-bottom"
             />
           </picture>
         </div>
 
         {/* Right Text & Actions Block */}
-        <div className="w-full min-[960px]:w-[53%] xl:w-[50%] ml-auto flex flex-col items-start min-[960px]:items-end space-y-6 max-w-[640px] animate-fade-up">
+        <div
+          className={`w-full min-[960px]:w-[53%] xl:w-[50%] ml-auto flex flex-col items-start space-y-6 max-w-[640px] ${
+            effectsEnabled ? 'animate-fade-up' : ''
+          }`}
+        >
           {/* Headline with 2 Decorative Background Paw Prints */}
           <div className="relative w-full text-left">
             {/* Top-left paw print behind first word of headline */}
@@ -117,9 +155,9 @@ export const Hero = ({ lang, darkMode = false, onOpenConsultation }: HeroProps) 
             </h1>
           </div>
 
-          {/* Subline (Right-aligned on desktop, bold keyword "is safe" / "an toàn") */}
+          {/* Subline (Left-aligned across all viewports for consistent scan axis) */}
           <p
-            className="w-full text-left min-[960px]:text-right leading-relaxed font-normal [text-wrap:balance]"
+            className="w-full text-left leading-relaxed font-normal [text-wrap:balance]"
             style={{
               fontSize: 'clamp(16px, 1.45vw, 21px)',
               color: 'var(--text)',
@@ -135,28 +173,14 @@ export const Hero = ({ lang, darkMode = false, onOpenConsultation }: HeroProps) 
             {t.subtitleAfter}
           </p>
 
-          {/* 2 Side-by-Side Rounded Rectangular Buttons with Paw Icons */}
-          <div className="w-full flex flex-col sm:flex-row items-stretch sm:items-center justify-start min-[960px]:justify-end gap-3.5 pt-1">
-            {/* Outline Call Button */}
-            <a
-              href={CONTACT_INFO.phoneHref}
-              className="h-[54px] sm:h-[56px] px-6 sm:px-7 rounded-[10px] flex items-center justify-center gap-3 text-sm sm:text-[15px] font-semibold border transition-all duration-200 hover:scale-[1.02] shrink-0"
-              style={{
-                borderColor: 'var(--text)',
-                color: 'var(--text)',
-                backgroundColor: 'color-mix(in srgb, var(--surface) 55%, transparent)',
-              }}
-            >
-              <PawIcon className="w-5 h-5 shrink-0" />
-              <span className="whitespace-nowrap">{t.btnCall}</span>
-            </a>
-
-            {/* Filled Primary Schedule Button */}
+          {/* 2 Side-by-Side Pill Buttons with Paw Icons */}
+          <div className="w-full flex flex-col sm:flex-row items-stretch sm:items-center justify-start gap-3.5 pt-1">
+            {/* Filled Primary Schedule Button first on left scan line */}
             <button
               type="button"
               data-testid="hero-book-btn"
               onClick={onOpenConsultation}
-              className="h-[54px] sm:h-[56px] px-7 sm:px-8 rounded-[10px] flex items-center justify-center gap-3 text-sm sm:text-[15px] font-semibold shadow-md transition-all duration-200 hover:scale-[1.02] hover:opacity-95 whitespace-nowrap cursor-pointer"
+              className="h-[54px] sm:h-[56px] px-7 sm:px-8 rounded-full flex items-center justify-center gap-3 text-sm sm:text-[15px] font-semibold shadow-md transition-all duration-200 hover:scale-[1.02] hover:opacity-95 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--coral)]"
               style={{
                 backgroundColor: 'var(--primary)',
                 color: 'var(--on-primary)',
@@ -165,10 +189,24 @@ export const Hero = ({ lang, darkMode = false, onOpenConsultation }: HeroProps) 
               <PawIcon className="w-5 h-5 shrink-0" />
               <span>{t.btnBook}</span>
             </button>
+
+            {/* Outline Call Button */}
+            <a
+              href={liveSettings.phoneHref}
+              className="h-[54px] sm:h-[56px] px-6 sm:px-7 rounded-full flex items-center justify-center gap-3 text-sm sm:text-[15px] font-semibold border transition-all duration-200 hover:scale-[1.02] shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--coral)]"
+              style={{
+                borderColor: 'var(--text)',
+                color: 'var(--text)',
+                backgroundColor: 'color-mix(in srgb, var(--surface) 55%, transparent)',
+              }}
+            >
+              <PawIcon className="w-5 h-5 shrink-0" />
+              <span className="whitespace-nowrap">{callLabel}</span>
+            </a>
           </div>
 
-          {/* Unboxed Right-Aligned Social Proof */}
-          <div className="w-full flex flex-col items-start min-[960px]:items-end text-left min-[960px]:text-right pt-2 space-y-2">
+          {/* Unboxed Left-Aligned Social Proof */}
+          <div className="w-full flex flex-col items-start text-left pt-2 space-y-2">
             <p
               className="text-sm sm:text-base font-normal"
               style={{ color: 'var(--text-muted)' }}
@@ -194,12 +232,15 @@ export const Hero = ({ lang, darkMode = false, onOpenConsultation }: HeroProps) 
           fill={darkMode ? '#F4B6C2' : '#E895A5'}
           fillOpacity={darkMode ? 0.18 : 0.38}
         >
-          <animate suppressHydrationWarning
-            attributeName="d"
-            dur="11s"
-            repeatCount="indefinite"
-            values="M0,48 C200,118 420,124 640,78 C860,32 1060,2 1240,26 C1330,40 1400,58 1440,46 L1440,160 L0,160 Z; M0,58 C210,106 430,134 650,86 C870,40 1070,10 1250,20 C1335,34 1405,52 1440,40 L1440,160 L0,160 Z; M0,48 C200,118 420,124 640,78 C860,32 1060,2 1240,26 C1330,40 1400,58 1440,46 L1440,160 L0,160 Z"
-          />
+          {effectsEnabled && (
+            <animate
+              suppressHydrationWarning
+              attributeName="d"
+              dur="11s"
+              repeatCount="indefinite"
+              values="M0,48 C200,118 420,124 640,78 C860,32 1060,2 1240,26 C1330,40 1400,58 1440,46 L1440,160 L0,160 Z; M0,58 C210,106 430,134 650,86 C870,40 1070,10 1250,20 C1335,34 1405,52 1440,40 L1440,160 L0,160 Z; M0,48 C200,118 420,124 640,78 C860,32 1060,2 1240,26 C1330,40 1400,58 1440,46 L1440,160 L0,160 Z"
+            />
+          )}
         </path>
 
         {/* Wave Layer 2 (Mid Ripple): Warm Coral-Pink */}
@@ -208,12 +249,15 @@ export const Hero = ({ lang, darkMode = false, onOpenConsultation }: HeroProps) 
           fill={darkMode ? '#F4B6C2' : '#F4B6C2'}
           fillOpacity={darkMode ? 0.28 : 0.62}
         >
-          <animate suppressHydrationWarning
-            attributeName="d"
-            dur="9s"
-            repeatCount="indefinite"
-            values="M0,60 C195,126 415,132 635,88 C855,44 1055,6 1238,32 C1328,48 1398,66 1440,54 L1440,160 L0,160 Z; M0,68 C205,116 425,140 645,94 C865,50 1065,12 1245,26 C1332,42 1402,60 1440,48 L1440,160 L0,160 Z; M0,60 C195,126 415,132 635,88 C855,44 1055,6 1238,32 C1328,48 1398,66 1440,54 L1440,160 L0,160 Z"
-          />
+          {effectsEnabled && (
+            <animate
+              suppressHydrationWarning
+              attributeName="d"
+              dur="9s"
+              repeatCount="indefinite"
+              values="M0,60 C195,126 415,132 635,88 C855,44 1055,6 1238,32 C1328,48 1398,66 1440,54 L1440,160 L0,160 Z; M0,68 C205,116 425,140 645,94 C865,50 1065,12 1245,26 C1332,42 1402,60 1440,48 L1440,160 L0,160 Z; M0,60 C195,126 415,132 635,88 C855,44 1055,6 1238,32 C1328,48 1398,66 1440,54 L1440,160 L0,160 Z"
+            />
+          )}
         </path>
 
         {/* Wave Layer 3 (Main Foreground Wave): Blends seamlessly into var(--bg) */}
@@ -221,12 +265,15 @@ export const Hero = ({ lang, darkMode = false, onOpenConsultation }: HeroProps) 
           d="M0,72 C200,136 420,142 640,98 C860,54 1060,12 1240,40 C1330,56 1400,74 1440,64 L1440,160 L0,160 Z"
           fill="var(--bg)"
         >
-          <animate suppressHydrationWarning
-            attributeName="d"
-            dur="12s"
-            repeatCount="indefinite"
-            values="M0,72 C200,136 420,142 640,98 C860,54 1060,12 1240,40 C1330,56 1400,74 1440,64 L1440,160 L0,160 Z; M0,80 C210,126 415,148 635,104 C855,60 1065,18 1235,34 C1325,50 1395,68 1440,58 L1440,160 L0,160 Z; M0,72 C200,136 420,142 640,98 C860,54 1060,12 1240,40 C1330,56 1400,74 1440,64 L1440,160 L0,160 Z"
-          />
+          {effectsEnabled && (
+            <animate
+              suppressHydrationWarning
+              attributeName="d"
+              dur="12s"
+              repeatCount="indefinite"
+              values="M0,72 C200,136 420,142 640,98 C860,54 1060,12 1240,40 C1330,56 1400,74 1440,64 L1440,160 L0,160 Z; M0,80 C210,126 415,148 635,104 C855,60 1065,18 1235,34 C1325,50 1395,68 1440,58 L1440,160 L0,160 Z; M0,72 C200,136 420,142 640,98 C860,54 1060,12 1240,40 C1330,56 1400,74 1440,64 L1440,160 L0,160 Z"
+            />
+          )}
         </path>
 
         {/* Delicate Crest Highlight Line along the Main Wave */}
@@ -238,12 +285,15 @@ export const Hero = ({ lang, darkMode = false, onOpenConsultation }: HeroProps) 
           strokeWidth="2"
           vectorEffect="non-scaling-stroke"
         >
-          <animate suppressHydrationWarning
-            attributeName="d"
-            dur="12s"
-            repeatCount="indefinite"
-            values="M0,72 C200,136 420,142 640,98 C860,54 1060,12 1240,40 C1330,56 1400,74 1440,64; M0,80 C210,126 415,148 635,104 C855,60 1065,18 1235,34 C1325,50 1395,68 1440,58; M0,72 C200,136 420,142 640,98 C860,54 1060,12 1240,40 C1330,56 1400,74 1440,64"
-          />
+          {effectsEnabled && (
+            <animate
+              suppressHydrationWarning
+              attributeName="d"
+              dur="12s"
+              repeatCount="indefinite"
+              values="M0,72 C200,136 420,142 640,98 C860,54 1060,12 1240,40 C1330,56 1400,74 1440,64; M0,80 C210,126 415,148 635,104 C855,60 1065,18 1235,34 C1325,50 1395,68 1440,58; M0,72 C200,136 420,142 640,98 C860,54 1060,12 1240,40 C1330,56 1400,74 1440,64"
+            />
+          )}
         </path>
       </svg>
     </section>

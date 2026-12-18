@@ -1,4 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { toast } from 'sonner';
+import { ApiError } from '@/services/animora/apiClient';
 import {
   CartItem,
   Language,
@@ -11,7 +13,6 @@ import { UNDO_TOAST_DURATION_MS } from '@/constants/cart.constant';
 import {
   acceptCartItemPriceChange,
   buildBuyNowCartItem,
-  calculateCartSummary,
   changeCartItemSpec,
   clampQuantity,
   filterSelectedCartItems,
@@ -19,34 +20,42 @@ import {
   mergeGuestCartIntoUserCart,
   removeCheckedOutCartItems,
   resolveProductSpecDetails,
-} from '@/utils/cartLogic';
+} from '@/policies/cartLogic';
 import {
   savePendingAuthAction,
   type PendingAddToCartAction,
   type PendingBuyNowAction,
 } from '@/utils/pendingAuthAction';
 import {
+  GUEST_CART_STORAGE_KEY,
+  clearGuestCartState,
   clearScopedBuyNowSession,
   getScopedCartStateKey,
+  loadGuestCartState,
   loadScopedBuyNowSession,
   loadScopedCartState,
+  saveGuestCartState,
   saveScopedBuyNowSession,
   saveScopedCartState,
-} from '@/utils/userCartScope';
+} from '@/policies/userCartScope';
 import {
   applyPendingAddToCartToUserCart,
-  buildGuestAddToCartRedirect,
   buildGuestBuyNowRedirect,
   resolvePendingBuyNowCartItem,
   upsertProductInCartList,
 } from './cartPendingActions';
 import { ToastOptions } from './useAnimoraPreferences';
 import type { Prescription } from '@/types/expert.type';
-import { MEDICINE_CATALOG } from '@/data/medicineCatalog';
-import { SHOP_PRODUCTS } from '@/data/shopData';
-import { recordPrescriptionRefillOrder } from '@/utils/clinicalSync';
-import { createCustomerOrderInStorage } from '@/utils/orderSync';
-import { recordVoucherUsageInStorage } from '@/utils/voucherSync';
+import { ORDERS_SYNC_EVENT } from '@/sync/orderSync';
+import {
+  addCartItemApi,
+  fetchCartApi,
+  removeCartItemApi,
+  updateCartItemApi,
+  type BackendCartItemDTO,
+} from '@/services/animora/cartApi';
+import { createOrderApi } from '@/services/animora/orderApi';
+import { createPayosPaymentLinkApi } from '@/services/animora/paymentApi';
 
 interface UseAnimoraCartParams {
   lang: Language;
@@ -77,7 +86,13 @@ export function useAnimoraCart({
 }: UseAnimoraCartParams) {
   const [cart, setCart] = useState<CartItem[]>([]);
   const cartRef = useRef<CartItem[]>([]);
+  const productsRef = useRef<Product[]>(products);
+  const cartItemIdByProductRef = useRef<Map<string, number>>(new Map());
   const loadedCartScopeKeyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    productsRef.current = products;
+  }, [products]);
   const [selectedCartKeys, setSelectedCartKeys] = useState<string[]>([]);
   const [savedForLater, setSavedForLater] = useState<CartItem[]>([]);
   const [appliedCoupon, setAppliedCoupon] = useState<string>('');
@@ -88,26 +103,89 @@ export function useAnimoraCart({
   const [buyNowCoupon, setBuyNowCoupon] = useState<string>('');
   const [buyNowNote, setBuyNowNote] = useState<string>('');
 
-  const hydrateCartFromStorage = useCallback(() => {
-    // Hydration & reset theo từng tài khoản được xử lý đồng bộ trong useEffect([currentUser, isStorageHydrated])
-  }, []);
+  const mapBackendCartItems = useCallback(
+    (rows: BackendCartItemDTO[]): CartItem[] => {
+      const nextMap = new Map<string, number>();
+      const mapped: CartItem[] = rows.map((row) => {
+        const pidStr = String(row.product_id);
+        nextMap.set(pidStr, row.cart_item_id);
+        const matchedProd = productsRef.current.find((p) => p.id === pidStr);
+        const prod: Product = matchedProd || {
+          id: pidStr,
+          slug: row.product_code?.toLowerCase() || pidStr,
+          name: row.product_name,
+          price: Number(row.unit_price || 0),
+          category: row.requires_prescription ? 'medicine' : 'care',
+          brand: row.brand || undefined,
+          spec: row.unit_name || undefined,
+          image:
+            row.thumbnail_url ||
+            (row.requires_prescription
+              ? '/assets/products/rx-synulox-250mg.png'
+              : '/assets/products/nutripet-organic-2kg.png'),
+          stock: Number(row.stock_quantity || 0),
+          description: '',
+          rating: 5,
+          requiresPrescription: Boolean(row.requires_prescription),
+        };
+        return {
+          productId: pidStr,
+          product: prod,
+          quantity: Number(row.quantity || 1),
+          selectedSpec: prod.spec,
+          unitPriceAtAdd: Number(row.unit_price || prod.price),
+          prescriptionId: row.prescription_item_id ? String(row.prescription_item_id) : undefined,
+          prescriptionCode: row.prescription_code || undefined,
+        };
+      });
+      cartItemIdByProductRef.current = nextMap;
+      return mapped;
+    },
+    []
+  );
 
-  // Tách biệt hoàn toàn giỏ hàng, mua sau, coupon, ghi chú và phiên mua ngay theo từng tài khoản
+  const syncCartFromBackend = useCallback(async () => {
+    if (!currentUser) return;
+    try {
+      const res = await fetchCartApi();
+      const mapped = mapBackendCartItems(res.items || []);
+      cartRef.current = mapped;
+      setCart(mapped);
+      setSelectedCartKeys((prev) => {
+        const validKeys = mapped.map((i) => getCartItemKey(i.productId, i.selectedSpec));
+        if (prev.length === 0) return validKeys;
+        const retained = prev.filter((k) => validKeys.includes(k));
+        return retained.length > 0 ? retained : validKeys;
+      });
+    } catch {
+      // keep existing UI state if unauthenticated / network transient
+    }
+  }, [currentUser, mapBackendCartItems]);
+
+  const hydrateCartFromStorage = useCallback(() => {
+    void syncCartFromBackend();
+  }, [syncCartFromBackend]);
+
+  // Đồng bộ giỏ hàng thật từ SQL Server (/api/v1/cart) theo tài khoản hoặc giỏ cục bộ của Guest
   useEffect(() => {
     if (!isStorageHydrated) return;
     let cancelled = false;
-    const scopeKey = getScopedCartStateKey(currentUser);
+    const scopeKey = currentUser
+      ? getScopedCartStateKey(currentUser)
+      : GUEST_CART_STORAGE_KEY;
     loadedCartScopeKeyRef.current = scopeKey;
 
     queueMicrotask(() => {
       if (cancelled) return;
       if (!currentUser) {
-        cartRef.current = [];
-        setCart([]);
-        setSelectedCartKeys([]);
-        setSavedForLater([]);
-        setAppliedCoupon('');
-        setOrderNote('');
+        const guestCart = loadGuestCartState();
+        cartRef.current = guestCart.items;
+        cartItemIdByProductRef.current.clear();
+        setCart(guestCart.items);
+        setSelectedCartKeys(guestCart.selectedKeys);
+        setSavedForLater(guestCart.savedForLater);
+        setAppliedCoupon(guestCart.appliedCoupon);
+        setOrderNote(guestCart.orderNote);
         setBuyNowItem(null);
         setCheckoutIntent('cart');
         setBuyNowCoupon('');
@@ -117,28 +195,98 @@ export function useAnimoraCart({
       }
 
       const scoped = loadScopedCartState(currentUser);
-      cartRef.current = scoped.items;
-      setCart(scoped.items);
-      setSelectedCartKeys(scoped.selectedKeys);
-      setSavedForLater(scoped.savedForLater);
-      setAppliedCoupon(scoped.appliedCoupon);
-      setOrderNote(scoped.orderNote);
+      const guestCart = loadGuestCartState();
+      const hasGuestItems = guestCart.items.length > 0;
+      const hasGuestSaved = guestCart.savedForLater.length > 0;
+
+      if (hasGuestItems || hasGuestSaved) {
+        clearGuestCartState();
+      }
+
+      const mergedSaved = [
+        ...scoped.savedForLater,
+        ...guestCart.savedForLater.filter(
+          (g) =>
+            !scoped.savedForLater.some(
+              (s) =>
+                getCartItemKey(s.productId, s.selectedSpec) ===
+                getCartItemKey(g.productId, g.selectedSpec)
+            )
+        ),
+      ];
+      setSavedForLater(mergedSaved);
+      setAppliedCoupon('');
+      setOrderNote(scoped.orderNote || guestCart.orderNote || '');
 
       const scopedBuyNow = loadScopedBuyNowSession(currentUser);
       setBuyNowItem(scopedBuyNow.item);
       setCheckoutIntent(scopedBuyNow.intent);
       setBuyNowCoupon(scopedBuyNow.coupon);
       setBuyNowNote(scopedBuyNow.note);
+
+      if (hasGuestItems) {
+        const mergedLocal = mergeGuestCartIntoUserCart(
+          scoped.items,
+          guestCart.items,
+          productsRef.current
+        );
+        const mergedKeys = Array.from(
+          new Set([...scoped.selectedKeys, ...guestCart.selectedKeys])
+        ).filter((k) =>
+          mergedLocal.some(
+            (i) => getCartItemKey(i.productId, i.selectedSpec) === k
+          )
+        );
+        cartRef.current = mergedLocal;
+        setCart(mergedLocal);
+        setSelectedCartKeys(
+          mergedKeys.length > 0
+            ? mergedKeys
+            : mergedLocal.map((i) => getCartItemKey(i.productId, i.selectedSpec))
+        );
+
+        const syncPromises = guestCart.items
+          .map((item) => {
+            const numericProdId = Number(item.productId);
+            if (!Number.isInteger(numericProdId) || numericProdId <= 0) {
+              return null;
+            }
+            return addCartItemApi({
+              productId: numericProdId,
+              quantity: item.quantity,
+            }).catch(() => null);
+          })
+          .filter(Boolean);
+
+        void Promise.all(syncPromises).finally(() => {
+          if (!cancelled) {
+            void syncCartFromBackend();
+          }
+        });
+      } else {
+        void syncCartFromBackend();
+      }
     });
 
     return () => {
       cancelled = true;
     };
-  }, [currentUser, isStorageHydrated]);
+  }, [currentUser, isStorageHydrated, syncCartFromBackend]);
 
   useEffect(() => {
     cartRef.current = cart;
-    if (!isStorageHydrated || !currentUser) return;
+    if (!isStorageHydrated) return;
+    if (!currentUser) {
+      if (loadedCartScopeKeyRef.current !== GUEST_CART_STORAGE_KEY) return;
+      saveGuestCartState({
+        items: cart,
+        selectedKeys: selectedCartKeys,
+        savedForLater,
+        appliedCoupon,
+        orderNote,
+      });
+      return;
+    }
     if (loadedCartScopeKeyRef.current !== getScopedCartStateKey(currentUser)) {
       return;
     }
@@ -146,7 +294,7 @@ export function useAnimoraCart({
       items: cart,
       selectedKeys: selectedCartKeys,
       savedForLater,
-      appliedCoupon,
+      appliedCoupon: '',
       orderNote,
     });
   }, [
@@ -179,37 +327,104 @@ export function useAnimoraCart({
     isStorageHydrated,
   ]);
 
-  const handleMergeCartOnUserLogin = useCallback((user: UserAccount) => {
-    const scopeKey = getScopedCartStateKey(user);
-    loadedCartScopeKeyRef.current = scopeKey;
-    const scoped = loadScopedCartState(user);
-    cartRef.current = scoped.items;
-    setCart(scoped.items);
-    setSelectedCartKeys(scoped.selectedKeys);
-    setSavedForLater(scoped.savedForLater);
-    setAppliedCoupon(scoped.appliedCoupon);
-    setOrderNote(scoped.orderNote);
-    const scopedBuyNow = loadScopedBuyNowSession(user);
-    setBuyNowItem(scopedBuyNow.item);
-    setCheckoutIntent(scopedBuyNow.intent);
-    setBuyNowCoupon(scopedBuyNow.coupon);
-    setBuyNowNote(scopedBuyNow.note);
-  }, []);
+  const handleMergeCartOnUserLogin = useCallback(
+    (user: UserAccount) => {
+      const scopeKey = getScopedCartStateKey(user);
+      loadedCartScopeKeyRef.current = scopeKey;
+      const scoped = loadScopedCartState(user);
+      const guestCart = loadGuestCartState();
+      const hasGuestItems = guestCart.items.length > 0;
+      const hasGuestSaved = guestCart.savedForLater.length > 0;
+
+      if (hasGuestItems || hasGuestSaved) {
+        clearGuestCartState();
+      }
+
+      const mergedItems = hasGuestItems
+        ? mergeGuestCartIntoUserCart(scoped.items, guestCart.items, productsRef.current)
+        : scoped.items;
+      const mergedSelectedKeys = Array.from(
+        new Set([...scoped.selectedKeys, ...guestCart.selectedKeys])
+      ).filter((k) =>
+        mergedItems.some((i) => getCartItemKey(i.productId, i.selectedSpec) === k)
+      );
+      const mergedSaved = [
+        ...scoped.savedForLater,
+        ...guestCart.savedForLater.filter(
+          (g) =>
+            !scoped.savedForLater.some(
+              (s) =>
+                getCartItemKey(s.productId, s.selectedSpec) ===
+                getCartItemKey(g.productId, g.selectedSpec)
+            )
+        ),
+      ];
+
+      cartRef.current = mergedItems;
+      saveScopedCartState(user, {
+        items: mergedItems,
+        selectedKeys:
+          mergedSelectedKeys.length > 0
+            ? mergedSelectedKeys
+            : mergedItems.map((i) => getCartItemKey(i.productId, i.selectedSpec)),
+        savedForLater: mergedSaved,
+        appliedCoupon: '',
+        orderNote: scoped.orderNote || guestCart.orderNote || '',
+      });
+      setCart(mergedItems);
+      setSelectedCartKeys(
+        mergedSelectedKeys.length > 0
+          ? mergedSelectedKeys
+          : mergedItems.map((i) => getCartItemKey(i.productId, i.selectedSpec))
+      );
+      setSavedForLater(mergedSaved);
+      setAppliedCoupon('');
+      setOrderNote(scoped.orderNote || guestCart.orderNote || '');
+
+      const scopedBuyNow = loadScopedBuyNowSession(user);
+      setBuyNowItem(scopedBuyNow.item);
+      setCheckoutIntent(scopedBuyNow.intent);
+      setBuyNowCoupon(scopedBuyNow.coupon);
+      setBuyNowNote(scopedBuyNow.note);
+
+      if (hasGuestItems) {
+        void Promise.all(
+          guestCart.items
+            .map((item) => {
+              const numericProdId = Number(item.productId);
+              if (!Number.isInteger(numericProdId) || numericProdId <= 0) return null;
+              return addCartItemApi({
+                productId: numericProdId,
+                quantity: item.quantity,
+              }).catch(() => null);
+            })
+            .filter(Boolean)
+        ).finally(() => {
+          void syncCartFromBackend();
+        });
+      }
+    },
+    [syncCartFromBackend]
+  );
 
   const resumePendingAddToCart = useCallback(
     (user: UserAccount, action: PendingAddToCartAction) => {
       const scopeKey = getScopedCartStateKey(user);
       loadedCartScopeKeyRef.current = scopeKey;
       const scoped = loadScopedCartState(user);
+      const guestCart = loadGuestCartState();
+      if (guestCart.items.length > 0) {
+        clearGuestCartState();
+      }
       const result = applyPendingAddToCartToUserCart(
         scoped.items,
-        [],
+        guestCart.items,
         products,
         action,
         lang
       );
       const nextSelectedKeys = Array.from(
-        new Set([...scoped.selectedKeys, ...result.nextSelectedKeys])
+        new Set([...scoped.selectedKeys, ...guestCart.selectedKeys, ...result.nextSelectedKeys])
       ).filter((k) =>
         result.mergedCart.some(
           (item) => getCartItemKey(item.productId, item.selectedSpec) === k
@@ -224,8 +439,29 @@ export function useAnimoraCart({
       setCart(result.mergedCart);
       setSelectedCartKeys(nextSelectedKeys);
       setSavedForLater(scoped.savedForLater);
-      setAppliedCoupon(scoped.appliedCoupon);
+      setAppliedCoupon('');
       setOrderNote(scoped.orderNote);
+
+      if (result.ok) {
+        const itemsToPush: Array<{ productId: number; quantity: number }> = [];
+        const pendingProdId = Number(action.productId);
+        if (Number.isInteger(pendingProdId) && pendingProdId > 0) {
+          itemsToPush.push({ productId: pendingProdId, quantity: action.quantity });
+        }
+        for (const g of guestCart.items) {
+          const gid = Number(g.productId);
+          if (Number.isInteger(gid) && gid > 0) {
+            itemsToPush.push({ productId: gid, quantity: g.quantity });
+          }
+        }
+        if (itemsToPush.length > 0) {
+          void Promise.all(
+            itemsToPush.map((p) => addCartItemApi(p).catch(() => null))
+          ).finally(() => {
+            void syncCartFromBackend();
+          });
+        }
+      }
 
       onNavigateCustomUrl(action.returnUrl);
       if (result.ok) {
@@ -254,7 +490,7 @@ export function useAnimoraCart({
         );
       }
     },
-    [addToast, lang, onNavigateCustomUrl, onOpenCartDrawer, products]
+    [addToast, lang, onNavigateCustomUrl, onOpenCartDrawer, products, syncCartFromBackend]
   );
 
   const resumePendingBuyNow = useCallback(
@@ -333,15 +569,34 @@ export function useAnimoraCart({
 
   const handleRemoveSelectedCartItems = useCallback(() => {
     if (selectedCartItems.length === 0) return;
-    const removedCount = selectedCartItems.length;
-    setCart((prev) => removeCheckedOutCartItems(prev, selectedCartItems));
+    const removedItems = [...selectedCartItems];
+    const removedCount = removedItems.length;
+    const cartItemIdsToDelete = removedItems
+      .map((item) => cartItemIdByProductRef.current.get(item.productId))
+      .filter((id): id is number => typeof id === 'number' && id > 0);
+
+    setCart((prev) => removeCheckedOutCartItems(prev, removedItems));
     setSelectedCartKeys([]);
+
+    if (currentUser && cartItemIdsToDelete.length > 0) {
+      void Promise.all(cartItemIdsToDelete.map((id) => removeCartItemApi(id)))
+        .then(() => syncCartFromBackend())
+        .catch(() => {
+          addToast(
+            lang === 'vi'
+              ? 'Không thể đồng bộ xóa một số sản phẩm trên máy chủ.'
+              : 'Failed to sync removal of some items with the server.'
+          );
+          void syncCartFromBackend();
+        });
+    }
+
     addToast(
       lang === 'vi'
         ? `Đã xóa ${removedCount} sản phẩm đã chọn khỏi giỏ hàng.`
         : `Removed ${removedCount} selected items from your cart.`
     );
-  }, [addToast, lang, selectedCartItems]);
+  }, [addToast, currentUser, lang, selectedCartItems, syncCartFromBackend]);
 
   const handleStartCartCheckout = useCallback(() => {
     if (selectedCartItems.length === 0) {
@@ -350,6 +605,22 @@ export function useAnimoraCart({
           ? 'Vui lòng tích chọn ít nhất 1 sản phẩm để thanh toán.'
           : 'Please select at least 1 item to proceed to checkout.'
       );
+      return;
+    }
+    if (!currentUser) {
+      savePendingAuthAction({
+        type: 'navigate',
+        targetUrl: '/thanh-toan',
+        labelVi: 'Thanh toán đơn hàng',
+        labelEn: 'Order checkout',
+      });
+      addToast(
+        lang === 'vi'
+          ? 'Vui lòng đăng nhập để tiến hành thanh toán — giỏ hàng của bạn đã được giữ nguyên.'
+          : 'Please sign in to proceed to checkout — your cart items are saved.'
+      );
+      onCloseCartDrawer();
+      onNavigateCustomUrl(`/login?continue=${encodeURIComponent('/thanh-toan')}`);
       return;
     }
     setCheckoutIntent('cart');
@@ -376,22 +647,6 @@ export function useAnimoraCart({
         );
         return false;
       }
-      if (!currentUser) {
-        const { actionInput, authUrl } = buildGuestAddToCartRedirect(
-          product,
-          quantity,
-          selectedSpec
-        );
-        savePendingAuthAction(actionInput);
-        addToast(
-          lang === 'vi'
-            ? 'Vui lòng đăng nhập để thêm sản phẩm vào giỏ hàng.'
-            : 'Please sign in to add items to your cart.'
-        );
-        onCloseCartDrawer();
-        onNavigateCustomUrl(authUrl);
-        return false;
-      }
       const resolvedSpecVi = resolveProductSpecDetails(
         product,
         selectedSpec,
@@ -402,10 +657,35 @@ export function useAnimoraCart({
       setSelectedCartKeys((prev) =>
         prev.includes(addedKey) ? prev : [...prev, addedKey]
       );
-      if (activePage !== 'cart') {
+      if (currentUser) {
+        const numericProdId = Number(product.id);
+        if (Number.isInteger(numericProdId) && numericProdId > 0) {
+          void addCartItemApi({ productId: numericProdId, quantity })
+            .then(() => syncCartFromBackend())
+            .catch((err) => {
+              addToast(
+                err instanceof Error
+                  ? err.message
+                  : lang === 'vi'
+                    ? 'Không thể đồng bộ giỏ hàng lên máy chủ.'
+                    : 'Failed to sync cart item.'
+              );
+              void syncCartFromBackend();
+            });
+        }
+      }
+      if (activePage !== 'cart' && activePage !== 'shop') {
         onOpenCartDrawer();
       }
-      addToast(translations[lang].shop.addedToast);
+      if (activePage !== 'cart') {
+        addToast(translations[lang].shop.addedToast, {
+          actionLabel: lang === 'vi' ? 'Xem giỏ hàng' : 'View cart',
+          onAction: onOpenCartDrawer,
+          durationMs: 3200,
+        });
+      } else {
+        addToast(translations[lang].shop.addedToast);
+      }
       return true;
     },
     [
@@ -413,9 +693,8 @@ export function useAnimoraCart({
       addToast,
       currentUser,
       lang,
-      onCloseCartDrawer,
-      onNavigateCustomUrl,
       onOpenCartDrawer,
+      syncCartFromBackend,
     ]
   );
 
@@ -438,7 +717,7 @@ export function useAnimoraCart({
         onNavigateCustomUrl(
           currentUser
             ? '/ho-so-thu-cung'
-            : `/dang-nhap?continue=${encodeURIComponent('/ho-so-thu-cung')}`
+            : `/login?continue=${encodeURIComponent('/ho-so-thu-cung')}`
         );
         return;
       }
@@ -531,6 +810,8 @@ export function useAnimoraCart({
 
   const handleUpdateCartQuantity = useCallback(
     (itemKeyOrProductId: string, delta: number) => {
+      let updatedProdId: string | null = null;
+      let updatedQty: number | null = null;
       setCart((prevCart) =>
         prevCart.map((item) => {
           const key = getCartItemKey(item.productId, item.selectedSpec);
@@ -543,20 +824,31 @@ export function useAnimoraCart({
               'vi'
             );
             const maxStock = resolved.stock > 0 ? resolved.stock : 25;
+            const nextQty = clampQuantity(item.quantity + delta, maxStock);
+            updatedProdId = item.productId;
+            updatedQty = nextQty;
             return {
               ...item,
-              quantity: clampQuantity(item.quantity + delta, maxStock),
+              quantity: nextQty,
             };
           }
           return item;
         })
       );
+      if (currentUser && updatedProdId && updatedQty !== null) {
+        const cartItemId = cartItemIdByProductRef.current.get(updatedProdId);
+        if (cartItemId) {
+          void updateCartItemApi(cartItemId, updatedQty).catch(() => void syncCartFromBackend());
+        }
+      }
     },
-    [products]
+    [currentUser, products, syncCartFromBackend]
   );
 
   const handleSetCartQuantity = useCallback(
     (itemKey: string, newQty: number) => {
+      let updatedProdId: string | null = null;
+      let clampedQty: number | null = null;
       setCart((prevCart) =>
         prevCart.map((item) => {
           if (getCartItemKey(item.productId, item.selectedSpec) === itemKey) {
@@ -568,13 +860,22 @@ export function useAnimoraCart({
               'vi'
             );
             const maxStock = resolved.stock > 0 ? resolved.stock : 25;
-            return { ...item, quantity: clampQuantity(newQty, maxStock) };
+            const nextQty = clampQuantity(newQty, maxStock);
+            updatedProdId = item.productId;
+            clampedQty = nextQty;
+            return { ...item, quantity: nextQty };
           }
           return item;
         })
       );
+      if (currentUser && updatedProdId && clampedQty !== null) {
+        const cartItemId = cartItemIdByProductRef.current.get(updatedProdId);
+        if (cartItemId) {
+          void updateCartItemApi(cartItemId, clampedQty).catch(() => void syncCartFromBackend());
+        }
+      }
     },
-    [products]
+    [currentUser, products, syncCartFromBackend]
   );
 
   const handleRemoveItemWithUndo = useCallback(
@@ -590,6 +891,13 @@ export function useAnimoraCart({
         )
       );
       setSelectedCartKeys((prev) => prev.filter((k) => k !== removedKey));
+
+      if (currentUser) {
+        const cartItemId = cartItemIdByProductRef.current.get(removedItem.productId);
+        if (cartItemId) {
+          void removeCartItemApi(cartItemId).then(() => syncCartFromBackend()).catch(() => {});
+        }
+      }
 
       const displayName =
         lang === 'en' && removedItem.product.nameEn
@@ -618,16 +926,34 @@ export function useAnimoraCart({
             setSelectedCartKeys((prev) =>
               prev.includes(removedKey) ? prev : [...prev, removedKey]
             );
+            if (currentUser) {
+              const numericProdId = Number(removedItem.productId);
+              if (Number.isInteger(numericProdId) && numericProdId > 0) {
+                const rxItemId =
+                  removedItem.prescriptionId &&
+                  Number.isInteger(Number(removedItem.prescriptionId))
+                    ? Number(removedItem.prescriptionId)
+                    : null;
+                void addCartItemApi({
+                  productId: numericProdId,
+                  quantity: removedItem.quantity,
+                  prescriptionItemId: rxItemId,
+                })
+                  .then(() => syncCartFromBackend())
+                  .catch(() => void syncCartFromBackend());
+              }
+            }
           },
         }
       );
     },
-    [addToast, lang]
+    [addToast, currentUser, lang, syncCartFromBackend]
   );
 
   const handleSaveForLater = useCallback(
     (item: CartItem) => {
       const itemKey = getCartItemKey(item.productId, item.selectedSpec);
+      const cartItemId = cartItemIdByProductRef.current.get(item.productId);
       setCart((prev) =>
         prev.filter((i) => getCartItemKey(i.productId, i.selectedSpec) !== itemKey)
       );
@@ -640,6 +966,11 @@ export function useAnimoraCart({
         }
         return [...prev, item];
       });
+      if (currentUser && cartItemId) {
+        void removeCartItemApi(cartItemId)
+          .then(() => syncCartFromBackend())
+          .catch(() => void syncCartFromBackend());
+      }
       const displayName =
         lang === 'en' && item.product.nameEn
           ? item.product.nameEn
@@ -650,7 +981,7 @@ export function useAnimoraCart({
           : `Saved "${displayName}" for later.`
       );
     },
-    [addToast, lang]
+    [addToast, currentUser, lang, syncCartFromBackend]
   );
 
   const handleMoveSavedToCart = useCallback(
@@ -663,6 +994,14 @@ export function useAnimoraCart({
       setSelectedCartKeys((prev) =>
         prev.includes(itemKey) ? prev : [...prev, itemKey]
       );
+      if (currentUser) {
+        const numericProdId = Number(item.productId);
+        if (Number.isInteger(numericProdId) && numericProdId > 0) {
+          void addCartItemApi({ productId: numericProdId, quantity: item.quantity })
+            .then(() => syncCartFromBackend())
+            .catch(() => void syncCartFromBackend());
+        }
+      }
       const displayName =
         lang === 'en' && item.product.nameEn
           ? item.product.nameEn
@@ -673,7 +1012,7 @@ export function useAnimoraCart({
           : `Moved "${displayName}" to cart.`
       );
     },
-    [addToast, lang, products]
+    [addToast, currentUser, lang, products, syncCartFromBackend]
   );
 
   const handleRemoveSavedItem = useCallback((itemKey: string) => {
@@ -730,27 +1069,64 @@ export function useAnimoraCart({
 
       let addedCount = 0;
       const newlyAddedKeys: string[] = [];
+      const backendItemsToAdd: Array<{
+        productId: number;
+        quantity: number;
+        prescriptionItemId: number | null;
+      }> = [];
+
       setCart((prev) => {
         let next = [...prev];
         for (const line of prescription.lines) {
-          const med = MEDICINE_CATALOG.find((m) => m.id === line.medicineId);
-          const catalogSource = products.length > 0 ? products : SHOP_PRODUCTS;
-          const shopProduct = catalogSource.find(
+          const qty = Math.max(1, Math.round(Number(line.quantity ?? 1) || 1));
+          const rxItemIdStr = line.prescriptionItemId || prescription.id;
+          const rxItemIdNum =
+            line.prescriptionItemId &&
+            Number.isInteger(Number(line.prescriptionItemId))
+              ? Number(line.prescriptionItemId)
+              : null;
+
+          const matchedProduct = products.find(
             (p) =>
-              p.medicineId === line.medicineId ||
-              (med && p.id === med.shopProductId)
+              p.id === line.medicineId ||
+              p.medicineId === line.medicineId
           );
-          if (shopProduct && (shopProduct.stock ?? 0) > 0) {
-            next = upsertProductInCartList(next, shopProduct, 1, shopProduct.spec, {
-              prescriptionId: prescription.id,
+          const numericMedId = Number(matchedProduct?.id ?? line.medicineId);
+          const fallbackProduct: Product | null =
+            matchedProduct ||
+            (Number.isInteger(numericMedId) && numericMedId > 0
+              ? {
+                  id: String(numericMedId),
+                  slug: `rx-med-${numericMedId}`,
+                  name: line.medicineName || `Thuốc #${numericMedId}`,
+                  price: Number(line.unitPrice ?? 0),
+                  category: 'medicine',
+                  image: '/assets/products/rx-synulox-250mg.png',
+                  stock: qty,
+                  description: line.instruction || '',
+                  rating: 5,
+                  requiresPrescription: true,
+                }
+              : null);
+
+          if (fallbackProduct && (fallbackProduct.stock ?? 0) > 0) {
+            next = upsertProductInCartList(next, fallbackProduct, qty, fallbackProduct.spec, {
+              prescriptionId: rxItemIdStr,
               prescriptionCode: prescription.code,
             });
             const resolvedSpecVi = resolveProductSpecDetails(
-              shopProduct,
-              shopProduct.spec,
+              fallbackProduct,
+              fallbackProduct.spec,
               'vi'
             ).specLabelVi;
-            newlyAddedKeys.push(getCartItemKey(shopProduct.id, resolvedSpecVi));
+            newlyAddedKeys.push(getCartItemKey(fallbackProduct.id, resolvedSpecVi));
+            if (Number.isInteger(numericMedId) && numericMedId > 0) {
+              backendItemsToAdd.push({
+                productId: numericMedId,
+                quantity: qty,
+                prescriptionItemId: rxItemIdNum,
+              });
+            }
             addedCount += 1;
           }
         }
@@ -760,6 +1136,23 @@ export function useAnimoraCart({
         setSelectedCartKeys((prev) =>
           Array.from(new Set([...prev, ...newlyAddedKeys]))
         );
+      }
+
+      if (currentUser && backendItemsToAdd.length > 0) {
+        void Promise.all(
+          backendItemsToAdd.map((payload) => addCartItemApi(payload))
+        )
+          .then(() => syncCartFromBackend())
+          .catch((err) => {
+            addToast(
+              err instanceof Error
+                ? err.message
+                : lang === 'vi'
+                  ? 'Không thể đồng bộ thuốc kê đơn lên giỏ hàng máy chủ.'
+                  : 'Failed to sync prescription refill items with server.'
+            );
+            void syncCartFromBackend();
+          });
       }
 
       if (addedCount > 0) {
@@ -777,11 +1170,11 @@ export function useAnimoraCart({
         );
       }
     },
-    [addToast, lang, onOpenCartDrawer, products]
+    [addToast, currentUser, lang, onOpenCartDrawer, products, syncCartFromBackend]
   );
 
   const handleCompleteOrder = useCallback(
-    (
+    async (
       orderDetails?: {
         orderCode?: string;
         recipientName?: string;
@@ -793,7 +1186,14 @@ export function useAnimoraCart({
         total?: number;
       },
       mode: 'cart' | 'buy-now' = 'cart'
-    ) => {
+    ): Promise<{
+      ok: boolean;
+      shopOrderId?: number;
+      orderCode?: string;
+      checkoutUrl?: string;
+      redirecting?: boolean;
+      error?: string;
+    }> => {
       const isBuyNow = mode === 'buy-now';
       const checkoutItems = isBuyNow
         ? buyNowItem
@@ -804,111 +1204,152 @@ export function useAnimoraCart({
           : cart;
       const effectiveCoupon = isBuyNow ? buyNowCoupon : appliedCoupon;
       const effectiveNote = isBuyNow ? buyNowNote : orderNote;
-      const rxIds = Array.from(
-        new Set(
-          checkoutItems
-            .map((item) => item.prescriptionId)
-            .filter((id): id is string => Boolean(id))
-        )
-      );
-      const orderCode =
-        orderDetails?.orderCode || `DH-RX-${Math.floor(1000 + Math.random() * 9000)}`;
 
-      for (const rxId of rxIds) {
-        recordPrescriptionRefillOrder(rxId, orderCode);
+      if (checkoutItems.length === 0) {
+        return {
+          ok: false,
+          error: lang === 'vi' ? 'Không có sản phẩm nào để đặt hàng.' : 'No items to checkout.',
+        };
       }
 
-      if (checkoutItems.length > 0) {
-        const orderItems = checkoutItems.map((item) => {
-          const catalogProd =
-            products.find((p) => p.id === item.productId) || item.product;
-          const resolved = resolveProductSpecDetails(
-            catalogProd,
-            item.selectedSpec,
-            'vi'
-          );
-          return {
-            productId: item.productId,
-            productName: item.product.name,
-            selectedSpec: resolved.specLabelVi,
-            quantity: item.quantity,
-            price: resolved.unitPrice,
-            image: item.product.image,
-            prescriptionCode: item.prescriptionCode,
-          };
-        });
-        const subtotal = orderItems.reduce(
-          (sum, it) => sum + it.price * it.quantity,
-          0
-        );
-        const cartSummary = calculateCartSummary(
-          checkoutItems,
-          effectiveCoupon,
-          products,
-          { currentUser }
-        );
-        const appliedCode = cartSummary.appliedCouponCode || undefined;
-        const discountAmount = cartSummary.discountAmount || 0;
+      const deliveryMethod =
+        orderDetails?.fulfillmentMethod === 'pickup'
+          ? 'COUNTER_PICKUP'
+          : 'EXTERNAL_SHIPPING';
+      const paymentMethod =
+        orderDetails?.paymentMethod === 'bank' ? 'BANKING_ONLINE' : 'COD';
 
-        createCustomerOrderInStorage({
-          id: `ord-${Date.now()}`,
-          orderCode,
-          userId: currentUser?.id ?? null,
-          customerName:
+      try {
+        const createdOrder = await createOrderApi({
+          deliveryMethod,
+          paymentMethod,
+          recipientName:
             orderDetails?.recipientName || currentUser?.fullName || 'Khách hàng Animora',
-          phone: orderDetails?.phone || currentUser?.phone || '',
-          email: currentUser?.email,
-          shippingAddress: orderDetails?.address || '',
-          fulfillmentMethod: orderDetails?.fulfillmentMethod || 'delivery',
-          stockDeducted: false,
-          items: orderItems,
-          subtotal,
-          discountAmount,
-          couponCode: appliedCode,
-          totalAmount: orderDetails?.total ?? cartSummary.total,
-          paymentMethod: orderDetails?.paymentMethod === 'bank' ? 'Banking' : 'COD',
-          note: orderDetails?.note || effectiveNote || undefined,
-          status: 'pending',
-          createdAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
+          recipientPhone: orderDetails?.phone || currentUser?.phone || '',
+          shippingAddress:
+            deliveryMethod === 'COUNTER_PICKUP' ? null : orderDetails?.address || '',
+          voucherCode: effectiveCoupon.trim() || null,
+          customerNote: orderDetails?.note || effectiveNote || null,
+          items: checkoutItems.map((item) => ({
+            productId: Number(item.productId),
+            quantity: Number(item.quantity),
+            prescriptionItemId:
+              item.prescriptionId && Number.isInteger(Number(item.prescriptionId))
+                ? Number(item.prescriptionId)
+                : null,
+          })),
         });
 
-        if (appliedCode) {
-          recordVoucherUsageInStorage({
-            voucherCode: appliedCode,
-            currentUser,
-            orderCode,
-            discountAmount,
+        if (isBuyNow) {
+          setBuyNowItem(null);
+          setCheckoutIntent('cart');
+          setBuyNowCoupon('');
+          setBuyNowNote('');
+          saveScopedBuyNowSession(currentUser, {
+            item: null,
+            intent: 'cart',
+            coupon: '',
+            note: '',
           });
+        } else {
+          const checkedOutKeySet = new Set(
+            checkoutItems.map((it) => getCartItemKey(it.productId, it.selectedSpec))
+          );
+          setCart((prev) => removeCheckedOutCartItems(prev, checkoutItems));
+          setSelectedCartKeys((prev) =>
+            prev.filter((k) => !checkedOutKeySet.has(k))
+          );
+          setAppliedCoupon('');
+          setOrderNote('');
+          void syncCartFromBackend();
         }
-      }
 
-      if (isBuyNow) {
-        setBuyNowItem(null);
-        setCheckoutIntent('cart');
-        setBuyNowCoupon('');
-        setBuyNowNote('');
-        saveScopedBuyNowSession(currentUser, {
-          item: null,
-          intent: 'cart',
-          coupon: '',
-          note: '',
-        });
-      } else {
-        const checkedOutKeySet = new Set(
-          checkoutItems.map((it) => getCartItemKey(it.productId, it.selectedSpec))
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new Event(ORDERS_SYNC_EVENT));
+        }
+
+        if (paymentMethod === 'BANKING_ONLINE' && createdOrder.shop_order_id) {
+          const createdOrderId = Number(createdOrder.shop_order_id);
+          try {
+            const origin =
+              typeof window !== 'undefined'
+                ? window.location.origin
+                : 'http://localhost:3000';
+            const encodedCode = encodeURIComponent(createdOrder.order_code || '');
+            const payosRes = await createPayosPaymentLinkApi({
+              shop_order_id: createdOrderId,
+              return_url: `${origin}/payment-result?provider=payos&type=shop&orderId=${createdOrderId}&shopCode=${encodedCode}`,
+              cancel_url: `${origin}/payment-result?provider=payos&type=shop&cancel=true&orderId=${createdOrderId}&shopCode=${encodedCode}`,
+            });
+            const checkoutUrl = payosRes?.checkoutUrl || payosRes?.checkout_url;
+            if (checkoutUrl && typeof window !== 'undefined') {
+              addToast(
+                lang === 'vi'
+                  ? `Đang chuyển sang cổng thanh toán PayOS cho đơn ${createdOrder.order_code}...`
+                  : `Redirecting to PayOS for order ${createdOrder.order_code}...`
+              );
+              window.location.assign(checkoutUrl);
+              return {
+                ok: true,
+                redirecting: true,
+                shopOrderId: createdOrderId,
+                orderCode: createdOrder.order_code,
+                checkoutUrl,
+              };
+            }
+            toast.warning(
+              lang === 'vi'
+                ? `Đã tạo đơn ${createdOrder.order_code}, nhưng chưa nhận được đường dẫn PayOS. Bạn có thể bấm mở lại ngay bên dưới.`
+                : `Order ${createdOrder.order_code} created, but PayOS checkout URL was missing. Please retry below.`
+            );
+            return {
+              ok: true,
+              redirecting: false,
+              shopOrderId: createdOrderId,
+              orderCode: createdOrder.order_code,
+            };
+          } catch (payosErr) {
+            toast.warning(
+              payosErr instanceof Error
+                ? `Đã tạo đơn ${createdOrder.order_code}, nhưng chưa mở được trang PayOS: ${payosErr.message}`
+                : lang === 'vi'
+                  ? `Đã tạo đơn ${createdOrder.order_code}, vui lòng thử thanh toán lại qua PayOS.`
+                  : `Order ${createdOrder.order_code} created, please retry PayOS payment.`
+            );
+            return {
+              ok: true,
+              redirecting: false,
+              shopOrderId: createdOrderId,
+              orderCode: createdOrder.order_code,
+            };
+          }
+        }
+
+        addToast(
+          lang === 'vi'
+            ? `Đặt hàng thành công (${createdOrder.order_code})! Đội ngũ Animora đang xử lý cho bé.`
+            : `Order placed successfully (${createdOrder.order_code})!`
         );
-        setCart((prev) => removeCheckedOutCartItems(prev, checkoutItems));
-        setSelectedCartKeys((prev) =>
-          prev.filter((k) => !checkedOutKeySet.has(k))
-        );
-        setAppliedCoupon('');
-        setOrderNote('');
+        return {
+          ok: true,
+          redirecting: false,
+          shopOrderId: createdOrder.shop_order_id ? Number(createdOrder.shop_order_id) : undefined,
+          orderCode: createdOrder.order_code,
+        };
+      } catch (err) {
+        const isUnauthorized = err instanceof ApiError && err.status === 401;
+        const msg = isUnauthorized
+          ? lang === 'vi'
+            ? 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại trước khi đặt hàng.'
+            : 'Your session has expired. Please sign in again before placing an order.'
+          : err instanceof Error
+            ? err.message
+            : lang === 'vi'
+              ? 'Không thể đặt đơn hàng lúc này. Vui lòng thử lại.'
+              : 'Could not place order right now. Please try again.';
+        toast.error(msg);
+        return { ok: false, error: msg };
       }
-      addToast(
-        lang === 'vi'
-          ? 'Thanh toán đơn hàng thành công! Đội ngũ Animora đang đóng gói cho bé.'
-          : 'Order placed successfully! Animora team is packing your items.'
-      );
     },
     [
       addToast,
@@ -920,8 +1361,8 @@ export function useAnimoraCart({
       currentUser,
       lang,
       orderNote,
-      products,
       selectedCartItems,
+      syncCartFromBackend,
     ]
   );
 
@@ -946,7 +1387,7 @@ export function useAnimoraCart({
             : 'Please sign in to buy these items again.'
         );
         onNavigateCustomUrl(
-          `/dang-nhap?continue=${encodeURIComponent('/don-hang')}`
+          `/login?continue=${encodeURIComponent('/don-hang')}`
         );
         return;
       }
@@ -1051,6 +1492,20 @@ export function useAnimoraCart({
         coupon: '',
         note: '',
       });
+      void Promise.all(
+        availableItems
+          .map((entry) => {
+            const numericProdId = Number(entry.product.id);
+            if (!Number.isInteger(numericProdId) || numericProdId <= 0) return null;
+            return addCartItemApi({
+              productId: numericProdId,
+              quantity: entry.quantity,
+            });
+          })
+          .filter((p): p is Promise<{ cart_item_id: number; product_id: number; quantity: number }> => Boolean(p))
+      )
+        .then(() => syncCartFromBackend())
+        .catch(() => void syncCartFromBackend());
       onCloseCartDrawer();
       onNavigateCustomUrl('/thanh-toan');
       addToast(
@@ -1063,12 +1518,10 @@ export function useAnimoraCart({
             : `Moved ${availableItems.length} items to checkout!`
       );
     },
-    [addToast, currentUser, lang, onCloseCartDrawer, onNavigateCustomUrl, products]
+    [addToast, currentUser, lang, onCloseCartDrawer, onNavigateCustomUrl, products, syncCartFromBackend]
   );
 
-  const totalCartCount = currentUser
-    ? cart.reduce((acc, item) => acc + item.quantity, 0)
-    : 0;
+  const totalCartCount = cart.reduce((acc, item) => acc + item.quantity, 0);
 
   return {
     cart,

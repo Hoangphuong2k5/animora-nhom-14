@@ -1,11 +1,12 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Navbar } from '@/components/pet/Navbar';
 import { CartDrawer } from '@/components/shop/CartDrawer';
 import { SearchModal } from '@/components/pet/SearchModal';
 import { LoginModal } from '@/components/auth/LoginModal';
 import { Footer } from '@/components/pet/Footer';
+import { ScrollToTopButton } from '@/components/pet/ScrollToTopButton';
 import { AnimoraPageRenderer } from '@/components/AnimoraPageRenderer';
 import { AiPetCareChatWidget } from '@/components/common/AiPetCareChatWidget';
 import { useAnimoraRouter } from '@/hooks/animora/useAnimoraRouter';
@@ -111,42 +112,72 @@ export default function App({ initialPage = 'home' }: AppProps) {
     resumeAfterOwnerAuth(newUser);
   };
 
-  // Hydrate all persisted client data after mount (SSR-safe)
-  const { hydrateDomainFromStorage } = domain;
-  const { hydrateCartFromStorage } = cartState;
-  const { hydrateAuthFromStorage } = auth;
+  // Hydrate persisted client data & live session ONCE after mount (SSR-safe).
+  // Never re-run on callback identity changes (e.g. products/currentUser updates),
+  // which previously triggered an infinite /products <-> /auth/me refetch loop.
+  const hasHydratedRef = useRef(false);
+  const hydratorsRef = useRef({
+    hydrateDomain: domain.hydrateDomainFromStorage,
+    hydrateCart: cartState.hydrateCartFromStorage,
+    hydrateAuth: auth.hydrateAuthFromStorage,
+  });
 
   useEffect(() => {
+    hydratorsRef.current = {
+      hydrateDomain: domain.hydrateDomainFromStorage,
+      hydrateCart: cartState.hydrateCartFromStorage,
+      hydrateAuth: auth.hydrateAuthFromStorage,
+    };
+  }, [
+    domain.hydrateDomainFromStorage,
+    cartState.hydrateCartFromStorage,
+    auth.hydrateAuthFromStorage,
+  ]);
+
+  useEffect(() => {
+    if (hasHydratedRef.current) return;
     let cancelled = false;
     queueMicrotask(() => {
-      if (cancelled) return;
-      hydrateDomainFromStorage();
-      hydrateCartFromStorage();
-      hydrateAuthFromStorage();
+      if (cancelled || hasHydratedRef.current) return;
+      hasHydratedRef.current = true;
+      hydratorsRef.current.hydrateDomain();
+      hydratorsRef.current.hydrateCart();
+      hydratorsRef.current.hydrateAuth();
       setIsStorageHydrated(true);
     });
     return () => {
       cancelled = true;
     };
-  }, [hydrateDomainFromStorage, hydrateCartFromStorage, hydrateAuthFromStorage]);
+  }, []);
 
   const handleSelectService = (serviceName: string) => {
     setPreFilledService(serviceName);
     handleGuardedOpenBookingPage(serviceName);
   };
 
-  const effectiveCartOpen =
-    Boolean(auth.currentUser) && activePage !== 'checkout' && isCartOpen;
+  const effectiveCartOpen = activePage !== 'checkout' && isCartOpen;
 
   const isAuthFullPage =
     activePage === 'login' ||
     activePage === 'register';
 
+  // Global Ctrl+K / Cmd+K shortcut to open Quick Search Modal
+  useEffect(() => {
+    if (isAuthFullPage) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setIsSearchOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isAuthFullPage]);
+
   return (
     <div
-      className="min-h-screen relative transition-colors duration-300 selection:bg-[var(--coral)] selection:text-[var(--on-coral)]"
+      className="min-h-screen relative bg-transparent transition-colors duration-300 selection:bg-[var(--coral)] selection:text-[var(--on-coral)]"
       style={{
-        backgroundColor: 'var(--bg)',
         color: 'var(--text)',
       }}
     >
@@ -170,6 +201,12 @@ export default function App({ initialPage = 'home' }: AppProps) {
           onOpenBookingCode={(code) =>
             handleNavigateCustomUrl(`/lich-hen/${encodeURIComponent(code)}`)
           }
+          onOpenBookings={() => handleGuardedNavigate('my-bookings')}
+          onOpenOrderCode={(code) =>
+            handleNavigateCustomUrl(`/don-hang?order=${encodeURIComponent(code)}`)
+          }
+          onOpenOrders={() => handleGuardedNavigate('my-orders')}
+          onOpenPetProfiles={() => handleGuardedNavigate('pet-profiles')}
         />
       )}
 
@@ -198,6 +235,9 @@ export default function App({ initialPage = 'home' }: AppProps) {
           pets={domain.pets}
           vaccinations={domain.vaccinations}
           products={domain.products}
+          productsLoading={domain.productsLoading}
+          productsError={domain.productsError}
+          onRetryProducts={() => void domain.refetchProducts()}
           bookings={domain.bookings}
           onAddBooking={domain.handleAddBooking}
           onUpdateBooking={domain.handleUpdateBooking}
@@ -237,6 +277,7 @@ export default function App({ initialPage = 'home' }: AppProps) {
           onRemoveSavedItem={cartState.handleRemoveSavedItem}
           onAcceptCartPriceChange={cartState.handleAcceptCartPriceChange}
           onRefillPrescription={cartState.handleAddPrescriptionRefillToCart}
+          onReorderToCheckout={cartState.handleReorderToCheckout}
           onCompleteOrder={cartState.handleCompleteOrder}
           currentUser={auth.currentUser}
           registeredUsers={auth.registeredUsers}
@@ -257,12 +298,17 @@ export default function App({ initialPage = 'home' }: AppProps) {
         <Footer
           lang={lang}
           darkMode={darkMode}
+          compact={
+            activePage === 'booking' ||
+            activePage === 'cart' ||
+            activePage === 'checkout'
+          }
           onNavigate={handleGuardedNavigate}
           onShowToast={addToast}
         />
       )}
 
-      {auth.currentUser && activePage !== 'checkout' && (
+      {activePage !== 'checkout' && (
         <CartDrawer
           lang={lang}
           isOpen={effectiveCartOpen}
@@ -287,6 +333,7 @@ export default function App({ initialPage = 'home' }: AppProps) {
         onClose={() => setIsSearchOpen(false)}
         products={domain.products}
         onNavigate={handleGuardedNavigate}
+        onNavigateUrl={handleNavigateCustomUrl}
       />
 
       <LoginModal
@@ -307,12 +354,34 @@ export default function App({ initialPage = 'home' }: AppProps) {
         }
       />
 
-      {!isAuthFullPage && auth.currentUser?.role === 'owner' && (
-        <AiPetCareChatWidget
+      {!isAuthFullPage && (
+        <ScrollToTopButton
           lang={lang}
-          onNavigateUrl={handleNavigateCustomUrl}
+          hasMobileBottomBar={
+            activePage === 'cart' ||
+            activePage === 'checkout' ||
+            activePage === 'shop' ||
+            activePage === 'services'
+          }
         />
       )}
+
+      {!isAuthFullPage &&
+        activePage !== 'checkout' &&
+        (!auth.currentUser || auth.currentUser?.role === 'owner') && (
+          <AiPetCareChatWidget
+            lang={lang}
+            currentPage={activePage}
+            isAuthenticatedCustomer={auth.currentUser?.role === 'owner'}
+            pets={auth.currentUser?.role === 'owner' ? domain.pets : []}
+            hasMobileBottomBar={
+              activePage === 'cart' ||
+              activePage === 'shop' ||
+              activePage === 'services'
+            }
+            onNavigateUrl={handleNavigateCustomUrl}
+          />
+        )}
     </div>
   );
 }

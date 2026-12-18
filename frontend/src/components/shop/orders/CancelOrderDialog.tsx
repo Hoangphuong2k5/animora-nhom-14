@@ -8,7 +8,7 @@ import {
 } from '@/components/ui/dialog';
 import type { Language } from '@/types';
 import type { CustomerOrder } from '@/types/order.type';
-import { formatVnd } from '@/utils/cartLogic';
+import { formatVnd } from '@/policies/cartLogic';
 
 const ORDER_CANCEL_REASONS = [
   { vi: 'Đổi ý, không còn nhu cầu mua nữa', en: 'Changed my mind' },

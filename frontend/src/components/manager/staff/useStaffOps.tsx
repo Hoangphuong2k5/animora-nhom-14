@@ -1,27 +1,93 @@
 "use client";
 
+import { useCallback, useEffect, useState } from "react";
 import {
-  MANAGER_STORAGE_KEYS,
-  SEED_EMPLOYEES,
-  SEED_QUOTA,
-  SEED_REQUESTS,
-  useManagerStore,
   type LeaveQuotaConfig,
   type ManagerEmployee,
   type StaffRequest,
 } from "@/data/managerOpsData";
+import {
+  fetchManagerLeavesApi,
+  fetchManagerStaffApi,
+} from "@/services/animora/managerApi";
 
-/** Truy cập toàn bộ dữ liệu nhân sự vận hành của Manager (đồng bộ giữa các tab). */
+const DEFAULT_QUOTA: LeaveQuotaConfig = {
+  daysPerMonth: 4,
+  year: 2026,
+  updatedAt: "2026-01-01",
+};
+
+/** Truy cập toàn bộ dữ liệu nhân sự vận hành của Manager đồng bộ trực tiếp từ SQL Server. */
 export function useStaffOps() {
-  const [employees, setEmployees] = useManagerStore<ManagerEmployee[]>(
-    MANAGER_STORAGE_KEYS.employees,
-    SEED_EMPLOYEES
-  );
-  const [requests, setRequests] = useManagerStore<StaffRequest[]>(
-    MANAGER_STORAGE_KEYS.requests,
-    SEED_REQUESTS
-  );
-  const [quota, setQuota] = useManagerStore<LeaveQuotaConfig>(MANAGER_STORAGE_KEYS.quota, SEED_QUOTA);
+  const [employees, setEmployees] = useState<ManagerEmployee[]>([]);
+  const [requests, setRequests] = useState<StaffRequest[]>([]);
+  const [quota, setQuota] = useState<LeaveQuotaConfig>(DEFAULT_QUOTA);
+
+  const reload = useCallback(async () => {
+    try {
+      const [staffRows, leaveRows] = await Promise.all([
+        fetchManagerStaffApi(),
+        fetchManagerLeavesApi(),
+      ]);
+      setEmployees(
+        staffRows.map((s) => ({
+          id: String(s.user_id),
+          name: s.full_name,
+          role: s.staff_role === "BS" ? "vet" : "care_staff",
+          contract: "full_time",
+          title:
+            s.staff_role === "BS"
+              ? "Bác sĩ Thú y"
+              : s.staff_role === "LT"
+                ? "Lễ tân Tại quầy"
+                : "Nhân viên Chăm sóc",
+          phone: s.phone_number || "",
+          email: s.email,
+          shiftRate: Number(s.current_salary ?? 0),
+          shiftsWorked: Number(s.current_month_completed_shifts ?? 0),
+          completedAppointments: Number(s.current_month_completed_shifts ?? 0),
+          rating: 5.0,
+          certificates: [],
+        }))
+      );
+      setRequests(
+        leaveRows.map((l) => {
+          const st = String(l.leave_status || "").toUpperCase();
+          return {
+            id: String(l.leave_request_id),
+            employeeId: String(l.staff_user_id),
+            type: "leave",
+            leaveKind:
+              String(l.leave_category || "").toUpperCase() === "EMERGENCY"
+                ? "unpaid"
+                : "annual",
+            date: String(l.leave_date || "").slice(0, 10),
+            shifts: 1,
+            reason: l.reason_detail || l.leave_reason_group,
+            status:
+              st === "APPROVED"
+                ? "approved"
+                : st === "REJECTED" || st === "CANCELLED"
+                  ? "rejected"
+                  : "pending",
+            createdAt: (l.created_at || "").slice(0, 10),
+          };
+        })
+      );
+    } catch {
+      // handled cleanly by parent workspace
+    }
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) void reload();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [reload]);
 
   const employeeById = (id: string) => employees.find((e) => e.id === id);
 
@@ -33,6 +99,7 @@ export function useStaffOps() {
     quota,
     setQuota,
     employeeById,
+    reload,
   };
 }
 
@@ -61,4 +128,3 @@ export function StatusPill({ status }: { status: "pending" | "approved" | "rejec
     </span>
   );
 }
-

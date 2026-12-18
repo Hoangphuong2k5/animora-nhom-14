@@ -25,7 +25,6 @@ import {
   type PurchaseOrder,
   type PurchaseOrderLine,
   type PurchaseOrderStatus,
-  SUPPLIER_OPTIONS,
   formatVnd,
   poTotal,
   todayIso,
@@ -34,9 +33,8 @@ import {
   type SupplierCatalogMeta,
   type SupplierOfferingItem,
   type SupplierProfile,
-  defaultSupplierForCategory,
-  getAvailableNewProductsForShop,
 } from "@/data/supplierPortalData";
+import type { ManagerSupplierOfferingRow } from "@/services/animora/managerApi";
 import {
   Dialog,
   DialogContent,
@@ -64,8 +62,8 @@ import type { ExtendedProduct } from "@/components/manager/shop/shopTypesAndData
 import {
   type PoLineReceiveInput,
   validatePoLineAgainstSupplierStock,
-} from "@/utils/shopInventoryPolicy";
-import { appendPoLog, createPoLogEntry } from "@/utils/poLifecycleLog";
+} from "@/policies/shopInventoryPolicy";
+import { appendPoLog, createPoLogEntry } from "@/sync/poLifecycleLog";
 import { PurchaseOrderDetailDrawer } from "./PurchaseOrderDetailDrawer";
 
 interface DraftLineItem {
@@ -82,6 +80,7 @@ interface SuppliersTabProps {
   suppliers: SupplierProfile[];
   purchaseOrders: PurchaseOrder[];
   catalogMeta: Record<string, SupplierCatalogMeta>;
+  liveSupplierOfferings?: ManagerSupplierOfferingRow[];
   externalStatusFilter?: string | null;
   onClearExternalStatusFilter?: () => void;
   initialPoCode?: string | null;
@@ -95,6 +94,7 @@ interface SuppliersTabProps {
   onSendDraftPO: (po: PurchaseOrder) => void;
   onDeleteDraftPO: (po: PurchaseOrder) => void;
   onCancelPO: (po: PurchaseOrder, reason: string) => void;
+  onAcceptSupplierAdjustment?: (po: PurchaseOrder) => void;
   onMarkReceivedAtDock: (po: PurchaseOrder) => void;
   onReceivePOMultiLine: (
     po: PurchaseOrder,
@@ -107,6 +107,7 @@ interface SuppliersTabProps {
 const OPEN_PO_STATUSES = new Set<PurchaseOrderStatus>([
   "draft",
   "sent",
+  "supplier_adjusted",
   "supplier_confirmed",
   "delivering",
   "received_at_dock",
@@ -125,6 +126,7 @@ export function SuppliersTab({
   suppliers,
   purchaseOrders,
   catalogMeta,
+  liveSupplierOfferings = [],
   externalStatusFilter,
   onClearExternalStatusFilter,
   initialPoCode,
@@ -138,6 +140,7 @@ export function SuppliersTab({
   onSendDraftPO,
   onDeleteDraftPO,
   onCancelPO,
+  onAcceptSupplierAdjustment,
   onMarkReceivedAtDock,
   onReceivePOMultiLine,
 }: SuppliersTabProps) {
@@ -153,7 +156,9 @@ export function SuppliersTab({
 
   // Create / Edit Multi-line PO Modal
   const [editingDraftPO, setEditingDraftPO] = useState<PurchaseOrder | null>(null);
-  const [poSupplier, setPoSupplier] = useState<string>(SUPPLIER_OPTIONS[0]);
+  const [poSupplier, setPoSupplier] = useState<string>(
+    () => suppliers[0]?.name || ""
+  );
   const [poLines, setPoLines] = useState<DraftLineItem[]>([]);
   const [pickerMode, setPickerMode] = useState<"existing" | "new">("existing");
   const [pickerProductId, setPickerProductId] = useState<string>("");
@@ -205,9 +210,14 @@ export function SuppliersTab({
   }, [initialPoCode, purchaseOrders, onClearInitialPoCode]);
 
   const supplierOptions = useMemo(() => {
-    const names = suppliers.map((s) => s.name);
-    return names.length > 0 ? names : [...SUPPLIER_OPTIONS];
+    return suppliers.map((s) => s.name).filter(Boolean);
   }, [suppliers]);
+
+  useEffect(() => {
+    if (!poSupplier && supplierOptions.length > 0) {
+      queueMicrotask(() => setPoSupplier(supplierOptions[0]));
+    }
+  }, [poSupplier, supplierOptions]);
 
   // Live supplier stats computed directly from purchaseOrders (no hardcoded numbers)
   const supplierCards = useMemo(() => {
@@ -221,10 +231,18 @@ export function SuppliersTab({
       const completed = related.filter(
         (po) => po.status === "received" || po.status === "closed_short"
       );
-      const totalImportedValue = completed.reduce(
-        (sum, po) => sum + poTotal(po),
-        0
-      );
+      const totalImportedValue = completed.reduce((sum, po) => {
+        const goodVal = po.lines.reduce((lineSum, line) => {
+          const goodQty =
+            typeof line.receivedQuantity === "number"
+              ? Math.max(0, line.receivedQuantity)
+              : po.status === "received"
+                ? Math.max(0, line.confirmedQuantity ?? line.quantity)
+                : 0;
+          return lineSum + goodQty * Math.max(0, line.unitCost || 0);
+        }, 0);
+        return sum + (goodVal > 0 || po.status === "closed_short" ? goodVal : poTotal(po));
+      }, 0);
       return {
         ...sup,
         openCount,
@@ -258,17 +276,49 @@ export function SuppliersTab({
     return products
       .filter((p) => {
         const assigned =
-          catalogMeta[p.id]?.supplierName ||
-          defaultSupplierForCategory(p.category);
-        return assigned === poSupplier;
+          p.supplierName || catalogMeta[p.id]?.supplierName || "";
+        return Boolean(assigned) && assigned === poSupplier;
       })
       .sort((a, b) => (a.stock ?? 0) - (b.stock ?? 0));
   }, [products, catalogMeta, poSupplier]);
 
-  const supplierOfferings: SupplierOfferingItem[] = useMemo(
-    () => getAvailableNewProductsForShop(products, poSupplier),
-    [products, poSupplier]
-  );
+  const supplierOfferings: SupplierOfferingItem[] = useMemo(() => {
+    const mapCatKey = (row: ManagerSupplierOfferingRow): SupplierOfferingItem["category"] => {
+      const ptype = String(row.product_type || "").toUpperCase();
+      const cat = String(row.category_name || "").toLowerCase();
+      if (ptype === "MEDICINE" || ptype === "VACCINE" || cat.includes("thuốc") || cat.includes("vắc-xin")) {
+        return "medicine";
+      }
+      if (cat.includes("chăm sóc") || cat.includes("vệ sinh")) return "care";
+      if (cat.includes("đồ chơi")) return "toys";
+      if (cat.includes("phụ kiện")) return "accessories";
+      return "food";
+    };
+    return liveSupplierOfferings
+      .filter((row) => {
+        const st = String(row.supply_status || "AVAILABLE").toUpperCase();
+        if (st === "DISCONTINUED") return false;
+        return (
+          String(row.supplier_name || "").trim().toLowerCase() ===
+          poSupplier.trim().toLowerCase()
+        );
+      })
+      .map((row) => {
+        const rawSt = String(row.supply_status || "AVAILABLE").toUpperCase();
+        return {
+          id: String(row.product_id),
+          name: row.product_name,
+          category: mapCatKey(row),
+          costPrice: Number(row.supplier_unit_cost ?? row.cost_price ?? 0),
+          suggestedRetailPrice: Number(row.unit_price ?? 0),
+          requiresPrescription: Boolean(row.requires_prescription),
+          supplierName: row.supplier_name,
+          supplierStock: Number(row.supplier_available_stock ?? 0),
+          supplyStatus:
+            rawSt === "LOW_STOCK" ? "low_stock" : "available",
+        };
+      });
+  }, [liveSupplierOfferings, poSupplier]);
 
   // Initialize modal when preselectedProductId arrives (from Tab 1 or Tab 5)
   useEffect(() => {
@@ -276,8 +326,10 @@ export function SuppliersTab({
     const prod = products.find((p) => p.id === preselectedProductId);
     if (!prod) return;
     const assignedSupplier =
+      prod.supplierName ||
       catalogMeta[prod.id]?.supplierName ||
-      defaultSupplierForCategory(prod.category);
+      suppliers[0]?.name ||
+      "";
     const supProfile = suppliers.find((s) => s.name === assignedSupplier);
     const qty = Math.max(1, Math.trunc(preselectedQuantity || 10));
 
@@ -792,6 +844,13 @@ export function SuppliersTab({
                 })`,
               },
               {
+                id: "supplier_adjusted",
+                label: `NCC đề xuất điều chỉnh (${
+                  purchaseOrders.filter((p) => p.status === "supplier_adjusted")
+                    .length
+                })`,
+              },
+              {
                 id: "supplier_confirmed",
                 label: `NCC đã xác nhận (${
                   purchaseOrders.filter((p) => p.status === "supplier_confirmed")
@@ -1046,7 +1105,8 @@ export function SuppliersTab({
                               ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20"
                               : po.status === "received_at_dock"
                               ? "bg-teal-500/10 text-teal-700 dark:text-teal-300 border-teal-500/25"
-                              : po.status === "received_partial"
+                              : po.status === "received_partial" ||
+                                po.status === "supplier_adjusted"
                               ? "bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/25"
                               : po.status === "delivering" ||
                                 po.status === "supplier_confirmed"
@@ -1084,6 +1144,34 @@ export function SuppliersTab({
                                 <FileEdit className="w-3.5 h-3.5" />
                               </button>
                             </>
+                          ) : !readOnly && po.status === "supplier_adjusted" ? (
+                            <>
+                              {onAcceptSupplierAdjustment && (
+                                <button
+                                  type="button"
+                                  onClick={() => onAcceptSupplierAdjustment(po)}
+                                  className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Check className="w-3 h-3" />
+                                  Chấp nhận ĐC
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setCancelTarget(po);
+                                  setCancelReason("");
+                                }}
+                                title="Hủy đơn"
+                                className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 dark:bg-rose-950/40 dark:text-rose-400 cursor-pointer"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </>
+                          ) : po.status === "supplier_adjusted" ? (
+                            <span className="text-[11px] text-amber-600 dark:text-amber-400 font-medium">
+                              Chờ QL duyệt ĐC
+                            </span>
                           ) : !readOnly && po.status === "delivering" ? (
                             <button
                               type="button"
@@ -1163,6 +1251,7 @@ export function SuppliersTab({
         onEditDraft={openEditDraftModal}
         onSendDraft={onSendDraftPO}
         onDeleteDraft={onDeleteDraftPO}
+        onAcceptSupplierAdjustment={onAcceptSupplierAdjustment}
         onRequestCancelPO={(po) => {
           setCancelTarget(po);
           setCancelReason("");
@@ -1187,7 +1276,7 @@ export function SuppliersTab({
                 : "Tạo Đơn Đặt Hàng Nhà Cung Cấp"}
             </DialogTitle>
             <DialogDescription className="text-xs text-muted-foreground">
-              Chọn 1 Nhà cung cấp, thêm nhiều mặt hàng cần nhập rồi Lưu Nháp hoặc Gửi ngay tới Cổng NCC.
+              Chọn 1 Nhà cung cấp, thêm nhiều mặt hàng cần nhập để tạo và gửi trực tiếp tới Cổng NCC.
             </DialogDescription>
           </DialogHeader>
 
@@ -1598,18 +1687,11 @@ export function SuppliersTab({
               </button>
               <button
                 type="button"
-                onClick={() => handleSubmitPO("draft")}
-                className="px-4 py-2 rounded-xl border border-[#6B1F2E]/30 dark:border-[#FF7F6B]/40 bg-[#6B1F2E]/10 dark:bg-[#FF7F6B]/15 text-[#6B1F2E] dark:text-[#FF7F6B] text-xs font-bold cursor-pointer"
-              >
-                Lưu Nháp (Draft)
-              </button>
-              <button
-                type="button"
                 onClick={() => handleSubmitPO("sent")}
                 className="px-4 py-2 rounded-xl bg-[#6B1F2E] hover:bg-[#8C2B3E] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <Send className="w-3.5 h-3.5" />
-                Gửi ngay tới NCC
+                Tạo &amp; Gửi tới NCC
               </button>
             </div>
           </div>

@@ -9,7 +9,6 @@ import {
   PetCustomerNoteEntity,
   PetWeightLogEntity,
   PetHealthScheduleEntity,
-  PetMedicalUpdateProposalEntity,
 } from '../entities/pet.entity.js';
 import { CustomerEntity, UserEntity } from '../entities/user.entity.js';
 
@@ -171,33 +170,31 @@ class PetRepository {
    */
   async findPetsByCustomerId(customerId, { page = 1, limit = 20, search = '', includeHidden = false } = {}, manager = null) {
     const runner = manager || this.dataSource;
-    const offset = (page - 1) * limit;
+    const safePage = Math.max(1, Math.trunc(Number(page) || 1));
+    const safeLimit = Math.max(1, Math.trunc(Number(limit) || 20));
+    const safeOffset = (safePage - 1) * safeLimit;
+    const includeHiddenFlag = includeHidden ? 1 : 0;
+    const searchPattern = search && search.trim() ? `%${search.trim()}%` : null;
 
-    const baseWhere = ['p.customer_id = @0'];
-    const params = [Number(customerId)];
-    let paramIndex = 1;
-
-    if (!includeHidden) {
-      baseWhere.push('p.is_hidden = 0');
-    }
-
-    if (search && search.trim()) {
-      baseWhere.push(`(p.pet_name LIKE @${paramIndex} OR p.pet_code LIKE @${paramIndex} OR s.species_name LIKE @${paramIndex} OR b.breed_name LIKE @${paramIndex})`);
-      params.push(`%${search.trim()}%`);
-      paramIndex++;
-    }
-
-    const whereClause = baseWhere.join(' AND ');
+    const filterParams = [Number(customerId), includeHiddenFlag, searchPattern];
 
     const countSql = `
       SELECT COUNT(1) AS total
       FROM dbo.pets p
       LEFT JOIN dbo.pet_species s ON s.species_id = p.species_id
       LEFT JOIN dbo.pet_breeds b ON b.breed_id = p.breed_id
-      WHERE ${whereClause}
+      WHERE p.customer_id = @0
+        AND (@1 = 1 OR p.is_hidden = 0)
+        AND (
+          @2 IS NULL
+          OR p.pet_name LIKE @2
+          OR p.pet_code LIKE @2
+          OR s.species_name LIKE @2
+          OR b.breed_name LIKE @2
+        )
     `;
 
-    const countRows = await runner.query(countSql, params);
+    const countRows = await runner.query(countSql, filterParams);
     const totalItems = Number(countRows[0]?.total || 0);
 
     const querySql = `
@@ -213,12 +210,20 @@ class PetRepository {
       LEFT JOIN dbo.pet_species s ON s.species_id = p.species_id
       LEFT JOIN dbo.pet_breeds b ON b.breed_id = p.breed_id
       LEFT JOIN dbo.customers c ON c.customer_id = p.customer_id
-      WHERE ${whereClause}
+      WHERE p.customer_id = @0
+        AND (@1 = 1 OR p.is_hidden = 0)
+        AND (
+          @2 IS NULL
+          OR p.pet_name LIKE @2
+          OR p.pet_code LIKE @2
+          OR s.species_name LIKE @2
+          OR b.breed_name LIKE @2
+        )
       ORDER BY p.created_at DESC
-      OFFSET ${offset} ROWS FETCH NEXT ${limit} ROWS ONLY
+      OFFSET CAST(@3 AS INT) ROWS FETCH NEXT CAST(@4 AS INT) ROWS ONLY
     `;
 
-    const items = await runner.query(querySql, params);
+    const items = await runner.query(querySql, [...filterParams, safeOffset, safeLimit]);
     return { items, totalItems };
   }
 
@@ -231,7 +236,7 @@ class PetRepository {
       `SELECT p.pet_id, p.pet_code, p.customer_id, p.species_id, p.breed_id, p.custom_breed_name,
               p.pet_name, p.gender, p.birth_date, p.estimated_age_months, p.coat_color, p.avatar_url,
               p.weight_kg, p.weight_source, p.allergies, p.special_behaviors, p.neutered_status,
-              p.medical_locked, p.medical_locked_by, p.medical_locked_at,
+              p.medical_locked, p.medical_locked_by, ul.full_name AS medical_locked_by_name, p.medical_locked_at,
               p.is_hidden, p.hidden_reason, p.hidden_at, p.created_at, p.updated_at,
               s.species_code, s.species_name,
               b.breed_name,
@@ -240,6 +245,7 @@ class PetRepository {
        LEFT JOIN dbo.pet_species s ON s.species_id = p.species_id
        LEFT JOIN dbo.pet_breeds b ON b.breed_id = p.breed_id
        LEFT JOIN dbo.customers c ON c.customer_id = p.customer_id
+       LEFT JOIN dbo.users ul ON ul.user_id = p.medical_locked_by
        WHERE p.pet_id = @0`,
       [Number(petId)]
     );
@@ -249,35 +255,109 @@ class PetRepository {
 
     if (!includeRelations) return pet;
 
-    const [notes, weightLogs, healthSchedules] = await Promise.all([
-      runner.query(
-        `SELECT customer_note_id AS note_id, customer_note_id, content, created_at, is_confirmed_by_doctor, merged_target_field
-         FROM dbo.pet_customer_notes
-         WHERE pet_id = @0
-         ORDER BY created_at DESC`,
-        [Number(petId)]
-      ),
-      runner.query(
-        `SELECT weight_log_id, appointment_id, weight_kg, measurement_source, recorded_by_role, note, recorded_at
-         FROM dbo.pet_weight_logs
-         WHERE pet_id = @0
-         ORDER BY recorded_at DESC`,
-        [Number(petId)]
-      ),
-      runner.query(
-        `SELECT health_schedule_id, schedule_type, title, performed_date, next_due_date, reminder_status, notes, created_at
-         FROM dbo.pet_health_schedules
-         WHERE pet_id = @0
-         ORDER BY next_due_date ASC, created_at DESC`,
-        [Number(petId)]
-      ),
-    ]);
+    const [notes, weightLogs, healthSchedules, medicalRecords, rawPrescriptions, rxItems] =
+      await Promise.all([
+        runner.query(
+          `SELECT n.customer_note_id AS note_id, n.customer_note_id, n.content, n.created_at,
+                  n.is_confirmed_by_doctor, n.merged_target_field, n.confirmed_by_doctor_id,
+                  u_doc.full_name AS confirmed_by_doctor_name, n.confirmed_at
+           FROM dbo.pet_customer_notes n
+           LEFT JOIN dbo.users u_doc ON u_doc.user_id = n.confirmed_by_doctor_id
+           WHERE n.pet_id = @0
+           ORDER BY n.created_at DESC`,
+          [Number(petId)]
+        ),
+        runner.query(
+          `SELECT weight_log_id, appointment_id, weight_kg, measurement_source, recorded_by_role, note, recorded_at
+           FROM dbo.pet_weight_logs
+           WHERE pet_id = @0
+           ORDER BY recorded_at DESC`,
+          [Number(petId)]
+        ),
+        runner.query(
+          `SELECT phs.health_schedule_id, phs.medical_record_id, phs.schedule_type, phs.title,
+                  CONVERT(VARCHAR(10), phs.performed_date, 23) AS performed_date,
+                  CONVERT(VARCHAR(10), phs.next_due_date, 23) AS next_due_date,
+                  phs.reminder_status, phs.notes, phs.created_at,
+                  phs.created_by_user_id, u.full_name AS created_by_name
+           FROM dbo.pet_health_schedules phs
+           LEFT JOIN dbo.users u ON u.user_id = phs.created_by_user_id
+           WHERE phs.pet_id = @0
+           ORDER BY COALESCE(phs.next_due_date, phs.performed_date) DESC, phs.created_at DESC`,
+          [Number(petId)]
+        ),
+        runner.query(
+          `SELECT mr.medical_record_id, mr.record_code, mr.pet_id, mr.appointment_id,
+                  a.appointment_code, mr.doctor_user_id, u.full_name AS doctor_name,
+                  CONVERT(VARCHAR(10), mr.visit_date, 23) AS visit_date,
+                  mr.subjective_symptoms, mr.objective_findings,
+                  mr.actual_weight_kg, mr.temperature_c, mr.assessment_diagnosis,
+                  mr.severity_level, mr.plan_treatment, mr.doctor_advice,
+                  mr.care_notes_for_staff,
+                  CONVERT(VARCHAR(10), mr.follow_up_date, 23) AS follow_up_date,
+                  mr.created_at
+           FROM dbo.medical_records mr
+           LEFT JOIN dbo.users u ON u.user_id = mr.doctor_user_id
+           LEFT JOIN dbo.appointments a ON a.appointment_id = mr.appointment_id
+           WHERE mr.pet_id = @0
+           ORDER BY mr.visit_date DESC, mr.medical_record_id DESC`,
+          [Number(petId)]
+        ),
+        runner.query(
+          `SELECT pr.prescription_id, pr.prescription_code, pr.medical_record_id,
+                  pr.appointment_id, a.appointment_code, pr.pet_id, pr.customer_id, pr.doctor_user_id,
+                  u.full_name AS doctor_name,
+                  CONVERT(VARCHAR(10), pr.prescribed_date, 23) AS prescribed_date,
+                  pr.severity_level, pr.max_refills, pr.used_refills, pr.prescription_status, pr.notes,
+                  pr.counter_payment_status, pr.counter_paid_at, pr.created_at,
+                  mr.assessment_diagnosis AS diagnosis
+           FROM dbo.prescriptions pr
+           LEFT JOIN dbo.users u ON u.user_id = pr.doctor_user_id
+           LEFT JOIN dbo.medical_records mr ON mr.medical_record_id = pr.medical_record_id
+           LEFT JOIN dbo.appointments a ON a.appointment_id = pr.appointment_id
+           WHERE pr.pet_id = @0
+           ORDER BY pr.prescribed_date DESC, pr.prescription_id DESC`,
+          [Number(petId)]
+        ),
+        runner.query(
+          `SELECT pi.prescription_item_id, pi.prescription_id, pi.product_id,
+                  prod.product_code, prod.product_name, prod.unit_name AS unit,
+                  prod.stock_quantity,
+                  pi.quantity, pi.dosage, pi.duration_days, pi.unit_price_snapshot,
+                  pi.usage_instructions AS instructions,
+                  (pi.quantity * pi.unit_price_snapshot) AS line_total
+           FROM dbo.prescription_items pi
+           JOIN dbo.prescriptions pr ON pr.prescription_id = pi.prescription_id
+           JOIN dbo.products prod ON prod.product_id = pi.product_id
+           WHERE pr.pet_id = @0
+           ORDER BY pi.prescription_item_id ASC`,
+          [Number(petId)]
+        ),
+      ]);
+
+    const itemsByRx = new Map();
+    for (const item of rxItems || []) {
+      const key = Number(item.prescription_id);
+      if (!itemsByRx.has(key)) itemsByRx.set(key, []);
+      itemsByRx.get(key).push(item);
+    }
+
+    const prescriptions = (rawPrescriptions || []).map((rx) => {
+      const rxLineItems = itemsByRx.get(Number(rx.prescription_id)) || [];
+      return {
+        ...rx,
+        items: rxLineItems,
+        total_amount: rxLineItems.reduce((sum, it) => sum + Number(it.line_total || 0), 0),
+      };
+    });
 
     return {
       ...pet,
       customer_notes: notes || [],
       weight_logs: weightLogs || [],
       health_schedules: healthSchedules || [],
+      medical_records: medicalRecords || [],
+      prescriptions,
     };
   }
 
@@ -355,83 +435,56 @@ class PetRepository {
    */
   async updatePet(petId, patch, manager = null) {
     const runner = manager || this.dataSource;
-    const setClauses = ['updated_at = SYSDATETIME()'];
-    const params = [Number(petId)];
-    let paramIndex = 1;
-
-    if (patch.pet_name !== undefined) {
-      setClauses.push(`pet_name = @${paramIndex}`);
-      params.push(patch.pet_name);
-      paramIndex++;
-    }
-    if (patch.species_id !== undefined) {
-      setClauses.push(`species_id = @${paramIndex}`);
-      params.push(Number(patch.species_id));
-      paramIndex++;
-    }
-    if (patch.breed_id !== undefined) {
-      setClauses.push(`breed_id = @${paramIndex}`);
-      params.push(patch.breed_id ? Number(patch.breed_id) : null);
-      paramIndex++;
-    }
-    if (patch.custom_breed_name !== undefined) {
-      setClauses.push(`custom_breed_name = @${paramIndex}`);
-      params.push(patch.custom_breed_name);
-      paramIndex++;
-    }
-    if (patch.gender !== undefined) {
-      setClauses.push(`gender = @${paramIndex}`);
-      params.push(normalizeGender(patch.gender));
-      paramIndex++;
-    }
-    if (patch.birth_date !== undefined) {
-      setClauses.push(`birth_date = @${paramIndex}`);
-      params.push(patch.birth_date);
-      paramIndex++;
-    }
-    if (patch.estimated_age_months !== undefined) {
-      setClauses.push(`estimated_age_months = @${paramIndex}`);
-      params.push(patch.estimated_age_months ? Number(patch.estimated_age_months) : null);
-      paramIndex++;
-    }
-    if (patch.coat_color !== undefined) {
-      setClauses.push(`coat_color = @${paramIndex}`);
-      params.push(patch.coat_color);
-      paramIndex++;
-    }
-    if (patch.avatar_url !== undefined) {
-      setClauses.push(`avatar_url = @${paramIndex}`);
-      params.push(patch.avatar_url);
-      paramIndex++;
-    }
-
-    // 4 trường y tế (nếu được phép sửa khi medical_locked = 0)
-    if (patch.weight_kg !== undefined) {
-      setClauses.push(`weight_kg = @${paramIndex}`);
-      params.push(patch.weight_kg ? Number(patch.weight_kg) : null);
-      paramIndex++;
-    }
-    if (patch.allergies !== undefined) {
-      setClauses.push(`allergies = @${paramIndex}`);
-      params.push(patch.allergies);
-      paramIndex++;
-    }
-    if (patch.special_behaviors !== undefined) {
-      setClauses.push(`special_behaviors = @${paramIndex}`);
-      params.push(patch.special_behaviors);
-      paramIndex++;
-    }
-    if (patch.neutered_status !== undefined || patch.is_neutered !== undefined) {
-      setClauses.push(`neutered_status = @${paramIndex}`);
-      params.push(normalizeNeutered(patch.neutered_status, patch.is_neutered));
-      paramIndex++;
-    }
+    const hasNeutered = patch.neutered_status !== undefined || patch.is_neutered !== undefined;
 
     const updateSql = `
       UPDATE dbo.pets
-      SET ${setClauses.join(', ')}
+      SET updated_at = SYSDATETIME(),
+          pet_name = CASE WHEN @1 = 1 THEN @2 ELSE pet_name END,
+          species_id = CASE WHEN @3 = 1 THEN CAST(@4 AS INT) ELSE species_id END,
+          breed_id = CASE WHEN @5 = 1 THEN CAST(@6 AS INT) ELSE breed_id END,
+          custom_breed_name = CASE WHEN @7 = 1 THEN @8 ELSE custom_breed_name END,
+          gender = CASE WHEN @9 = 1 THEN @10 ELSE gender END,
+          birth_date = CASE WHEN @11 = 1 THEN TRY_CONVERT(DATE, @12) ELSE birth_date END,
+          estimated_age_months = CASE WHEN @13 = 1 THEN CAST(@14 AS INT) ELSE estimated_age_months END,
+          coat_color = CASE WHEN @15 = 1 THEN @16 ELSE coat_color END,
+          avatar_url = CASE WHEN @17 = 1 THEN @18 ELSE avatar_url END,
+          weight_kg = CASE WHEN @19 = 1 THEN CAST(@20 AS DECIMAL(6,2)) ELSE weight_kg END,
+          allergies = CASE WHEN @21 = 1 THEN @22 ELSE allergies END,
+          special_behaviors = CASE WHEN @23 = 1 THEN @24 ELSE special_behaviors END,
+          neutered_status = CASE WHEN @25 = 1 THEN @26 ELSE neutered_status END
       WHERE pet_id = @0
     `;
+
+    const params = [
+      Number(petId),
+      patch.pet_name !== undefined ? 1 : 0,
+      patch.pet_name ?? null,
+      patch.species_id !== undefined ? 1 : 0,
+      patch.species_id !== undefined ? Number(patch.species_id) : null,
+      patch.breed_id !== undefined ? 1 : 0,
+      patch.breed_id ? Number(patch.breed_id) : null,
+      patch.custom_breed_name !== undefined ? 1 : 0,
+      patch.custom_breed_name ?? null,
+      patch.gender !== undefined ? 1 : 0,
+      patch.gender !== undefined ? normalizeGender(patch.gender) : null,
+      patch.birth_date !== undefined ? 1 : 0,
+      patch.birth_date || null,
+      patch.estimated_age_months !== undefined ? 1 : 0,
+      patch.estimated_age_months ? Number(patch.estimated_age_months) : null,
+      patch.coat_color !== undefined ? 1 : 0,
+      patch.coat_color ?? null,
+      patch.avatar_url !== undefined ? 1 : 0,
+      patch.avatar_url ?? null,
+      patch.weight_kg !== undefined ? 1 : 0,
+      patch.weight_kg ? Number(patch.weight_kg) : null,
+      patch.allergies !== undefined ? 1 : 0,
+      patch.allergies ?? null,
+      patch.special_behaviors !== undefined ? 1 : 0,
+      patch.special_behaviors ?? null,
+      hasNeutered ? 1 : 0,
+      hasNeutered ? normalizeNeutered(patch.neutered_status, patch.is_neutered) : null,
+    ];
 
     await runner.query(updateSql, params);
 
@@ -462,8 +515,8 @@ class PetRepository {
   }
 
   /**
-   * 📌 Kiểm tra xem thú cưng có lịch hẹn đang diễn ra hoặc chưa thanh toán không
-   * Module 1: "Chặn cứng ẩn nếu bé đang có lịch hẹn ở trạng thái Đã đến hoặc Đang làm, hoặc còn hóa đơn dịch vụ chưa thu tiền."
+   * 📌 Kiểm tra xem thú cưng có lịch hẹn đang diễn ra hoặc hóa đơn chưa thu tiền không
+   * Module 1: "Chặn cứng ẩn nếu bé đang có lịch hẹn ở trạng thái CHECKED_IN / IN_PROGRESS, hoặc ca COMPLETED còn hóa đơn chưa thu tiền."
    */
   async checkActiveAppointments(petId, manager = null) {
     const runner = manager || this.dataSource;
@@ -472,8 +525,8 @@ class PetRepository {
        FROM dbo.appointments
        WHERE pet_id = @0
          AND (
-           appointment_status IN (N'ARRIVED', N'IN_PROGRESS')
-           OR (appointment_status NOT IN (N'CANCELLED', N'NO_SHOW', N'COMPLETED') AND payment_status = N'UNPAID')
+           appointment_status IN (N'CHECKED_IN', N'IN_PROGRESS')
+           OR (appointment_status = N'COMPLETED' AND payment_status = N'UNPAID')
          )`,
       [Number(petId)]
     );
@@ -481,15 +534,16 @@ class PetRepository {
   }
 
   /**
-   * 📌 Lấy danh sách lịch hẹn sắp tới (HOLD / CONFIRMED) để cảnh báo khi ẩn
+   * 📌 Lấy danh sách lịch hẹn sắp tới (HOLDING / CONFIRMED / NEEDS_REASSIGNMENT) để hủy khi ẩn thú cưng
    */
   async getUpcomingAppointments(petId, manager = null) {
     const runner = manager || this.dataSource;
     return await runner.query(
-      `SELECT appointment_id, appointment_code, scheduled_at, appointment_status, payment_status
+      `SELECT appointment_id, appointment_code, scheduled_at, appointment_status,
+              payment_timing, payment_status, final_total_amount, voucher_id, user_voucher_id
        FROM dbo.appointments
        WHERE pet_id = @0
-         AND appointment_status IN (N'HOLD', N'CONFIRMED')
+         AND appointment_status IN (N'HOLDING', N'CONFIRMED', N'NEEDS_REASSIGNMENT')
          AND scheduled_at >= SYSDATETIME()
        ORDER BY scheduled_at ASC`,
       [Number(petId)]

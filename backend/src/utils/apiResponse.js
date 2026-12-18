@@ -1,4 +1,4 @@
-﻿import ApiError from './ApiError.js';
+import ApiError from './ApiError.js';
 
 const successResponse = (res, data = null, message = 'Thành công', statusCode = 200) => {
   return res.status(statusCode).json({
@@ -9,7 +9,7 @@ const successResponse = (res, data = null, message = 'Thành công', statusCode 
 };
 
 /**
- * Biến thể nhận object option - dùng bởi inventory.controller:
+ * Biến thể nhận object option cho Controller:
  * sendSuccess(res, { statusCode, message, data })
  */
 const sendSuccess = (res, { statusCode = 200, message = 'Thành công', data = null } = {}) => {
@@ -31,8 +31,7 @@ const paginatedResponse = (res, data, page, limit, totalItems, message = 'Thành
 };
 
 /**
- * AppError(message, statusCode, errorCode) - thứ tự tham số dùng bởi inventory.service.
- * Kế thừa ApiError nên error.middleware xử lý đồng nhất.
+ * AppError(message, statusCode, errorCode) — lớp kế thừa ApiError để error.middleware xử lý đồng nhất.
  */
 class AppError extends ApiError {
   constructor(message, statusCode = 400, errorCode = 'BAD_REQUEST', errors = null) {

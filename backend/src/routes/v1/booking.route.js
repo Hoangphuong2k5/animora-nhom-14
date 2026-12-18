@@ -6,6 +6,7 @@ import { validate } from '../../middlewares/validate.middleware.js';
 import {
   bookingIdParamSchema,
   bookingAvailabilityQuerySchema,
+  bookingLookupSchema,
   bookingQuerySchema,
   createBookingSchema,
   cancelBookingSchema,
@@ -18,6 +19,12 @@ router.get(
   '/availability',
   validate(bookingAvailabilityQuerySchema, 'query'),
   bookingController.getAvailability
+);
+
+router.post(
+  '/lookup',
+  validate(bookingLookupSchema),
+  bookingController.lookupPublicBooking
 );
 
 router.use(verifyToken);

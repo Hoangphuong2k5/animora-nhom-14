@@ -3,6 +3,7 @@
 import React, { useMemo, useRef, useState } from "react";
 import {
   Activity,
+  AlertCircle,
   Building2,
   CheckCircle2,
   CreditCard,
@@ -23,14 +24,16 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import {
-  appendSystemSettingsAuditLog,
+  batchUpdateAdminSettingsApi,
+  testAdminPayosHealthApi,
+} from "@/services/animora/adminApi";
+import {
+  SYSTEM_SETTINGS_SYNC_EVENT,
   formatTransferContentPreview,
-  saveLiveSystemSettings,
-  simulatePayosHealthCheck,
   validatePaymentGatewaySettings,
   type PaymentGatewaySettings,
   type SystemSettingsSnapshot,
-} from "@/utils/systemSettingsPolicy";
+} from "@/policies/systemSettingsPolicy";
 
 interface PaymentPayosTabProps {
   settings: SystemSettingsSnapshot;
@@ -66,6 +69,8 @@ export function PaymentPayosTab({
   const [reason, setReason] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [isTestingPayos, setIsTestingPayos] = useState(false);
+  const [lastHealthError, setLastHealthError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
 
   const accountRef = useRef<HTMLInputElement | null>(null);
   const holderRef = useRef<HTMLInputElement | null>(null);
@@ -117,48 +122,61 @@ export function PaymentPayosTab({
     });
   };
 
-  const handleTestPayosConnection = () => {
+  const handleTestPayosConnection = async () => {
     setIsTestingPayos(true);
-    window.setTimeout(() => {
-      const res = simulatePayosHealthCheck(draft);
-      const nextPayment: PaymentGatewaySettings = {
-        ...draft,
-        payosConnectionStatus: res.status,
-        payosLastCheckedAt: res.checkedAt,
-        payosLastLatencyMs: res.latencyMs,
-      };
-      setDraft(nextPayment);
-      const saved = saveLiveSystemSettings({
-        ...settings,
-        payment: {
-          ...settings.payment,
-          payosConnectionStatus: res.status,
-          payosLastCheckedAt: res.checkedAt,
-          payosLastLatencyMs: res.latencyMs,
-        },
-      });
-      appendSystemSettingsAuditLog({
-        group: "payment_payos",
-        actionLabel: `Kiểm tra kết nối PayOS (${draft.payosEnvironment.toUpperCase()})`,
-        actorName,
-        targetKey: "payment.payos_healthcheck",
-        beforeState: `Trạng thái cũ: ${settings.payment.payosConnectionStatus}`,
-        afterState: `${res.status === "connected" ? "Kết nối ổn định" : "Tạm ngắt"} · ${res.latencyMs}ms`,
-        reason: res.message,
-        createdAt: res.checkedAt,
-      });
-      onSaved(saved);
+    const checkedAt = new Date().toISOString();
+
+    if (!draft.payosQrEnabled) {
+      const msg =
+        "Kênh PayOS QR đang tạm tắt — hệ thống tự chuyển sang Chuyển khoản ngân hàng cho đơn Trả trước Online.";
+      setLastHealthError(null);
+      setDraft((prev) => ({
+        ...prev,
+        payosConnectionStatus: "degraded",
+        payosLastCheckedAt: checkedAt,
+        payosLastLatencyMs: 0,
+      }));
       setIsTestingPayos(false);
-      if (res.status === "connected") {
-        toast.success(res.message);
+      toast.warning(msg);
+      return;
+    }
+
+    try {
+      const health = await testAdminPayosHealthApi();
+      setDraft((prev) => ({
+        ...prev,
+        payosConnectionStatus: health.ok ? "connected" : "degraded",
+        payosLastCheckedAt: health.checkedAt || checkedAt,
+        payosLastLatencyMs: health.latencyMs,
+      }));
+
+      if (health.ok) {
+        setLastHealthError(null);
+        toast.success(health.message);
       } else {
-        toast.warning(res.message);
+        setLastHealthError(health.message);
+        toast.error(health.message);
       }
-    }, 280);
+    } catch (err) {
+      const errMsg =
+        err instanceof Error
+          ? err.message
+          : "Không thể kết nối máy chủ Backend để kiểm tra PayOS.";
+      setLastHealthError(errMsg);
+      setDraft((prev) => ({
+        ...prev,
+        payosConnectionStatus: "degraded",
+        payosLastCheckedAt: checkedAt,
+      }));
+      toast.error(errMsg);
+    } finally {
+      setIsTestingPayos(false);
+    }
   };
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
     if (!hasChanges) {
       toast.info("Chưa có thay đổi nào ở cấu hình Thanh toán & PayOS.");
       return;
@@ -192,33 +210,111 @@ export function PaymentPayosTab({
       return;
     }
 
-    const nowIso = new Date().toISOString();
-    const beforeSummary = `PayOS=${settings.payment.payosQrEnabled ? "Bật" : "Tắt"} (${settings.payment.payosEnvironment}) · CK=${settings.payment.bankTransferEnabled ? "Bật" : "Tắt"} (${settings.payment.bankCode} ${settings.payment.accountNumber}) · Tiền mặt/COD=${settings.payment.counterCashCodEnabled ? "Bật" : "Tắt"}`;
-    const afterSummary = `PayOS=${normalizedDraft.payosQrEnabled ? "Bật" : "Tắt"} (${normalizedDraft.payosEnvironment}) · CK=${normalizedDraft.bankTransferEnabled ? "Bật" : "Tắt"} (${normalizedDraft.bankCode} ${normalizedDraft.accountNumber}) · Tiền mặt/COD=${normalizedDraft.counterCashCodEnabled ? "Bật" : "Tắt"}`;
+    setSaving(true);
+    try {
+      const prev = settings.payment;
+      const changedItems: Array<{
+        settingKey: string;
+        settingValue: string;
+        description: string;
+      }> = [];
 
-    const nextSnapshot = saveLiveSystemSettings({
-      ...settings,
-      payment: normalizedDraft,
-      updatedAt: nowIso,
-      updatedBy: actorName,
-    });
+      if (normalizedDraft.payosQrEnabled !== prev.payosQrEnabled) {
+        changedItems.push({
+          settingKey: "payment.payos_qr_enabled",
+          settingValue: String(normalizedDraft.payosQrEnabled),
+          description: "Bật/tắt kênh thanh toán PayOS VietQR",
+        });
+      }
+      if (normalizedDraft.bankTransferEnabled !== prev.bankTransferEnabled) {
+        changedItems.push({
+          settingKey: "payment.bank_transfer_enabled",
+          settingValue: String(normalizedDraft.bankTransferEnabled),
+          description: "Bật/tắt kênh Chuyển khoản ngân hàng",
+        });
+      }
+      if (normalizedDraft.counterCashCodEnabled !== prev.counterCashCodEnabled) {
+        changedItems.push({
+          settingKey: "payment.counter_cash_cod_enabled",
+          settingValue: String(normalizedDraft.counterCashCodEnabled),
+          description: "Bật/tắt thanh toán Tiền mặt tại quầy / COD",
+        });
+      }
+      if (normalizedDraft.bankCode !== prev.bankCode) {
+        changedItems.push({
+          settingKey: "payment.bank_code",
+          settingValue: normalizedDraft.bankCode,
+          description: "Mã ngân hàng nhận chuyển khoản",
+        });
+      }
+      if (normalizedDraft.bankName !== prev.bankName) {
+        changedItems.push({
+          settingKey: "payment.bank_name",
+          settingValue: normalizedDraft.bankName,
+          description: "Tên ngân hàng nhận chuyển khoản",
+        });
+      }
+      if (normalizedDraft.accountNumber !== prev.accountNumber.replace(/\s+/g, "")) {
+        changedItems.push({
+          settingKey: "payment.account_number",
+          settingValue: normalizedDraft.accountNumber,
+          description: "Số tài khoản ngân hàng nhận thanh toán",
+        });
+      }
+      if (normalizedDraft.accountHolder !== prev.accountHolder.trim().toUpperCase()) {
+        changedItems.push({
+          settingKey: "payment.account_holder",
+          settingValue: normalizedDraft.accountHolder,
+          description: "Tên chủ tài khoản nhận thanh toán",
+        });
+      }
+      if (normalizedDraft.transferSyntax !== prev.transferSyntax.trim()) {
+        changedItems.push({
+          settingKey: "payment.transfer_syntax",
+          settingValue: normalizedDraft.transferSyntax,
+          description: "Mẫu cú pháp nội dung chuyển khoản đối soát",
+        });
+      }
+      if (normalizedDraft.payosEnvironment !== prev.payosEnvironment) {
+        changedItems.push({
+          settingKey: "payment.payos_environment",
+          settingValue: normalizedDraft.payosEnvironment,
+          description: "Môi trường vận hành cổng PayOS (sandbox | live)",
+        });
+      }
 
-    appendSystemSettingsAuditLog({
-      group: "payment_payos",
-      actionLabel: "Cập nhật phương thức thanh toán & Tài khoản nhận CK/PayOS",
-      actorName,
-      targetKey: "payment.gateway_config",
-      beforeState: beforeSummary,
-      afterState: afterSummary,
-      reason: cleanReason,
-      createdAt: nowIso,
-    });
+      if (changedItems.length === 0) {
+        toast.info("Chưa có thay đổi nào ở cấu hình Thanh toán & PayOS.");
+        return;
+      }
 
-    setDraft(normalizedDraft);
-    setReason("");
-    setErrors({});
-    onSaved(nextSnapshot);
-    toast.success("Đã cập nhật cấu hình Thanh toán & PayOS, đồng bộ sang Checkout & Quầy Lễ tân!");
+      await batchUpdateAdminSettingsApi({
+        items: changedItems,
+        reason: cleanReason,
+      });
+
+      const nowIso = new Date().toISOString();
+      const nextSnapshot: SystemSettingsSnapshot = {
+        ...settings,
+        payment: normalizedDraft,
+        updatedAt: nowIso,
+        updatedBy: actorName,
+      };
+      window.dispatchEvent(new Event(SYSTEM_SETTINGS_SYNC_EVENT));
+      setDraft(normalizedDraft);
+      setReason("");
+      setErrors({});
+      onSaved(nextSnapshot);
+      toast.success("Đã lưu cấu hình Thanh toán & PayOS và ghi Audit Log!");
+    } catch (err) {
+      toast.error(
+        err instanceof Error
+          ? err.message
+          : "Không thể lưu cấu hình Thanh toán & PayOS lên máy chủ."
+      );
+    } finally {
+      setSaving(false);
+    }
   };
 
   const bankItemsMap = useMemo(
@@ -336,13 +432,13 @@ export function PaymentPayosTab({
         </div>
       </section>
 
-      {/* 2. Tài khoản nhận Chuyển khoản / QR & Trạng thái kết nối PayOS */}
+      {/* 2. Tài khoản nhận Chuyển khoản & Trạng thái kết nối PayOS */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
-        {/* Cột trái (7/12): Tài khoản nhận CK/QR */}
+        {/* Cột trái (7/12): Tài khoản nhận chuyển khoản */}
         <section className="xl:col-span-7 p-5 rounded-3xl border border-zinc-200/80 dark:border-border bg-white dark:bg-card shadow-xs space-y-4">
           <div>
             <h3 className="text-sm font-bold text-zinc-900 dark:text-foreground">
-              Tài Khoản Nhận Chuyển Khoản &amp; Đối Soát QR
+              Tài Khoản Nhận Chuyển Khoản &amp; Đối Soát Thanh Toán
             </h3>
             <p className="text-xs text-zinc-500 dark:text-muted-foreground mt-0.5">
               Đồng bộ live sang Bước 3 Đặt lịch Online, Checkout Cửa hàng và hóa đơn Quầy Lễ tân.
@@ -519,13 +615,21 @@ export function PaymentPayosTab({
             </div>
             <span
               className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold whitespace-nowrap ${
-                draft.payosConnectionStatus === "connected"
+                lastHealthError
+                  ? "bg-rose-500/12 text-rose-700 dark:text-rose-300"
+                  : draft.payosConnectionStatus === "connected"
                   ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-400"
                   : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
               }`}
             >
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              {draft.payosConnectionStatus === "connected"
+              {lastHealthError ? (
+                <AlertCircle className="w-3.5 h-3.5" />
+              ) : (
+                <CheckCircle2 className="w-3.5 h-3.5" />
+              )}
+              {lastHealthError
+                ? "Lỗi xác thực PayOS"
+                : draft.payosConnectionStatus === "connected"
                 ? "Kết nối ổn định"
                 : "Đang tạm ngắt"}
             </span>
@@ -592,6 +696,13 @@ export function PaymentPayosTab({
               </span>
             </div>
 
+            {lastHealthError && (
+              <div className="p-3 rounded-2xl border border-rose-500/30 bg-rose-500/10 text-[11px] font-semibold text-rose-700 dark:text-rose-300 flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{lastHealthError}</span>
+              </div>
+            )}
+
             <button
               type="button"
               onClick={handleTestPayosConnection}
@@ -603,8 +714,8 @@ export function PaymentPayosTab({
               />
               <span>
                 {isTestingPayos
-                  ? "Đang kiểm tra kết nối & Webhook..."
-                  : "Kiểm tra kết nối & Test Webhook"}
+                  ? "Đang kiểm tra kết nối PayOS..."
+                  : "Kiểm tra kết nối PayOS & Checksum"}
               </span>
             </button>
           </div>

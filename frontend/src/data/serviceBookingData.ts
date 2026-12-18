@@ -1,4 +1,4 @@
-import { getSafeNow } from '../utils/safeNow';
+import { getSafeNow } from '@/utils/safeNow';
 export { getSafeNow };
 import {
   Booking,
@@ -8,25 +8,13 @@ import {
   Language,
   Pet,
   PetSpecies,
-  UserAccount,
 } from '@/types';
-import {
-  appendScopedPetProfile,
-  loadScopedPetProfilesForUser,
-} from '@/utils/petOwnerScope';
-import { PET_SYNC_EVENT } from '@/utils/clinicalSync';
-import {
-  INITIAL_PET_PROFILES,
-  INITIAL_WEIGHT_LOGS,
-  PetProfileEntity,
-  WeightLog,
-} from './petProfilesData';
 import { SERVICES_DATA, ServiceEntity, formatServicePrice } from './servicesData';
 import {
   ALLOWED_WEIGHT_TIERS_BY_SPECIES,
   normalizePetSpeciesToV15,
   resolveDynamicServicePrice,
-} from '@/utils/servicePricingSync';
+} from '@/sync/servicePricingSync';
 
 export interface TimeSlotConfig {
   openHour: number;
@@ -141,42 +129,217 @@ export function getPreferredContactLabel(
   return lang === 'vi' ? found.labelVi : found.labelEn;
 }
 
-export function resolveServiceBySlugOrName(query?: string | null): ServiceEntity {
-  if (!query) return SERVICES_DATA[0];
+const KNOWN_LIVE_SERVICE_SLUGS = new Set([
+  'kham-tong-quat',
+  'tiem-phong-vaccine',
+  'tay-giun-dinh-ky',
+  'sieu-am-xet-nghiem',
+  'tam-ve-sinh',
+  'cat-tia-tao-kieu',
+  'spa-tam',
+  've-sinh-tai-mong',
+  'nha-khoa-thu-nho',
+]);
+
+export function resolveServiceSlugQuery(
+  query?: string | null,
+  catalogServices?: ServiceEntity[]
+): string {
+  const pool =
+    Array.isArray(catalogServices) && catalogServices.length > 0
+      ? [...catalogServices, ...SERVICES_DATA]
+      : SERVICES_DATA;
+  if (!query) return pool[0]?.slug || 'kham-tong-quat';
   const clean = query.trim().toLowerCase();
-  const matched = SERVICES_DATA.find(
-    (s) =>
+  const matched = pool.find((s) => {
+    const code = (s as ServiceEntity & { serviceCode?: string }).serviceCode;
+    return (
       s.slug.toLowerCase() === clean ||
       s.id.toLowerCase() === clean ||
+      (typeof code === 'string' && code.toLowerCase() === clean) ||
       s.name.vi.toLowerCase() === clean ||
       s.name.en.toLowerCase() === clean
-  );
+    );
+  });
+  if (matched) return matched.slug;
+  if (KNOWN_LIVE_SERVICE_SLUGS.has(clean)) {
+    return clean;
+  }
+  if (clean.includes('siêu âm') || clean.includes('xét nghiệm') || clean.includes('sieu-am')) {
+    return 'sieu-am-xet-nghiem';
+  }
+  if (clean.includes('cắt') || clean.includes('tỉa') || clean.includes('cat-tia')) {
+    return 'cat-tia-tao-kieu';
+  }
+  if (clean.includes('vệ sinh tai') || clean.includes('cắt móng') || clean.includes('tai-mong')) {
+    return 've-sinh-tai-mong';
+  }
+  if (clean.includes('tắm vệ sinh') || clean.includes('tam-ve-sinh')) {
+    return 'tam-ve-sinh';
+  }
+  return resolveServiceBySlugOrName(query, catalogServices).slug;
+}
+
+export function resolveServiceBySlugOrName(
+  query?: string | null,
+  catalogServices?: ServiceEntity[]
+): ServiceEntity {
+  const pool =
+    Array.isArray(catalogServices) && catalogServices.length > 0
+      ? [...catalogServices, ...SERVICES_DATA]
+      : SERVICES_DATA;
+  if (!query) return pool[0];
+  const clean = query.trim().toLowerCase();
+  const matched = pool.find((s) => {
+    const code = (s as ServiceEntity & { serviceCode?: string }).serviceCode;
+    return (
+      s.slug.toLowerCase() === clean ||
+      s.id.toLowerCase() === clean ||
+      (typeof code === 'string' && code.toLowerCase() === clean) ||
+      s.name.vi.toLowerCase() === clean ||
+      s.name.en.toLowerCase() === clean
+    );
+  });
   if (matched) return matched;
   if (clean.includes('tiêm') || clean.includes('vac')) {
-    return SERVICES_DATA.find((s) => s.id === 'vaccine') || SERVICES_DATA[0];
+    return pool.find((s) => s.id === 'vaccine' || s.name.vi.toLowerCase().includes('tiêm')) || pool[0];
   }
   if (clean.includes('giun') || clean.includes('deworm')) {
-    return SERVICES_DATA.find((s) => s.id === 'deworm') || SERVICES_DATA[0];
+    return pool.find((s) => s.id === 'deworm' || s.name.vi.toLowerCase().includes('giun')) || pool[0];
+  }
+  if (clean.includes('cắt') || clean.includes('tỉa') || clean.includes('cat-tia')) {
+    return pool.find((s) => s.slug === 'cat-tia-tao-kieu' || s.name.vi.toLowerCase().includes('cắt tỉa')) || pool[0];
   }
   if (clean.includes('khám')) {
-    return SERVICES_DATA[0];
+    return pool.find((s) => s.name.vi.toLowerCase().includes('khám')) || pool[0];
   }
   if (clean.includes('spa') || clean.includes('tắm')) {
-    return SERVICES_DATA.find((s) => s.id === 'spa') || SERVICES_DATA[0];
+    return pool.find((s) => s.id === 'spa' || s.name.vi.toLowerCase().includes('tắm')) || pool[0];
   }
   if (clean.includes('răng') || clean.includes('nha')) {
-    return SERVICES_DATA.find((s) => s.id === 'dental') || SERVICES_DATA[0];
+    return pool.find((s) => s.id === 'dental' || s.name.vi.toLowerCase().includes('răng')) || pool[0];
   }
-  return SERVICES_DATA[0];
+  return pool[0];
+}
+
+interface LiveSpeciesPriceRowLike {
+  species_code?: string | null;
+  weight_tier_id?: number | null;
+  min_weight_kg?: number | null;
+  max_weight_kg?: number | null;
+  sort_order?: number | null;
+  price: number;
+}
+
+function mapSpeciesToSqlCode(
+  species?: string,
+  weightKg?: number
+): 'DOG' | 'CAT' | 'RABBIT' | 'RODENT' | null {
+  if (!species) return null;
+  const raw = species.trim().toLowerCase();
+  if (!raw) return null;
+  if (raw === 'dog' || raw === 'chó' || raw.includes('chó')) return 'DOG';
+  if (raw === 'cat' || raw === 'mèo' || raw.includes('mèo')) return 'CAT';
+  if (raw === 'rodent' || raw === 'chuột' || raw === 'hamster' || raw.includes('hamster')) {
+    return 'RODENT';
+  }
+  if (raw === 'rabbit' || raw === 'thỏ') return 'RABBIT';
+  if (raw.includes('chuột') && raw.includes('thỏ')) {
+    if (typeof weightKg === 'number' && Number.isFinite(weightKg) && weightKg > 0 && weightKg < 1.0) {
+      return 'RODENT';
+    }
+    return 'RABBIT';
+  }
+  if (raw.includes('chuột')) return 'RODENT';
+  if (raw.includes('thỏ')) return 'RABBIT';
+  return 'DOG';
+}
+
+function resolveSqlSpeciesPrice(
+  service: ServiceEntity,
+  weightRange?: BookingWeightRangeId | string,
+  species?: string,
+  weightKg?: number
+): number | null {
+  const livePrices = (service as ServiceEntity & { speciesPrices?: LiveSpeciesPriceRowLike[] })
+    .speciesPrices;
+  if (!Array.isArray(livePrices) || livePrices.length === 0) {
+    return null;
+  }
+
+  const validRows = livePrices.filter(
+    (p) => Number.isFinite(Number(p.price)) && Number(p.price) > 0
+  );
+  if (validRows.length === 0) return null;
+
+  const speciesCode = mapSpeciesToSqlCode(species, weightKg);
+  if (!speciesCode) {
+    if (!weightRange && !(typeof weightKg === 'number' && weightKg > 0)) {
+      return Math.min(...validRows.map((p) => Number(p.price)));
+    }
+  }
+
+  const targetCode = speciesCode ?? 'DOG';
+  const speciesRows = validRows.filter(
+    (p) => String(p.species_code || '').toUpperCase() === targetCode
+  );
+  const pool = speciesRows.length > 0 ? speciesRows : validRows;
+
+  if (!service.dependsOnWeight) {
+    const fixedRow = pool.find((p) => p.weight_tier_id == null) ?? pool[0];
+    return fixedRow ? Number(fixedRow.price) : null;
+  }
+
+  const tieredRows = [...pool]
+    .filter((p) => p.weight_tier_id != null)
+    .sort((a, b) => Number(a.sort_order ?? 1) - Number(b.sort_order ?? 1));
+  const candidates = tieredRows.length > 0 ? tieredRows : pool;
+
+  if (typeof weightKg === 'number' && Number.isFinite(weightKg) && weightKg > 0) {
+    // Khớp chính xác công thức Backend booking.repository.js:getServicePriceAndTier
+    const matched = [...candidates]
+      .reverse()
+      .find((p) => {
+        const minW = Number(p.min_weight_kg ?? 0);
+        const maxW = p.max_weight_kg !== null && p.max_weight_kg !== undefined ? Number(p.max_weight_kg) : null;
+        return weightKg >= minW && (maxW === null || weightKg < maxW);
+      });
+    if (matched) return Number(matched.price);
+    return Number(candidates[0].price);
+  }
+
+  if (weightRange) {
+    const orderMap: Record<string, number> = {
+      under_5: 1,
+      '5_to_10': 2,
+      '10_to_20': 3,
+      over_20: 4,
+    };
+    const desiredOrder = orderMap[String(weightRange)] ?? 1;
+    const clampedOrder = Math.min(desiredOrder, candidates.length);
+    const bySort =
+      candidates.find((p) => Number(p.sort_order ?? 0) === clampedOrder) ??
+      candidates[clampedOrder - 1] ??
+      candidates[0];
+    return bySort ? Number(bySort.price) : null;
+  }
+
+  return Math.min(...candidates.map((p) => Number(p.price)));
 }
 
 export function estimateServicePrice(
   service: ServiceEntity,
   weightRange?: BookingWeightRangeId | string,
-  species?: string
+  species?: string,
+  weightKg?: number
 ): number {
+  // Ưu tiên 1 (SSOT): Bảng giá sống `dbo.service_prices` từ SQL Server (GET /api/v1/services)
+  const sqlPrice = resolveSqlSpeciesPrice(service, weightRange, species, weightKg);
+  if (sqlPrice !== null && sqlPrice > 0) {
+    return sqlPrice;
+  }
   const dynamic = resolveDynamicServicePrice({
-    serviceIdOrSlug: service.id || service.slug,
+    serviceIdOrSlug: service.slug || service.id,
     species,
     weightRange,
   });
@@ -195,12 +358,33 @@ export function estimateServicePrice(
 export function formatEstimatedPriceText(
   service: ServiceEntity,
   weightRange: BookingWeightRangeId | string | undefined,
-  lang: Language
+  lang: Language,
+  species?: string,
+  weightKg?: number
 ): string {
-  const amount = estimateServicePrice(service, weightRange);
+  const amount = estimateServicePrice(service, weightRange, species, weightKg);
   const priceStr = formatServicePrice(amount);
   const unit = service.priceUnit ? ` ${service.priceUnit[lang]}` : '';
   return lang === 'vi' ? `Từ ${priceStr}${unit}` : `From ${priceStr}${unit}`;
+}
+
+export function formatBookingDisplayPrice(
+  booking: Pick<Booking, 'adjustedPrice' | 'estimatedPrice' | 'weightRange' | 'petType'>,
+  fallbackService: ServiceEntity,
+  lang: Language
+): string {
+  if (typeof booking.adjustedPrice === 'number' && booking.adjustedPrice > 0) {
+    return formatServicePrice(booking.adjustedPrice);
+  }
+  if (typeof booking.estimatedPrice === 'number' && booking.estimatedPrice > 0) {
+    return formatServicePrice(booking.estimatedPrice);
+  }
+  return formatEstimatedPriceText(
+    fallbackService,
+    booking.weightRange,
+    lang,
+    booking.petType
+  );
 }
 
 /**
@@ -491,6 +675,11 @@ export function getTimeSlotsForDate(
         iv.startMs < slotEndMs &&
         iv.endMs > slotStartMs
     );
+    const hasApiStaffPoolExhausted = apiIntervals.some(
+      (iv) =>
+        iv.source === 'staff_pool_exhausted' &&
+        Math.abs(iv.startMs - slotStartMs) < 60_000
+    );
 
     const normalizedContextPhone = cleanBookingPhoneDigits(
       context?.customerPhone || ''
@@ -534,7 +723,8 @@ export function getTimeSlotsForDate(
       isPastToday ||
       isTooSoon ||
       hasPetConflict ||
-      hasDoctorConflict;
+      hasDoctorConflict ||
+      hasApiStaffPoolExhausted;
 
     let reasonVi: string | undefined;
     let reasonEn: string | undefined;
@@ -553,6 +743,9 @@ export function getTimeSlotsForDate(
     } else if (hasDoctorConflict) {
       reasonVi = 'Bác sĩ bận';
       reasonEn = 'Doctor busy';
+    } else if (hasApiStaffPoolExhausted) {
+      reasonVi = 'Kín lịch nhân sự';
+      reasonEn = 'No staff free';
     } else if (isFull) {
       reasonVi = 'Hết chỗ';
       reasonEn = 'Full';
@@ -1003,17 +1196,14 @@ export function validateBookingPetType(petType: string, lang: Language): string 
   return null;
 }
 
-const PET_PROFILES_STORAGE_KEY = 'animora_pet_profiles_v3';
-const PET_WEIGHTS_STORAGE_KEY = 'animora_pet_weights_v3';
-
 /**
- * Resolves full pet profile attributes (breed, age, weight, allergies) for a saved pet,
- * checking localStorage pet profiles first and falling back to INITIAL_PET_PROFILES.
+ * Resolves full pet profile attributes (breed, age, weight, allergies) strictly
+ * from the live SQL Server pet record passed into the booking wizard.
  */
 export function resolveSavedPetProfileDetails(
   pet: Pet,
-  lang: Language,
-  currentUser?: UserAccount | null
+  _lang: Language,
+  _currentUser?: unknown
 ): {
   petType: BookingPetTypeId;
   breed: string;
@@ -1022,103 +1212,21 @@ export function resolveSavedPetProfileDetails(
   allergies: string;
   note: string;
 } {
-  let storedProfiles: PetProfileEntity[] = currentUser
-    ? loadScopedPetProfilesForUser(currentUser, INITIAL_PET_PROFILES)
-    : INITIAL_PET_PROFILES;
-  if (!currentUser && typeof window !== 'undefined') {
-    try {
-      const raw = window.localStorage.getItem(PET_PROFILES_STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          storedProfiles = parsed as PetProfileEntity[];
-        }
-      }
-    } catch {
-      // ignore storage errors
-    }
-  }
-
-  const normalizedName = pet.name.trim().toLowerCase();
-  const matchedProfile =
-    storedProfiles.find((p) => p.id === pet.id) ||
-    storedProfiles.find((p) => p.name.trim().toLowerCase() === normalizedName);
-
-  const rawAllergies =
-    pet.allergies ||
-    (lang === 'en' && matchedProfile?.allergiesEn
-      ? matchedProfile.allergiesEn
-      : matchedProfile?.allergies) ||
-    '';
-
+  const rawAllergies = pet.allergies || '';
   const normalizedAllergies = ['không có', 'none', 'chưa ghi nhận'].includes(
     rawAllergies.trim().toLowerCase()
   )
     ? ''
     : rawAllergies.trim();
 
-  const ageValue =
-    (lang === 'en' && matchedProfile?.ageEn ? matchedProfile.ageEn : matchedProfile?.age) ||
-    pet.age ||
-    '';
-
-  const breedValue =
-    (lang === 'en' && matchedProfile?.breedEn
-      ? matchedProfile.breedEn
-      : matchedProfile?.breed) ||
-    pet.breed ||
-    '';
-
   return {
-    petType: mapPetSpeciesToBookingPetType(matchedProfile?.species || pet.species),
-    breed: breedValue,
-    age: ageValue,
-    weight: matchedProfile?.weight || pet.weight || '',
+    petType: mapPetSpeciesToBookingPetType(pet.species),
+    breed: pet.breed || '',
+    age: pet.age || '',
+    weight: pet.weight || '',
     allergies: normalizedAllergies,
     note: '',
   };
-}
-
-/**
- * Persists a newly created pet profile + initial weight log into pet-profiles storage
- * when created inline from the booking wizard.
- */
-export function saveNewPetProfileToStorage(
-  created: PetProfileEntity,
-  initialWeightLog: WeightLog,
-  currentUser?: UserAccount | null
-): void {
-  if (typeof window === 'undefined') return;
-  try {
-    if (currentUser) {
-      appendScopedPetProfile(
-        currentUser,
-        created,
-        initialWeightLog,
-        INITIAL_PET_PROFILES,
-        INITIAL_WEIGHT_LOGS
-      );
-      window.dispatchEvent(new Event(PET_SYNC_EVENT));
-      return;
-    }
-
-    const rawProfiles = window.localStorage.getItem(PET_PROFILES_STORAGE_KEY);
-    const currentProfiles: PetProfileEntity[] = rawProfiles
-      ? (JSON.parse(rawProfiles) as PetProfileEntity[])
-      : INITIAL_PET_PROFILES;
-    const nextProfiles = [...currentProfiles.filter((p) => p.id !== created.id), created];
-    window.localStorage.setItem(PET_PROFILES_STORAGE_KEY, JSON.stringify(nextProfiles));
-
-    const rawWeights = window.localStorage.getItem(PET_WEIGHTS_STORAGE_KEY);
-    const currentWeights: WeightLog[] = rawWeights
-      ? (JSON.parse(rawWeights) as WeightLog[])
-      : INITIAL_WEIGHT_LOGS;
-    const nextWeights = [...currentWeights, initialWeightLog];
-    window.localStorage.setItem(PET_WEIGHTS_STORAGE_KEY, JSON.stringify(nextWeights));
-    window.dispatchEvent(new Event(PET_SYNC_EVENT));
-  } catch {
-    // ignore storage errors
-  }
 }
 
 // ============================================================================
@@ -1211,7 +1319,7 @@ export function parseServiceBookingUrl(
     return {
       isBookingRoute: true,
       isSuccessRoute: true,
-      preselectedServiceSlug: serviceParam ? resolveServiceBySlugOrName(serviceParam).slug : null,
+      preselectedServiceSlug: serviceParam ? resolveServiceSlugQuery(serviceParam) : null,
     };
   }
 
@@ -1219,7 +1327,7 @@ export function parseServiceBookingUrl(
     return {
       isBookingRoute: true,
       isSuccessRoute: false,
-      preselectedServiceSlug: serviceParam ? resolveServiceBySlugOrName(serviceParam).slug : null,
+      preselectedServiceSlug: serviceParam ? resolveServiceSlugQuery(serviceParam) : null,
     };
   }
 

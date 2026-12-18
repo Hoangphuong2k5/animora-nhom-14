@@ -41,8 +41,8 @@ export const GuestHealthPassportPromo = ({
       icon: CalendarCheck,
       title: isVi ? 'Nhắc tiêm phòng tự động' : 'Smart Vaccine Reminders',
       desc: isVi
-        ? 'Theo dõi phác đồ tiêm chủng, tẩy giun và lịch tái khám định kỳ cho chó, mèo, chuột, thỏ.'
-        : 'Track vaccinations, deworming, and checkup schedules for dogs, cats, rodents, and rabbits.',
+        ? 'Theo dõi phác đồ tiêm chủng, tẩy giun và lịch tái khám định kỳ cho chó, mèo, thỏ và chuột cảnh.'
+        : 'Track vaccinations, deworming, and checkup schedules for dogs, cats, rabbits, and rodents.',
     },
     {
       icon: Pill,

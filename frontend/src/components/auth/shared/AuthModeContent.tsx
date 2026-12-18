@@ -34,7 +34,6 @@ export const AuthModeContent = ({
   accountMgmt,
   onSwitchMode,
   onClearFeedback,
-  showDemoLoginButton = false,
   showAccountUserHeader = false,
   onOpenTermsModal,
   onLogout,
@@ -43,16 +42,8 @@ export const AuthModeContent = ({
     <GoogleQuickLoginSection
       lang={lang}
       mode={mode}
-      gmailPickerOpen={authFlows.gmailPickerOpen}
-      setGmailPickerOpen={authFlows.setGmailPickerOpen}
-      customGmailMode={authFlows.customGmailMode}
-      setCustomGmailMode={authFlows.setCustomGmailMode}
-      customGmailName={authFlows.customGmailName}
-      setCustomGmailName={authFlows.setCustomGmailName}
-      customGmailAddress={authFlows.customGmailAddress}
-      setCustomGmailAddress={authFlows.setCustomGmailAddress}
-      onSelectAccount={authFlows.handleGmailAccountSelect}
-      onSubmitCustomGmail={authFlows.handleCustomGmailSubmit}
+      isSubmittingGoogle={authFlows.isSubmittingGoogle}
+      onGoogleCredential={authFlows.handleGoogleCredentialLogin}
     />
   );
 
@@ -71,8 +62,7 @@ export const AuthModeContent = ({
         isSubmittingLogin={authFlows.isSubmittingLogin}
         onSubmit={authFlows.handleLoginSubmit}
         onSwitchMode={onSwitchMode}
-        showDemoLoginButton={showDemoLoginButton}
-        onDemoLogin={authFlows.handleDemoLogin}
+        showDemoLoginButton={false}
         googleSection={googleSection}
       />
     );
@@ -122,6 +112,8 @@ export const AuthModeContent = ({
         setForgotConfirmPass={authFlows.setForgotConfirmPass}
         onSendOtp={authFlows.handleSendOtp}
         onResetPassword={authFlows.handleResetPassword}
+        isSendingOtp={authFlows.isSendingOtp}
+        isResettingPassword={authFlows.isResettingPassword}
         onSwitchMode={onSwitchMode}
       />
     );
@@ -153,12 +145,24 @@ export const AuthModeContent = ({
         setAddrPhone={accountMgmt.setAddrPhone}
         addrLine={accountMgmt.addrLine}
         setAddrLine={accountMgmt.setAddrLine}
+        addrWard={accountMgmt.addrWard}
+        setAddrWard={accountMgmt.setAddrWard}
+        addrDistrict={accountMgmt.addrDistrict}
+        setAddrDistrict={accountMgmt.setAddrDistrict}
+        addrCity={accountMgmt.addrCity}
+        setAddrCity={accountMgmt.setAddrCity}
         currentPassInput={accountMgmt.currentPassInput}
         setCurrentPassInput={accountMgmt.setCurrentPassInput}
         newPassInput={accountMgmt.newPassInput}
         setNewPassInput={accountMgmt.setNewPassInput}
         confirmNewPassInput={accountMgmt.confirmNewPassInput}
         setConfirmNewPassInput={accountMgmt.setConfirmNewPassInput}
+        isSavingProfile={accountMgmt.isSavingProfile}
+        isLoadingAddresses={accountMgmt.isLoadingAddresses}
+        isMutatingAddress={accountMgmt.isMutatingAddress}
+        isChangingPassword={accountMgmt.isChangingPassword}
+        addressesError={accountMgmt.addressesError}
+        onRetryAddresses={accountMgmt.handleRetryAddresses}
         onSaveProfile={accountMgmt.handleSaveProfile}
         onAddAddress={accountMgmt.handleAddAddress}
         onSetDefaultAddress={accountMgmt.handleSetDefaultAddress}

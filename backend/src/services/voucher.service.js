@@ -33,6 +33,73 @@ class VoucherService {
     return String(currentUser.dbRole || toDbRoleName(currentUser.role) || '');
   }
 
+  assertCustomerOrReceptionist(currentUser) {
+    const dbRole = this.resolveDbRole(currentUser);
+    if (dbRole !== DB_ROLES.CUSTOMER && dbRole !== DB_ROLES.RECEPTIONIST) {
+      throw new ApiError(
+        403,
+        'Chỉ Khách hàng hoặc Lễ tân quầy mới được phép tra cứu và kiểm tra voucher áp dụng',
+        'VOUCHER_ROLE_FORBIDDEN'
+      );
+    }
+    return dbRole;
+  }
+
+  async listAvailableVouchers(currentUser, query = {}) {
+    const dbRole = this.assertCustomerOrReceptionist(currentUser);
+    const scope = String(query.scope || 'all').trim().toLowerCase();
+    const now = new Date();
+
+    let customerId = null;
+    if (dbRole === DB_ROLES.CUSTOMER) {
+      const customer = await this.voucherRepo.resolveCustomerByUserId(currentUser.id);
+      customerId = customer ? Number(customer.customer_id ?? customer.CustomerID) : null;
+    } else if (
+      query.customerPhone &&
+      typeof this.voucherRepo.resolveCustomerByPhone === 'function'
+    ) {
+      const customer = await this.voucherRepo.resolveCustomerByPhone(query.customerPhone);
+      customerId = customer ? Number(customer.customer_id ?? customer.CustomerID) : null;
+    }
+
+    const [allRows, ownedRows, usedVoucherIds] = await Promise.all([
+      this.voucherRepo.findAll({ scope, activeOnly: true }),
+      customerId && typeof this.voucherRepo.findUserVouchers === 'function'
+        ? this.voucherRepo.findUserVouchers(customerId)
+        : Promise.resolve([]),
+      customerId && typeof this.voucherRepo.findUsedVoucherIdsByCustomer === 'function'
+        ? this.voucherRepo.findUsedVoucherIdsByCustomer(customerId)
+        : Promise.resolve(new Set()),
+    ]);
+
+    const ownedUnusedIds = new Set(
+      (ownedRows || [])
+        .filter((uv) => String(uv.voucher_status || 'UNUSED').toUpperCase() === 'UNUSED')
+        .map((uv) => Number(uv.voucher_id))
+    );
+
+    const available = (allRows || [])
+      .map((row) => toVoucherDTO(row, now))
+      .filter((dto) => {
+        if (dto.effectiveStatus !== 'active') return false;
+        if (usedVoucherIds instanceof Set && usedVoucherIds.has(Number(dto.id))) {
+          return false;
+        }
+        if (dto.isEmergencyComp) {
+          return Boolean(customerId) && ownedUnusedIds.has(Number(dto.id));
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        if (a.isEmergencyComp !== b.isEmergencyComp) {
+          return a.isEmergencyComp ? -1 : 1;
+        }
+        return String(b.created_at || '').localeCompare(String(a.created_at || ''));
+      });
+
+    return available;
+  }
+
   assertCustomerOnly(currentUser) {
     const dbRole = this.resolveDbRole(currentUser);
     if (dbRole !== DB_ROLES.CUSTOMER) {
@@ -125,11 +192,12 @@ class VoucherService {
       const entity = await this.voucherRepo.createVoucher(
         {
           VoucherCode: code,
-          VoucherName: String(payload.name).trim(),
+          VoucherName: String(payload.name || code).trim(),
+          VoucherScope: payload.scope || payload.voucher_scope || payload.applicableScope || 'SHOP',
           DiscountType: payload.discountType,
           DiscountValue: discountValue,
           MaximumDiscountAmount:
-            payload.discountType === 'Percentage' &&
+            String(payload.discountType || '').toUpperCase().startsWith('PERCENT') &&
             payload.maxDiscount !== null &&
             payload.maxDiscount !== undefined
               ? Number(payload.maxDiscount)
@@ -143,6 +211,7 @@ class VoucherService {
               : null,
           UsedCount: 0,
           IsActive: payload.isActive !== undefined ? Boolean(payload.isActive) : true,
+          created_by_user_id: currentUser.id,
         },
         manager
       );
@@ -172,6 +241,183 @@ class VoucherService {
     });
 
     return toVoucherDTO(created);
+  }
+
+  async updateVoucher(currentUser, voucherId, payload, meta = {}) {
+    this.assertManagerOnly(currentUser);
+    const voucher = await this.voucherRepo.findById(voucherId);
+    if (!voucher) {
+      throw new ApiError(404, 'Không tìm thấy voucher', 'VOUCHER_NOT_FOUND');
+    }
+
+    const usedCount = Number(voucher.used_count ?? voucher.UsedCount ?? 0);
+    const currentCode = String(voucher.voucher_code ?? voucher.VoucherCode ?? '').trim().toUpperCase();
+    const currentScope = String(voucher.voucher_scope ?? voucher.VoucherScope ?? 'SHOP').trim().toUpperCase();
+    const currentDiscountType = String(voucher.discount_type ?? voucher.DiscountType ?? 'Percentage')
+      .toUpperCase()
+      .includes('FIXED')
+      ? 'FIXED_AMOUNT'
+      : 'PERCENTAGE';
+    const currentDiscountValue = Number(voucher.discount_value ?? voucher.DiscountValue ?? 0);
+    const currentMaxDiscount =
+      voucher.max_discount_amount !== null && voucher.max_discount_amount !== undefined
+        ? Number(voucher.max_discount_amount)
+        : voucher.MaximumDiscountAmount !== null && voucher.MaximumDiscountAmount !== undefined
+          ? Number(voucher.MaximumDiscountAmount)
+          : null;
+    const currentMinOrder = Number(voucher.min_order_amount ?? voucher.MinimumOrderAmount ?? 0);
+    const currentStartAt = new Date(voucher.start_at ?? voucher.StartAt);
+    const currentEndAt = new Date(voucher.end_at ?? voucher.EndAt);
+
+    const nextCode =
+      payload.code !== undefined ? String(payload.code).trim().toUpperCase() : currentCode;
+    const rawNextScope = payload.applicableScope ?? payload.scope ?? payload.voucher_scope;
+    const nextScope =
+      rawNextScope !== undefined ? String(rawNextScope).trim().toUpperCase() : currentScope;
+    const nextDiscountType =
+      payload.discountType !== undefined
+        ? String(payload.discountType).toUpperCase().includes('FIXED')
+          ? 'FIXED_AMOUNT'
+          : 'PERCENTAGE'
+        : currentDiscountType;
+    const nextDiscountValue =
+      payload.discountValue !== undefined ? Number(payload.discountValue) : currentDiscountValue;
+    const nextMaxDiscount =
+      payload.maxDiscount !== undefined
+        ? payload.maxDiscount === null || payload.maxDiscount === ''
+          ? null
+          : Number(payload.maxDiscount)
+        : currentMaxDiscount;
+    const nextMinOrder =
+      payload.minOrderValue !== undefined ? Number(payload.minOrderValue) : currentMinOrder;
+    const nextStartAt = payload.startAt !== undefined ? new Date(payload.startAt) : currentStartAt;
+    const nextEndAt = payload.endAt !== undefined ? new Date(payload.endAt) : currentEndAt;
+    const nextUsageLimit =
+      payload.usageLimit !== undefined
+        ? payload.usageLimit === null || payload.usageLimit === ''
+          ? null
+          : Number(payload.usageLimit)
+        : voucher.usage_limit !== undefined
+          ? voucher.usage_limit
+          : voucher.UsageLimit ?? null;
+
+    if (usedCount > 0) {
+      const sameDateDay = (a, b) =>
+        !Number.isNaN(a.getTime()) &&
+        !Number.isNaN(b.getTime()) &&
+        a.toISOString().slice(0, 10) === b.toISOString().slice(0, 10);
+
+      const lockedChanged =
+        nextCode !== currentCode ||
+        nextScope !== currentScope ||
+        nextDiscountType !== currentDiscountType ||
+        nextDiscountValue !== currentDiscountValue ||
+        nextMaxDiscount !== currentMaxDiscount ||
+        nextMinOrder !== currentMinOrder ||
+        (payload.startAt !== undefined && !sameDateDay(nextStartAt, currentStartAt));
+
+      if (lockedChanged) {
+        throw new ApiError(
+          409,
+          `Voucher ${currentCode} đã phát sinh ${usedCount} lượt sử dụng — khóa cứng Mã code, Phạm vi, Loại/Mức giảm, Giảm tối đa, Đơn tối thiểu và Ngày bắt đầu. Chỉ được cập nhật tên, gia hạn ngày kết thúc hoặc nâng tổng lượt dùng!`,
+          'VOUCHER_IMMUTABLE_FIELDS_LOCKED'
+        );
+      }
+
+      if (nextUsageLimit !== null && nextUsageLimit < usedCount) {
+        throw new ApiError(
+          400,
+          `Tổng lượt dùng tối đa không được nhỏ hơn số lượt đã sử dụng (${usedCount})`,
+          'INVALID_USAGE_LIMIT'
+        );
+      }
+    }
+
+    if (Number.isNaN(nextStartAt.getTime()) || Number.isNaN(nextEndAt.getTime()) || nextEndAt <= nextStartAt) {
+      throw new ApiError(400, 'Thời hạn voucher không hợp lệ (EndAt phải sau StartAt)', 'INVALID_VOUCHER_DATES');
+    }
+
+    if (!Number.isFinite(nextDiscountValue) || nextDiscountValue <= 0) {
+      throw new ApiError(400, 'Giá trị giảm giá phải lớn hơn 0', 'INVALID_DISCOUNT_VALUE');
+    }
+    if (nextDiscountType === 'PERCENTAGE' && nextDiscountValue > 100) {
+      throw new ApiError(400, 'Mức giảm theo phần trăm không được vượt quá 100%', 'INVALID_PERCENT_RANGE');
+    }
+
+    if (nextCode !== currentCode) {
+      const dup = await this.voucherRepo.findByCode(nextCode);
+      if (dup && Number(dup.VoucherID ?? dup.voucher_id) !== Number(voucherId)) {
+        throw new ApiError(409, `Mã voucher ${nextCode} đã tồn tại trong hệ thống`, 'VOUCHER_CODE_EXISTS');
+      }
+    }
+
+    const patch = {
+      VoucherName:
+        payload.name !== undefined
+          ? String(payload.name).trim()
+          : voucher.voucher_name ?? voucher.VoucherName,
+      EndAt: nextEndAt,
+      UsageLimit: nextUsageLimit,
+    };
+
+    if (payload.isActive !== undefined) {
+      patch.IsActive = Boolean(payload.isActive);
+    }
+
+    if (usedCount === 0) {
+      patch.VoucherCode = nextCode;
+      patch.VoucherScope = nextScope;
+      patch.DiscountType = nextDiscountType;
+      patch.DiscountValue = nextDiscountValue;
+      patch.MaximumDiscountAmount = nextDiscountType === 'PERCENTAGE' ? nextMaxDiscount : null;
+      patch.MinimumOrderAmount = nextMinOrder;
+      patch.StartAt = nextStartAt;
+    }
+
+    const updated = await this.dataSource.transaction(async (manager) => {
+      const next = await this.voucherRepo.updateVoucher(voucherId, patch, manager);
+      await this.notificationRepo.createAuditLog(
+        {
+          actor_id: currentUser.id,
+          action: 'VOUCHER_UPDATE',
+          entity_type: 'Vouchers',
+          entity_id: String(voucher.VoucherID ?? voucher.voucher_id),
+          old_values: {
+            VoucherCode: currentCode,
+            VoucherName: voucher.voucher_name ?? voucher.VoucherName,
+            VoucherScope: currentScope,
+            DiscountValue: currentDiscountValue,
+            UsageLimit: voucher.usage_limit ?? voucher.UsageLimit ?? null,
+            EndAt: currentEndAt.toISOString(),
+          },
+          new_values: {
+            VoucherCode: next?.VoucherCode ?? nextCode,
+            VoucherName: next?.VoucherName ?? patch.VoucherName,
+            VoucherScope: next?.VoucherScope ?? nextScope,
+            DiscountValue: Number(next?.DiscountValue ?? nextDiscountValue),
+            UsageLimit: next?.UsageLimit ?? nextUsageLimit,
+            EndAt: nextEndAt.toISOString(),
+          },
+          reason: `${MANAGER_ACTOR_LABEL}${payload.reason ? `: ${payload.reason}` : `: Cập nhật voucher ${currentCode}`}`,
+          ip_address: meta.ipAddress || null,
+          user_agent: meta.userAgent || null,
+        },
+        manager
+      );
+      return next;
+    });
+
+    return toVoucherDTO(updated);
+  }
+
+  async listUsageHistory(query = {}) {
+    if (typeof this.voucherRepo.findUsageHistory !== 'function') return [];
+    return await this.voucherRepo.findUsageHistory(query);
+  }
+
+  async listAuditLogs(query = {}) {
+    if (typeof this.voucherRepo.findVoucherAuditLogs !== 'function') return [];
+    return await this.voucherRepo.findVoucherAuditLogs(query);
   }
 
   async toggleVoucherStatus(currentUser, voucherId, { isActive, reason }, meta = {}) {
@@ -268,10 +514,11 @@ class VoucherService {
   }
 
   async validateVoucherConditions({ code, subtotal, scope = 'shop', customerId, manager = null }) {
-    if (String(scope || 'shop').toLowerCase() !== 'shop') {
+    const requestedScope = String(scope || 'shop').trim().toLowerCase();
+    if (!['shop', 'service', 'all'].includes(requestedScope)) {
       throw new ApiError(
         400,
-        'Voucher hiện chỉ áp dụng cho đơn hàng Shop',
+        'Phạm vi áp dụng voucher không hợp lệ (chỉ hỗ trợ shop hoặc service)',
         'VOUCHER_SCOPE_NOT_SUPPORTED'
       );
     }
@@ -280,6 +527,46 @@ class VoucherService {
     const voucher = await this.voucherRepo.findByCode(normalizedCode, manager);
     if (!voucher) {
       throw new ApiError(404, 'Mã voucher không tồn tại hoặc không hợp lệ', 'VOUCHER_NOT_FOUND');
+    }
+
+    const voucherScope = String(
+      voucher.voucher_scope ?? voucher.VoucherScope ?? voucher.applicableScope ?? 'SHOP'
+    ).trim().toUpperCase();
+    if (requestedScope === 'shop' && voucherScope !== 'ALL' && voucherScope !== 'SHOP') {
+      throw new ApiError(
+        400,
+        'Mã voucher này chỉ áp dụng cho dịch vụ phòng khám, không áp dụng cho đơn hàng Shop',
+        'VOUCHER_SCOPE_NOT_SUPPORTED'
+      );
+    }
+    if (requestedScope === 'service' && voucherScope !== 'ALL' && voucherScope !== 'SERVICE') {
+      throw new ApiError(
+        400,
+        'Voucher này chỉ áp dụng cho đơn hàng Shop, không áp dụng cho dịch vụ phòng khám',
+        'VOUCHER_SCOPE_NOT_SUPPORTED'
+      );
+    }
+
+    // Voucher bồi thường nghỉ đột xuất (is_emergency_comp = 1) khóa đích danh theo ví khách hàng
+    const resolvedVoucherId = Number(voucher.voucher_id ?? voucher.VoucherID);
+    if (Boolean(voucher.is_emergency_comp)) {
+      if (!customerId) {
+        throw new ApiError(
+          403,
+          'Mã voucher bồi thường này chỉ áp dụng cho khách hàng được cấp (cần nhập SĐT khách hàng)',
+          'VOUCHER_OWNER_MISMATCH'
+        );
+      }
+      if (typeof this.voucherRepo.findCustomerOwnedVoucher === 'function') {
+        const owned = await this.voucherRepo.findCustomerOwnedVoucher(resolvedVoucherId, customerId, manager);
+        if (!owned) {
+          throw new ApiError(
+            403,
+            'Mã voucher bồi thường này chỉ áp dụng cho khách hàng được cấp',
+            'VOUCHER_OWNER_MISMATCH'
+          );
+        }
+      }
     }
 
     const now = new Date();
@@ -312,9 +599,9 @@ class VoucherService {
       );
     }
 
-    if (customerId) {
+    if (customerId && typeof this.voucherRepo.findActiveUsageByCustomer === 'function') {
       const existingUsage = await this.voucherRepo.findActiveUsageByCustomer(
-        voucher.VoucherID,
+        resolvedVoucherId,
         customerId,
         manager
       );
@@ -332,17 +619,28 @@ class VoucherService {
   }
 
   async validateVoucherForCustomer(currentUser, payload) {
-    this.assertCustomerOnly(currentUser);
-    const customer = await this.voucherRepo.resolveCustomerByUserId(currentUser.id);
-    if (!customer) {
-      throw new ApiError(404, 'Không tìm thấy hồ sơ khách hàng', 'CUSTOMER_NOT_FOUND');
+    const dbRole = this.assertCustomerOrReceptionist(currentUser);
+    let customerId = null;
+
+    if (dbRole === DB_ROLES.CUSTOMER) {
+      const customer = await this.voucherRepo.resolveCustomerByUserId(currentUser.id);
+      if (!customer) {
+        throw new ApiError(404, 'Không tìm thấy hồ sơ khách hàng', 'CUSTOMER_NOT_FOUND');
+      }
+      customerId = Number(customer.customer_id ?? customer.CustomerID);
+    } else if (
+      payload.customerPhone &&
+      typeof this.voucherRepo.resolveCustomerByPhone === 'function'
+    ) {
+      const customer = await this.voucherRepo.resolveCustomerByPhone(payload.customerPhone);
+      customerId = customer ? Number(customer.customer_id ?? customer.CustomerID) : null;
     }
 
     const { voucher, discountAmount } = await this.validateVoucherConditions({
       code: payload.code,
       subtotal: payload.subtotal,
       scope: payload.scope || 'shop',
-      customerId: Number(customer.CustomerID),
+      customerId,
     });
 
     return {
@@ -502,6 +800,67 @@ class VoucherService {
         usage: toVoucherUsageDTO(reverted),
       };
     });
+  }
+
+  async redeemVoucherForAppointment({ code, subtotal, customerId, manager }) {
+    const normalizedCode = String(code || '').trim().toUpperCase();
+    if (!normalizedCode) {
+      return { voucherId: null, userVoucherId: null, discountAmount: 0 };
+    }
+
+    const { voucher, discountAmount } = await this.validateVoucherConditions({
+      code: normalizedCode,
+      subtotal,
+      scope: 'service',
+      customerId,
+      manager,
+    });
+
+    const voucherId = Number(voucher.voucher_id ?? voucher.VoucherID);
+    const incremented = await this.voucherRepo.incrementUsedCountAtomically(voucherId, manager);
+    if (!incremented) {
+      throw new ApiError(
+        409,
+        'Voucher vừa hết lượt sử dụng hoặc đã bị tạm dừng',
+        'VOUCHER_EXHAUSTED'
+      );
+    }
+
+    let userVoucherId = null;
+    if (customerId && manager && typeof manager.query === 'function') {
+      const existingUv = await manager.query(
+        `SELECT TOP 1 user_voucher_id, voucher_status
+         FROM dbo.user_vouchers
+         WHERE customer_id = CAST(@0 AS BIGINT) AND voucher_id = CAST(@1 AS BIGINT)`,
+        [Number(customerId), voucherId]
+      );
+      if (existingUv?.length > 0) {
+        if (String(existingUv[0].voucher_status || '').toUpperCase() === 'USED') {
+          throw new ApiError(
+            409,
+            'Bạn đã sử dụng mã voucher này cho một lịch hẹn/đơn hàng trước đó',
+            'VOUCHER_ALREADY_USED_BY_CUSTOMER'
+          );
+        }
+        userVoucherId = Number(existingUv[0].user_voucher_id);
+        await manager.query(
+          `UPDATE dbo.user_vouchers
+           SET voucher_status = N'USED', used_at = SYSDATETIME()
+           WHERE user_voucher_id = CAST(@0 AS BIGINT)`,
+          [userVoucherId]
+        );
+      } else {
+        const insertedUv = await manager.query(
+          `INSERT INTO dbo.user_vouchers (customer_id, voucher_id, voucher_status, used_at)
+           OUTPUT INSERTED.user_voucher_id
+           VALUES (CAST(@0 AS BIGINT), CAST(@1 AS BIGINT), N'USED', SYSDATETIME())`,
+          [Number(customerId), voucherId]
+        );
+        userVoucherId = insertedUv?.[0] ? Number(insertedUv[0].user_voucher_id) : null;
+      }
+    }
+
+    return { voucherId, userVoucherId, discountAmount };
   }
 }
 

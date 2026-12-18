@@ -3,6 +3,7 @@
 import React, { Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import { useExpert } from "@/components/expert/ExpertProvider";
+import { getAppointmentStartReadiness } from "@/policies/expertPolicy";
 import { DataTable, ColumnDef } from "@/components/expert/DataTable";
 import { AppointmentDrawer } from "@/components/expert/AppointmentDrawer";
 import { AppointmentTabs } from "@/components/expert/appointments/AppointmentTabs";
@@ -14,6 +15,8 @@ import { ExpertAppointment } from "@/types/expert.type";
 function AppointmentsContent() {
   const searchParams = useSearchParams();
   const queryCode = searchParams.get("code");
+  const queryTab = searchParams.get("tab");
+  const queryDate = searchParams.get("date");
 
   const { profile, store, allPets, allOwners, allServices, startAppointment } = useExpert();
 
@@ -35,7 +38,7 @@ function AppointmentsContent() {
     setSelectedAppt,
     filteredAppointments,
     tabCounts,
-  } = useAppointmentFilters(store.appointments, queryCode);
+  } = useAppointmentFilters(store.appointments, queryCode, queryTab, queryDate);
 
   const { openMedicalModal, openPrescriptionWizard } =
     useExpertAppointmentNavigation(selectedAppt);
@@ -58,11 +61,17 @@ function AppointmentsContent() {
               </span>
             </div>
           )}
-          {a.checkedInAt && a.status === "upcoming" && (
+          {a.status === "upcoming" && (
             <div className="mt-0.5">
-              <span className="inline-block px-1.5 py-0.5 rounded-md text-[9px] font-extrabold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300 border border-emerald-300/60">
-                Đã check-in quầy
-              </span>
+              {a.checkedInAt ? (
+                <span className="inline-block px-1.5 py-0.5 rounded-md text-[9px] font-extrabold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300 border border-emerald-300/60">
+                  Đã check-in quầy
+                </span>
+              ) : (
+                <span className="inline-block px-1.5 py-0.5 rounded-md text-[9px] font-extrabold bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300 border border-amber-300/70">
+                  Đang chờ check-in
+                </span>
+              )}
             </div>
           )}
         </div>
@@ -110,7 +119,7 @@ function AppointmentsContent() {
                 {p?.name}
               </div>
               <div className="text-[11px] text-zinc-400">
-                {p?.breed} ({p?.weightKg}kg)
+                {p?.breed} ({a.actualWeightKg ?? p?.weightKg}kg)
               </div>
             </div>
           </div>
@@ -122,20 +131,35 @@ function AppointmentsContent() {
       header: "Dịch vụ",
       render: (a) => {
         const s = allServices.find((srv) => srv.id === a.serviceId);
+        const mergedCount = a.mergedAppointmentItemIds?.length ?? 1;
+        const displayServiceName =
+          mergedCount > 1
+            ? a.serviceName || s?.name.vi || "Dịch vụ Animora"
+            : s?.name.vi || a.serviceName || "Dịch vụ Animora";
+        const itemPrice =
+          a.lineFinalAmount ?? a.adjustedPrice ?? a.finalTotalAmount ?? s?.price ?? 0;
+        const bookingItems = a.bookingItems;
+        const isMultiService = Boolean(bookingItems && bookingItems.length > 1);
+        const totalBookingAmount = a.finalTotalAmount ?? itemPrice;
+        const allItemsMergedIntoRow =
+          Boolean(bookingItems && mergedCount >= bookingItems.length);
         return (
-          <div className="max-w-[200px]">
+          <div
+            className="max-w-[230px]"
+            title={isMultiService ? a.bookingServiceNames || displayServiceName : displayServiceName}
+          >
             <div className="font-bold text-zinc-900 dark:text-foreground truncate">
-              {s?.name.vi}
+              {displayServiceName}
             </div>
-            <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
-              <span className="text-[11px] text-[#6B1F2E] dark:text-[#FF7F6B] font-semibold">
-                {(a.adjustedPrice ?? s?.price ?? 0).toLocaleString("vi-VN")}đ
-              </span>
-              {a.isPreferredStaff && (
-                <span className="px-1.5 py-0.5 rounded-full text-[9px] font-extrabold bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-300/60 dark:border-amber-800">
-                  +10% Chọn đích danh
+            <div className="text-[11px] text-[#6B1F2E] dark:text-[#FF7F6B] font-semibold tabular-nums">
+              {itemPrice.toLocaleString("vi-VN")}đ
+              {isMultiService && bookingItems ? (
+                <span className="ml-1.5 text-[10px] font-medium text-zinc-500 dark:text-zinc-400">
+                  {allItemsMergedIntoRow
+                    ? `• Gồm ${bookingItems.length} dịch vụ`
+                    : `• Tổng ${bookingItems.length} DV: ${totalBookingAmount.toLocaleString("vi-VN")}đ`}
                 </span>
-              )}
+              ) : null}
             </div>
           </div>
         );
@@ -160,43 +184,76 @@ function AppointmentsContent() {
     {
       key: "payment",
       header: "Thanh toán",
-      render: (a) => (
-        <span
-          className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${
-            a.paymentState === "paid"
-              ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400"
-              : "bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400"
-          }`}
-        >
-          {a.paymentTiming === "prepaid" ? "Trả trước" : "Trả sau"} (
-          {a.paymentState === "paid" ? "Đã trả" : "Chờ thu"})
-        </span>
-      ),
+      render: (a) => {
+        const balanceDue = Math.max(0, Number(a.serviceBalanceDue ?? 0));
+        const hasWeightTopupDue = a.paymentTiming === "prepaid" && balanceDue > 0;
+        const isFullyPaid = a.paymentState === "paid" && balanceDue <= 0;
+        return (
+          <span
+            className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${
+              isFullyPaid
+                ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400"
+                : "bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400"
+            }`}
+          >
+            {a.paymentTiming === "prepaid" ? "Trả trước" : "Trả sau"} (
+            {hasWeightTopupDue
+              ? `Thiếu +${balanceDue.toLocaleString("vi-VN")}đ`
+              : isFullyPaid
+                ? "Đã trả"
+                : "Chờ thu"}
+            )
+          </span>
+        );
+      },
     },
     {
       key: "actions",
       header: "Thao tác",
-      render: (a) => (
-        <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
-          {a.status === "upcoming" ? (
-            <button
-              type="button"
-              onClick={() => startAppointment(a.id)}
-              className="px-2.5 py-1 rounded-lg text-xs font-bold bg-[#6B1F2E] text-white hover:bg-[#521723] transition-colors cursor-pointer"
-            >
-              Bắt đầu ca
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setSelectedAppt(a)}
-              className="px-2.5 py-1 rounded-lg text-xs font-bold border border-zinc-200 dark:border-border hover:bg-zinc-100 dark:hover:bg-muted transition-colors cursor-pointer"
-            >
-              Chi tiết
-            </button>
-          )}
-        </div>
-      ),
+      render: (a) => {
+        const readiness = getAppointmentStartReadiness(a);
+        return (
+          <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+            {a.status === "upcoming" ? (
+              !readiness.ready && readiness.reason === "waiting_checkin" ? (
+                <button
+                  type="button"
+                  onClick={() => setSelectedAppt(a)}
+                  title="Đang chờ Lễ tân check-in tại quầy trước khi bắt đầu ca — bấm để xem chi tiết"
+                  className="px-2.5 py-1 rounded-lg text-xs font-bold bg-amber-100 text-amber-800 border border-amber-200 hover:bg-amber-200/80 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-900/50 transition-colors cursor-pointer"
+                >
+                  Chờ check-in
+                </button>
+              ) : !readiness.ready && readiness.reason === "waiting_previous_item" ? (
+                <button
+                  type="button"
+                  onClick={() => setSelectedAppt(a)}
+                  title={`Chờ hoàn tất dịch vụ #${readiness.pendingPrev.sequenceOrder}: ${readiness.pendingPrev.serviceName}`}
+                  className="px-2.5 py-1 rounded-lg text-xs font-bold bg-amber-100 text-amber-800 border border-amber-200 hover:bg-amber-200/80 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-900/50 transition-colors cursor-pointer"
+                >
+                  Chờ DV #{readiness.pendingPrev.sequenceOrder}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => startAppointment(a.id)}
+                  className="px-2.5 py-1 rounded-lg text-xs font-bold bg-[#6B1F2E] text-white hover:bg-[#521723] transition-colors cursor-pointer"
+                >
+                  Bắt đầu ca
+                </button>
+              )
+            ) : (
+              <button
+                type="button"
+                onClick={() => setSelectedAppt(a)}
+                className="px-2.5 py-1 rounded-lg text-xs font-bold border border-zinc-200 dark:border-border hover:bg-zinc-100 dark:hover:bg-muted transition-colors cursor-pointer"
+              >
+                Chi tiết
+              </button>
+            )}
+          </div>
+        );
+      },
     },
   ];
 
@@ -224,6 +281,36 @@ function AppointmentsContent() {
         data={filteredAppointments}
         columns={columns}
         keyExtractor={(a) => a.id}
+        emptyTitle={
+          filterDateRange === "today"
+            ? "Không có lịch hẹn phù hợp trong hôm nay"
+            : filterDateRange === "week"
+            ? "Không có lịch hẹn phù hợp từ hôm nay trở đi"
+            : undefined
+        }
+        emptyDescription={
+          filterDateRange !== "all" && store.appointments.length > 0
+            ? `Đang bật bộ lọc "${filterDateRange === "today" ? "Chỉ hôm nay" : "Từ hôm nay trở đi"}" — chuyển sang "Tất cả ngày" để xem toàn bộ ${store.appointments.length} lịch hẹn.`
+            : undefined
+        }
+        emptyAction={
+          (filterDateRange !== "all" ||
+            filterService !== "all" ||
+            filterPayment !== "all") &&
+          store.appointments.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => {
+                setFilterDateRange("all");
+                setFilterService("all");
+                setFilterPayment("all");
+              }}
+              className="px-4 py-2 rounded-xl text-xs font-bold bg-[#6B1F2E] text-white hover:bg-[#521723] transition-colors cursor-pointer"
+            >
+              {filterDateRange !== "all" ? "Xem tất cả ngày" : "Đặt lại bộ lọc"}
+            </button>
+          ) : undefined
+        }
         searchPlaceholder="Tìm theo mã lịch, tên khách hoặc ghi chú..."
         searchFilter={(a, q) => {
           const o = allOwners.find((ow) => ow.id === a.ownerId);

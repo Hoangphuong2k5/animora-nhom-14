@@ -89,11 +89,27 @@ export function AdminAnalyticsChart() {
   const areaD = `${pathD} L ${points[points.length - 1].x} ${svgHeight - padY} L ${points[0].x} ${svgHeight - padY} Z`;
 
   // Donut SVG parameters
-  const donutSize = 180;
   const radius = 64;
   const strokeWidth = 26;
   const circumference = 2 * Math.PI * radius;
-  let accumulatedOffset = 0;
+  const donutSegments = SERVICE_SHARES.reduce<
+    Array<{
+      color: string;
+      strokeDasharray: string;
+      strokeDashoffset: number;
+      nextOffset: number;
+    }>
+  >((acc, share) => {
+    const prevOffset = acc.length > 0 ? acc[acc.length - 1].nextOffset : 0;
+    const segmentLength = (share.percent / 100) * circumference;
+    acc.push({
+      color: share.color,
+      strokeDasharray: `${segmentLength} ${circumference}`,
+      strokeDashoffset: -prevOffset,
+      nextOffset: prevOffset + segmentLength,
+    });
+    return acc;
+  }, []);
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -261,26 +277,20 @@ export function AdminAnalyticsChart() {
         <div className="flex flex-col items-center justify-center my-auto py-2">
           <div className="relative w-44 h-44 flex items-center justify-center">
             <svg className="w-full h-full -rotate-90 transform" viewBox="0 0 180 180">
-              {SERVICE_SHARES.map((s, i) => {
-                const strokeDasharray = `${(s.percent / 100) * circumference} ${circumference}`;
-                const strokeDashoffset = -accumulatedOffset;
-                accumulatedOffset += (s.percent / 100) * circumference;
-
-                return (
-                  <circle
-                    key={i}
-                    cx="90"
-                    cy="90"
-                    r={radius}
-                    fill="transparent"
-                    stroke={s.color}
-                    strokeWidth={strokeWidth}
-                    strokeDasharray={strokeDasharray}
-                    strokeDashoffset={strokeDashoffset}
-                    className="transition-all duration-500 hover:opacity-85"
-                  />
-                );
-              })}
+              {donutSegments.map((seg, i) => (
+                <circle
+                  key={i}
+                  cx="90"
+                  cy="90"
+                  r={radius}
+                  fill="transparent"
+                  stroke={seg.color}
+                  strokeWidth={strokeWidth}
+                  strokeDasharray={seg.strokeDasharray}
+                  strokeDashoffset={seg.strokeDashoffset}
+                  className="transition-all duration-500 hover:opacity-85"
+                />
+              ))}
             </svg>
 
             {/* Donut Center Info */}

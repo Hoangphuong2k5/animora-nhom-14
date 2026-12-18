@@ -1,11 +1,14 @@
 import cron from 'node-cron';
 import { AppDataSource } from '../config/data-source.js';
+import managerService from '../services/manager.service.js';
 import notificationService from '../services/notification.service.js';
 import logger from '../utils/logger.js';
 import { runWithTrace } from '../utils/traceContext.js';
 
 /**
- * INV-06: Low Stock Alert Cron Job (AnimoraDB: ProductVariants + Products + Users/Roles)
+ * BR-RST-12: Low Stock & Reorder Suggestion Alert Cron Job (100% AnimoraDB SSOT)
+ * - Gọi chung SSOT Engine của Module Gợi ý nhập kho (tính theo system_settings mặc định).
+ * - Gửi 01 thông báo tổng hợp duy nhất tới tài khoản QL và AD (chỉ xem), chống spam 24 giờ.
  */
 async function scanAndNotifyLowStock() {
   return runWithTrace(async () => {
@@ -32,64 +35,68 @@ async function scanAndNotifyLowStock() {
         return { alertedCount: 0, skipped: true };
       }
 
-      const lowStockProducts = await queryRunner.query(`
-        SELECT pv.ProductVariantID AS id, p.ProductName AS name, pv.VariantName AS variant_name,
-               pv.SKU AS sku, pv.StockQuantity AS stock, pv.ReorderLevel AS low_stock_threshold
-        FROM dbo.ProductVariants pv
-        INNER JOIN dbo.Products p ON p.ProductID = pv.ProductID
-        WHERE pv.IsActive = 1
-          AND p.ProductStatus = N'Active'
-          AND pv.StockQuantity <= pv.ReorderLevel
-      `);
-
-      if (lowStockProducts.length === 0) {
-        await queryRunner.commitTransaction();
-        return { alertedCount: 0 };
-      }
-
-      const staffAndAdmins = await queryRunner.query(`
-        SELECT u.UserID AS id
-        FROM dbo.Users u
-        INNER JOIN dbo.Roles r ON r.RoleID = u.RoleID
-        WHERE r.RoleName IN (N'Admin', N'Manager')
-          AND u.AccountStatus = N'Active'
+      const recipients = await queryRunner.query(`
+        SELECT u.user_id AS id, r.role_code
+        FROM dbo.users u
+        INNER JOIN dbo.roles r ON r.role_id = u.role_id
+        WHERE r.role_code IN (N'QL', N'AD')
+          AND u.account_status = N'ACTIVE'
       `);
 
       await queryRunner.commitTransaction();
 
-      let alertedCount = 0;
-      for (const product of lowStockProducts) {
-        const displayName = product.variant_name
-          ? `${product.name} (${product.variant_name})`
-          : product.name;
-        const title = `Cảnh báo sắp hết hàng: ${displayName} (${product.sku})`;
-        const content = `Sản phẩm "${displayName}" (SKU: ${product.sku}) hiện chỉ còn ${product.stock} sản phẩm (ngưỡng cảnh báo tối thiểu: ${product.low_stock_threshold}). Vui lòng kiểm tra và tạo PO nhập thêm hàng.`;
-
-        for (const recipient of staffAndAdmins) {
-          const alreadySent = await notificationService.hasRecentSystemAlert(
-            recipient.id,
-            title,
-            24
-          );
-          if (!alreadySent) {
-            await notificationService.sendSystemAlert({
-              user_id: recipient.id,
-              title,
-              content,
-              type: 'system',
-              ref_type: 'ProductVariant',
-              ref_id: product.id,
-            });
-            alertedCount += 1;
-          }
-        }
+      const report = await managerService.getInventoryReorderDashboard();
+      const reorderItems = (report?.items || []).filter((it) => it.needs_reorder);
+      if (reorderItems.length === 0) {
+        return { alertedCount: 0, reorderCount: 0 };
       }
 
-      logger.info('LowStockJob completed', {
-        lowStockProductCount: lowStockProducts.length,
+      const criticalItems = reorderItems.filter((it) => it.reorder_status === 'CRITICAL');
+      const topPreview = reorderItems
+        .slice(0, 4)
+        .map((it) => `${it.product_name} (tồn ${it.stock_quantity}, nhập +${it.suggested_reorder_qty})`)
+        .join('; ');
+      const extraSuffix =
+        reorderItems.length > 4 ? ` và ${reorderItems.length - 4} mặt hàng khác.` : '.';
+
+      const title = `Gợi ý nhập kho: ${reorderItems.length} sản phẩm cần đặt nhập${
+        criticalItems.length > 0 ? ` (${criticalItems.length} dưới tồn sàn)` : ''
+      }`;
+
+      let alertedCount = 0;
+      for (const recipient of recipients) {
+        const alreadySent = await notificationService.hasRecentSystemAlert(
+          recipient.id,
+          title,
+          24
+        );
+        if (alreadySent) continue;
+
+        const isAdmin = String(recipient.role_code || '').toUpperCase() === 'AD';
+        const targetPath = isAdmin
+          ? '/admin/shop?tab=products&status=reorder'
+          : '/manager/shop?tab=products&status=reorder';
+        const content = `${topPreview}${extraSuffix} Truy cập ${targetPath} để ${
+          isAdmin ? 'tra cứu chỉ xem' : 'xem diễn giải & gom tạo PO theo NCC'
+        }.`;
+
+        await notificationService.sendSystemAlert({
+          user_id: recipient.id,
+          title,
+          content,
+          type: 'INVENTORY_REORDER',
+          ref_type: 'INVENTORY_REORDER',
+          ref_id: targetPath,
+        });
+        alertedCount += 1;
+      }
+
+      logger.info('LowStockJob completed (SSOT)', {
+        reorderCount: reorderItems.length,
+        criticalCount: criticalItems.length,
         alertedCount,
       });
-      return { alertedCount };
+      return { alertedCount, reorderCount: reorderItems.length, criticalCount: criticalItems.length };
     } catch (error) {
       if (queryRunner.isTransactionActive) {
         await queryRunner.rollbackTransaction();
@@ -112,11 +119,5 @@ function startLowStockJob() {
   });
 }
 
-export {
-  scanAndNotifyLowStock,
-  startLowStockJob,
-};
-export default {
-  scanAndNotifyLowStock,
-  startLowStockJob,
-};
+export { scanAndNotifyLowStock, startLowStockJob };
+export default { scanAndNotifyLowStock, startLowStockJob };

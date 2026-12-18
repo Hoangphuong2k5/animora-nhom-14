@@ -23,6 +23,15 @@ import {
   type TimeSlotAvailability,
 } from "@/data/serviceBookingData";
 import type { BookingWeightRangeId } from "@/types";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+
+const AUTO_STAFF_VALUE = "__auto__";
 
 interface CounterPosServiceScheduleSectionProps {
   services: ServiceEntity[];
@@ -32,6 +41,9 @@ interface CounterPosServiceScheduleSectionProps {
   weightRange: BookingWeightRangeId;
   petType?: string;
   petSpecies?: string;
+  petWeightKg?: number;
+  selectedPetName?: string;
+  hasSelectedPet?: boolean;
   bookingMode: "walk_in_now" | "scheduled";
   date: string;
   todayIso: string;
@@ -67,6 +79,9 @@ export function CounterPosServiceScheduleSection({
   weightRange,
   petType = "Chó",
   petSpecies,
+  petWeightKg,
+  selectedPetName,
+  hasSelectedPet = false,
   bookingMode,
   date,
   todayIso,
@@ -128,22 +143,38 @@ export function CounterPosServiceScheduleSection({
           </div>
         </div>
 
-        {/* Tabs lọc nhóm dịch vụ */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          {CATEGORY_TABS.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setCategory(t.id)}
-              className={`px-3 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                category === t.id
-                  ? "bg-[#6B1F2E] text-white dark:bg-[#FF7F6B] dark:text-zinc-950"
-                  : "bg-zinc-100 dark:bg-muted text-zinc-600 dark:text-muted-foreground hover:bg-zinc-200/80"
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
+        {/* Tabs lọc nhóm dịch vụ + Ngữ cảnh thú cưng đang tính giá */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {CATEGORY_TABS.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setCategory(t.id)}
+                className={`px-3 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                  category === t.id
+                    ? "bg-[#6B1F2E] text-white dark:bg-[#FF7F6B] dark:text-zinc-950"
+                    : "bg-zinc-100 dark:bg-muted text-zinc-600 dark:text-muted-foreground hover:bg-zinc-200/80"
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+
+          <span
+            className={`px-2.5 py-1 rounded-full text-[11px] font-bold ${
+              hasSelectedPet
+                ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                : "bg-amber-500/10 text-amber-700 dark:text-amber-300"
+            }`}
+          >
+            {hasSelectedPet
+              ? `Đang tính giá: ${selectedPetName || "Thú cưng"} (${petSpecies || petType}${
+                  typeof petWeightKg === "number" ? ` • ${petWeightKg}kg` : ""
+                })`
+              : "Chưa chọn bé • Hiển thị giá khởi điểm 4 loài"}
+          </span>
         </div>
 
         {/* Lưới dịch vụ POS gọn 2 cột */}
@@ -151,11 +182,17 @@ export function CounterPosServiceScheduleSection({
           {filteredServices.map((srv) => {
             const orderIdx = selectedServiceIds.indexOf(srv.id);
             const isSelected = orderIdx >= 0;
-            const price = estimateServicePrice(
-              srv,
-              weightRange,
-              petSpecies || petType
-            );
+            const price = hasSelectedPet
+              ? estimateServicePrice(
+                  srv,
+                  weightRange,
+                  petSpecies || petType,
+                  petWeightKg
+                )
+              : estimateServicePrice(srv, undefined, undefined, undefined);
+            const priceLabel = hasSelectedPet
+              ? `${price.toLocaleString("vi-VN")}đ`
+              : `Từ ${price.toLocaleString("vi-VN")}đ`;
             const Icon = srv.category === "vet" ? Stethoscope : Sparkles;
 
             return (
@@ -199,7 +236,7 @@ export function CounterPosServiceScheduleSection({
 
                 <div className="text-right shrink-0 flex flex-col items-end gap-1">
                   <span className="text-xs font-extrabold text-[#6B1F2E] dark:text-[#FF7F6B] whitespace-nowrap">
-                    {price.toLocaleString("vi-VN")}đ
+                    {priceLabel}
                   </span>
                   <span
                     className={`w-5 h-5 rounded-md border inline-flex items-center justify-center ${
@@ -302,52 +339,74 @@ export function CounterPosServiceScheduleSection({
             )}
           </div>
 
-          {sequentialLines.length <= 1 && (
-            <div className="space-y-1">
-              <label className="text-xs font-bold text-zinc-700 dark:text-zinc-300 flex items-center gap-1.5">
-                <UserCog className="w-3.5 h-3.5 text-[#6B1F2E] dark:text-[#FF7F6B]" />
-                Nhân sự thực hiện
-              </label>
-              <select
-                value={selectedStaffId}
-                onChange={(e) => onSelectStaffId(e.target.value)}
-                disabled={
-                  selectedServiceIds.length === 0 || eligibleStaff.length === 0
-                }
-                className="w-full h-9 px-3 rounded-xl text-xs font-semibold border border-zinc-200 dark:border-border bg-zinc-50 dark:bg-muted disabled:opacity-60"
-              >
-                {selectedServiceIds.length === 0 ? (
-                  <option value="">
-                    Chọn dịch vụ ở Bước 3 trước để xem nhân sự rảnh
-                  </option>
-                ) : eligibleStaff.length === 0 ? (
-                  <option value="">
-                    Hết nhân sự rảnh cho khung giờ này (không ghi đè)
-                  </option>
-                ) : (
-                  <>
-                    <option value="">
-                      Tự gán rảnh ít ca nhất (Miễn phí)
-                      {autoAssignedStaff ? ` — ${autoAssignedStaff.name}` : ""}
-                    </option>
-                    {eligibleStaff.map((st) => (
-                      <option key={st.id} value={st.id}>
-                        Chọn đích danh (+10%): {st.name} — {st.roleTitleVi}
-                      </option>
+          {sequentialLines.length <= 1 && (() => {
+            const isStaffDisabled =
+              selectedServiceIds.length === 0 || eligibleStaff.length === 0;
+            const staffSelectItems = isStaffDisabled
+              ? [
+                  {
+                    value: AUTO_STAFF_VALUE,
+                    label:
+                      selectedServiceIds.length === 0
+                        ? "Chọn dịch vụ ở Bước 3 trước để xem nhân sự rảnh"
+                        : "Hết nhân sự rảnh cho khung giờ này (không ghi đè)",
+                  },
+                ]
+              : [
+                  {
+                    value: AUTO_STAFF_VALUE,
+                    label: `Tự gán rảnh ít ca nhất (Miễn phí)${autoAssignedStaff ? ` — ${autoAssignedStaff.name}` : ""}`,
+                  },
+                  ...eligibleStaff.map((st) => ({
+                    value: st.id,
+                    label: `Chọn đích danh (+10%): ${st.name} — ${st.roleTitleVi}`,
+                  })),
+                ];
+
+            return (
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-zinc-700 dark:text-zinc-300 flex items-center gap-1.5">
+                  <UserCog className="w-3.5 h-3.5 text-[#6B1F2E] dark:text-[#FF7F6B]" />
+                  Nhân sự thực hiện
+                </label>
+                <Select
+                  value={
+                    isStaffDisabled
+                      ? AUTO_STAFF_VALUE
+                      : selectedStaffId || AUTO_STAFF_VALUE
+                  }
+                  items={staffSelectItems}
+                  disabled={isStaffDisabled}
+                  onValueChange={(val) =>
+                    onSelectStaffId(!val || val === AUTO_STAFF_VALUE ? "" : val)
+                  }
+                >
+                  <SelectTrigger className="w-full h-9! px-3 rounded-xl text-xs font-semibold border-zinc-200 dark:border-border bg-zinc-50 dark:bg-muted text-zinc-900 dark:text-foreground cursor-pointer">
+                    <SelectValue className="truncate" />
+                  </SelectTrigger>
+                  <SelectContent className="z-70 min-w-[var(--anchor-width)] max-w-md rounded-xl">
+                    {staffSelectItems.map((opt) => (
+                      <SelectItem
+                        key={opt.value}
+                        value={opt.value}
+                        className="text-xs font-medium"
+                      >
+                        {opt.label}
+                      </SelectItem>
                     ))}
-                  </>
-                )}
-              </select>
-              {selectedServiceIds.length > 0 &&
-                selectedTimeSlot &&
-                eligibleStaff.length === 0 && (
-                  <p className="text-[11px] text-rose-600 font-semibold">
-                    Không còn nhân sự rảnh phù hợp tại khung {selectedTimeSlot}.
-                    Vui lòng chọn khung giờ khác.
-                  </p>
-                )}
-            </div>
-          )}
+                  </SelectContent>
+                </Select>
+                {selectedServiceIds.length > 0 &&
+                  selectedTimeSlot &&
+                  eligibleStaff.length === 0 && (
+                    <p className="text-[11px] text-rose-600 font-semibold">
+                      Không còn nhân sự rảnh phù hợp tại khung{" "}
+                      {selectedTimeSlot}. Vui lòng chọn khung giờ khác.
+                    </p>
+                  )}
+              </div>
+            );
+          })()}
         </div>
 
         {/* Lộ trình nối tiếp & phân công nhân sự riêng cho đơn 2+ dịch vụ */}
@@ -424,38 +483,59 @@ export function CounterPosServiceScheduleSection({
                   </div>
 
                   <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-                    <select
-                      value={line.preferredStaffId}
-                      onChange={(e) =>
-                        onSelectStaffForService?.(
-                          line.serviceId,
-                          e.target.value
-                        )
-                      }
-                      disabled={line.availableStaffPool.length === 0}
-                      className="flex-1 h-8 px-2.5 rounded-lg text-xs font-semibold border border-zinc-200 dark:border-border bg-zinc-50 dark:bg-muted disabled:opacity-60"
-                    >
-                      {line.availableStaffPool.length === 0 ? (
-                        <option value="">
-                          Hết {line.category === "vet" ? "Bác sĩ" : "NVCS"} rảnh
-                          khung này
-                        </option>
-                      ) : (
-                        <>
-                          <option value="">
-                            Tự gán miễn phí
-                            {line.autoAssignedStaff
-                              ? ` — ${line.autoAssignedStaff.name}`
-                              : ""}
-                          </option>
-                          {line.availableStaffPool.map((st) => (
-                            <option key={st.id} value={st.id}>
-                              Đích danh (+10%): {st.name}
-                            </option>
-                          ))}
-                        </>
-                      )}
-                    </select>
+                    {(() => {
+                      const isLineDisabled = line.availableStaffPool.length === 0;
+                      const lineStaffItems = isLineDisabled
+                        ? [
+                            {
+                              value: AUTO_STAFF_VALUE,
+                              label: `Hết ${line.category === "vet" ? "Bác sĩ" : "NVCS"} rảnh khung này`,
+                            },
+                          ]
+                        : [
+                            {
+                              value: AUTO_STAFF_VALUE,
+                              label: `Tự gán miễn phí${line.autoAssignedStaff ? ` — ${line.autoAssignedStaff.name}` : ""}`,
+                            },
+                            ...line.availableStaffPool.map((st) => ({
+                              value: st.id,
+                              label: `Đích danh (+10%): ${st.name}`,
+                            })),
+                          ];
+
+                      return (
+                        <Select
+                          value={
+                            isLineDisabled
+                              ? AUTO_STAFF_VALUE
+                              : line.preferredStaffId || AUTO_STAFF_VALUE
+                          }
+                          items={lineStaffItems}
+                          disabled={isLineDisabled}
+                          onValueChange={(val) =>
+                            onSelectStaffForService?.(
+                              line.serviceId,
+                              !val || val === AUTO_STAFF_VALUE ? "" : val
+                            )
+                          }
+                        >
+                          <SelectTrigger className="flex-1 h-8! px-2.5 rounded-lg text-xs font-semibold border-zinc-200 dark:border-border bg-zinc-50 dark:bg-muted text-zinc-900 dark:text-foreground min-w-0 cursor-pointer">
+                            <SelectValue className="truncate" />
+                          </SelectTrigger>
+                          <SelectContent className="z-70 min-w-[var(--anchor-width)] max-w-md rounded-xl">
+                            {lineStaffItems.map((opt) => (
+                              <SelectItem
+                                key={opt.value}
+                                value={opt.value}
+                                className="text-xs font-medium"
+                              >
+                                {opt.label}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      );
+                    })()}
 
                     <span className="text-xs font-extrabold font-mono text-zinc-800 dark:text-foreground shrink-0 text-right">
                       {line.finalPrice.toLocaleString("vi-VN")}đ

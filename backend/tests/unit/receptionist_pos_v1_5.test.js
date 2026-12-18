@@ -1,4 +1,5 @@
 // Author: ToanNgoDev & Animora Team (Group 14)
+import { randomBytes } from 'node:crypto';
 import { jest } from '@jest/globals';
 import dayjs from 'dayjs';
 import { ReceptionistService } from '../../src/services/receptionist.service.js';
@@ -36,6 +37,7 @@ describe('[LT-01..06] Receptionist POS, Check-in, Weight Matrix & Cashier Servic
     };
 
     mockBookingRepo = {
+      runSerializableTransaction: jest.fn((callback) => callback()),
       findPetById: jest.fn(),
       findServicesByIds: jest.fn(),
       getServicePriceAndTier: jest.fn(),
@@ -180,7 +182,7 @@ describe('[LT-01..06] Receptionist POS, Check-in, Weight Matrix & Cashier Servic
       });
 
       expect(res.appointment_status).toBe('CHECKED_IN');
-      expect(mockReceptionRepo.checkInAppointment).toHaveBeenCalledWith(100, 10);
+      expect(mockReceptionRepo.checkInAppointment).toHaveBeenCalledWith(100, 10, undefined);
       expect(mockReceptionRepo.logAudit).toHaveBeenCalledWith(
         expect.objectContaining({ actionType: 'CREATE_WALK_IN_NOW' })
       );
@@ -393,6 +395,165 @@ describe('[LT-01..06] Receptionist POS, Check-in, Weight Matrix & Cashier Servic
         })
       );
     });
+
+    test('TC-16b: Lịch TRẢ TRƯỚC (dịch vụ đã PAID) vẫn cho phép thu riêng tiền đơn thuốc BS kê sau khám', async () => {
+      mockReceptionRepo.findAppointmentDetail.mockResolvedValue({
+        appointment_id: 45,
+        customer_id: 12,
+        payment_timing: 'PREPAID',
+        payment_status: 'PAID',
+        final_total_amount: 250000,
+        paid_amount: 250000,
+        prescriptions: [
+          {
+            prescription_id: 9,
+            prescription_code: 'RX-20261208-0009',
+            counter_payment_status: 'NONE',
+            prescription_status: 'ISSUED',
+            items: [
+              { product_id: 101, product_name: 'Amoxicillin', quantity: 2, unit_price_snapshot: 60000, stock_quantity: 10 },
+            ],
+          },
+        ],
+      });
+
+      mockReceptionRepo.collectCashPayment.mockResolvedValue({
+        invoice_id: 2,
+        invoice_code: 'INV-20261208-PRE',
+        payment_code: 'PAY-20261208-RX',
+        service_collected: 0,
+        prescription_collected: 120000,
+        collected_now: 120000,
+        already_paid_service: 250000,
+        grand_total: 370000,
+        payment_method: 'CASH',
+      });
+
+      const res = await receptionistService.collectCashPayment(mockLtUser, 45, {
+        paymentMethod: 'CASH',
+        includePrescription: true,
+      });
+
+      expect(res.success).toBe(true);
+      expect(res.collectMode).toBe('PRESCRIPTION_ONLY');
+      expect(res.serviceTotal).toBe(0);
+      expect(res.prescriptionTotal).toBe(120000);
+      expect(res.alreadyPaidService).toBe(250000);
+      expect(mockReceptionRepo.collectCashPayment).toHaveBeenCalledWith(
+        expect.objectContaining({
+          appointmentId: 45,
+          serviceDue: 0,
+          prescriptionTotal: 120000,
+          grandTotal: 120000,
+        })
+      );
+    });
+
+    test('TC-16c: Lịch TRẢ SAU cho phép chỉ thu tiền dịch vụ (includePrescription: false) khi khách không lấy thuốc tại quầy', async () => {
+      mockReceptionRepo.findAppointmentDetail.mockResolvedValue({
+        appointment_id: 46,
+        customer_id: 12,
+        payment_timing: 'POSTPAID',
+        payment_status: 'UNPAID',
+        final_total_amount: 200000,
+        paid_amount: 0,
+        prescriptions: [
+          {
+            prescription_id: 10,
+            counter_payment_status: 'NONE',
+            prescription_status: 'ISSUED',
+            items: [{ product_id: 101, quantity: 1, unit_price_snapshot: 80000 }],
+          },
+        ],
+      });
+
+      mockReceptionRepo.collectCashPayment.mockResolvedValue({
+        invoice_id: 3,
+        invoice_code: 'INV-20261208-SVC',
+        service_collected: 200000,
+        prescription_collected: 0,
+        collected_now: 200000,
+        grand_total: 200000,
+        payment_method: 'CASH',
+      });
+
+      const res = await receptionistService.collectCashPayment(mockLtUser, 46, {
+        paymentMethod: 'CASH',
+        includePrescription: false,
+      });
+
+      expect(res.success).toBe(true);
+      expect(res.collectMode).toBe('SERVICE_ONLY');
+      expect(res.serviceTotal).toBe(200000);
+      expect(res.prescriptionTotal).toBe(0);
+      expect(mockReceptionRepo.collectCashPayment).toHaveBeenCalledWith(
+        expect.objectContaining({
+          serviceDue: 200000,
+          prescriptionTotal: 0,
+          prescription: null,
+        })
+      );
+    });
+
+    test('TC-16d: Báo 409 ALREADY_PAID khi cả dịch vụ lẫn đơn thuốc đều đã thu đủ', async () => {
+      mockReceptionRepo.findAppointmentDetail.mockResolvedValue({
+        appointment_id: 47,
+        customer_id: 12,
+        payment_timing: 'PREPAID',
+        payment_status: 'PAID',
+        final_total_amount: 200000,
+        paid_amount: 200000,
+        prescriptions: [
+          {
+            prescription_id: 11,
+            counter_payment_status: 'PAID_AT_COUNTER',
+            prescription_status: 'ISSUED',
+            items: [{ product_id: 101, quantity: 1, unit_price_snapshot: 50000 }],
+          },
+        ],
+      });
+
+      await expect(
+        receptionistService.collectCashPayment(mockLtUser, 47, {
+          paymentMethod: 'CASH',
+          includePrescription: true,
+        })
+      ).rejects.toMatchObject({
+        statusCode: 409,
+        errorCode: 'ALREADY_PAID',
+      });
+    });
+
+    test('TC-16e: createCounterPayosLink chặn sớm 409 INSUFFICIENT_STOCK nếu thuốc trong đơn hết tồn kho', async () => {
+      mockReceptionRepo.findAppointmentDetail.mockResolvedValue({
+        appointment_id: 48,
+        appointment_code: 'BKG-20261208-RX',
+        customer_id: 12,
+        payment_timing: 'PREPAID',
+        payment_status: 'PAID',
+        final_total_amount: 200000,
+        paid_amount: 200000,
+        prescriptions: [
+          {
+            prescription_id: 12,
+            counter_payment_status: 'NONE',
+            prescription_status: 'ISSUED',
+            items: [
+              { product_id: 101, product_name: 'Thuốc nhỏ tai', quantity: 5, unit_price_snapshot: 40000, stock_quantity: 2 },
+            ],
+          },
+        ],
+      });
+
+      await expect(
+        receptionistService.createCounterPayosLink(mockLtUser, 48, {
+          includePrescription: true,
+        })
+      ).rejects.toMatchObject({
+        statusCode: 409,
+        errorCode: 'INSUFFICIENT_STOCK',
+      });
+    });
   });
 
   describe('7. Nâng cấp khách vãng lai & Xin nghỉ phép Lễ tân (Module 4.1 & 5.1)', () => {
@@ -403,9 +564,11 @@ describe('[LT-01..06] Receptionist POS, Check-in, Weight Matrix & Cashier Servic
         email: null,
       });
 
+      const upgradeCredential =
+        process.env.TEST_WALKIN_UPGRADE_PASSWORD || randomBytes(12).toString('base64url');
       const res = await receptionistService.upgradeCustomerToWeb(mockLtUser, 12, {
         email: 'khachquay@animora.vn',
-        password: 'Password123!',
+        password: upgradeCredential,
       });
 
       expect(res.success).toBe(true);
@@ -427,12 +590,18 @@ describe('[LT-01..06] Receptionist POS, Check-in, Weight Matrix & Cashier Servic
 
     test('TC-19: Xin nghỉ phép Lễ tân chặn khi vượt quá quỹ 4 ngày/tháng', async () => {
       mockReceptionRepo.countReceptionistLeavesThisMonth.mockResolvedValue(4);
+      const vnNow = new Date(Date.now() + 7 * 60 * 60 * 1000);
+      vnNow.setUTCDate(vnNow.getUTCDate() + 1);
+      while (vnNow.getUTCDay() === 0) {
+        vnNow.setUTCDate(vnNow.getUTCDate() + 1);
+      }
+      const futureDateStr = vnNow.toISOString().slice(0, 10);
 
       await expect(
         receptionistService.requestReceptionistLeave(mockLtUser, {
-          leaveDate: '2026-11-26', // Thursday
+          leaveDate: futureDateStr,
         })
-      ).rejects.toThrow('Bạn đã dùng hết hạn mức 4 ngày nghỉ phép trong tháng');
+      ).rejects.toThrow('Bạn đã dùng hết hạn mức 4 ngày nghỉ luân phiên trong tháng');
     });
 
     test('TC-20: Tự hủy đơn nghỉ phép khi còn Chờ duyệt (PENDING)', async () => {
@@ -444,7 +613,7 @@ describe('[LT-01..06] Receptionist POS, Check-in, Weight Matrix & Cashier Servic
 
       const res = await receptionistService.cancelReceptionistLeave(mockLtUser, 15);
       expect(res.success).toBe(true);
-      expect(mockReceptionRepo.cancelLeaveRequest).toHaveBeenCalledWith(15);
+      expect(mockReceptionRepo.cancelLeaveRequest).toHaveBeenCalledWith(15, expect.any(Number));
     });
   });
 });

@@ -36,7 +36,7 @@ export function ManualLedgerPanel({
   }, [filtered]);
 
   const { currentPage, setCurrentPage, totalPages, paginatedItems } =
-    usePagination(filtered, 6);
+    usePagination(filtered, 5);
 
   return (
     <div className="space-y-4">

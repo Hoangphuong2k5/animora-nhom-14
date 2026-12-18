@@ -122,7 +122,6 @@ export default function AdminSidebar() {
   return (
     <PortalSidebar
       brandHref={ROUTES.ADMIN}
-      subtitle="Quản Trị Hệ Thống & Phân Quyền"
       menuItems={menuItems}
     />
   );

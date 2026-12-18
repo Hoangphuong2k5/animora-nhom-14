@@ -10,7 +10,7 @@ import {
   UserCheck,
 } from "lucide-react";
 import { formatDateDdMmYyyy } from "@/utils/dateFormat";
-import type { PlannedBookingReassignment } from "@/utils/clinicalSync";
+import type { PlannedBookingReassignment } from "@/sync/clinicalSync";
 
 export interface EmergencyCreatedBannerData {
   staffName: string;

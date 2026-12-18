@@ -1,8 +1,23 @@
 "use client";
 
-import React, { useState } from "react";
-import { Clock, CheckCircle2, Play, User, Phone, Sparkles } from "lucide-react";
+import React, { useCallback, useEffect, useState } from "react";
+import {
+  AlertCircle,
+  CheckCircle2,
+  Clock,
+  Loader2,
+  Phone,
+  Play,
+  RefreshCw,
+  Sparkles,
+  User,
+} from "lucide-react";
 import { toast } from "sonner";
+import {
+  fetchManagerBookingsApi,
+  type ManagerBookingRow,
+} from "@/services/animora/managerApi";
+import { getTodayLocalIso } from "@/utils/dateFormat";
 
 interface TodayAppointment {
   id: string;
@@ -17,68 +32,73 @@ interface TodayAppointment {
   status: "waiting" | "in_progress" | "completed";
 }
 
-const INITIAL_TODAY_SLOTS: TodayAppointment[] = [
-  {
-    id: "today-1",
-    time: "08:30",
-    period: "morning",
-    petName: "Mochi (Corgi)",
-    petType: "Chó",
-    ownerName: "Phan Thị Đinh Thùy",
-    phone: "0337203332",
-    service: "Spa & Tắm sấy thảo mộc",
-    staff: "Bác sĩ Lan Anh",
-    status: "completed",
-  },
-  {
-    id: "today-2",
-    time: "10:00",
-    period: "morning",
-    petName: "Bông (Mèo Anh)",
-    petType: "Mèo",
-    ownerName: "Nguyễn Minh Anh",
-    phone: "0901234567",
-    service: "Khám tổng quát & Tiêm phòng",
-    staff: "Bác sĩ Minh Tuấn",
-    status: "in_progress",
-  },
-  {
-    id: "today-3",
-    time: "14:00",
-    period: "afternoon",
-    petName: "Lu (Golden)",
-    petType: "Chó",
-    ownerName: "Hoàng Văn Tuấn",
-    phone: "0912345678",
-    service: "Cắt tỉa tạo kiểu lông VIP",
-    staff: "Groomer Tiến Dũng",
-    status: "waiting",
-  },
-  {
-    id: "today-4",
-    time: "16:30",
-    period: "afternoon",
-    petName: "Mimi (Mèo Ba Tư)",
-    petType: "Mèo",
-    ownerName: "Trần Thị Mai",
-    phone: "0988776655",
-    service: "Vệ sinh răng miệng & Tai",
-    staff: "Bác sĩ Lan Anh",
-    status: "waiting",
-  },
-];
+function mapRowToTodaySlot(row: ManagerBookingRow): TodayAppointment {
+  const start = String(row.start_time || "09:00").slice(0, 5);
+  const hour = Number(start.split(":")[0] || 9);
+  const st = String(row.appointment_status || "").toUpperCase();
+  return {
+    id: String(row.appointment_id),
+    time: start,
+    period: hour < 12 ? "morning" : "afternoon",
+    petName: row.pet_name || "Thú cưng",
+    petType: String(row.species_code || "").toUpperCase() === "CAT" ? "Mèo" : "Chó",
+    ownerName: row.customer_name || "Khách hàng",
+    phone: row.customer_phone || "",
+    service: row.service_name || "Dịch vụ Animora",
+    staff: row.staff_name || "Chuyên viên Animora",
+    status:
+      st === "COMPLETED"
+        ? "completed"
+        : st === "IN_PROGRESS" || st === "CHECKED_IN"
+          ? "in_progress"
+          : "waiting",
+  };
+}
 
 export function AdminTodaySchedule() {
-  const [appointments, setAppointments] = useState<TodayAppointment[]>(INITIAL_TODAY_SLOTS);
+  const [appointments, setAppointments] = useState<TodayAppointment[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadToday = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const today = getTodayLocalIso();
+      const rows = await fetchManagerBookingsApi({
+        fromDate: today,
+        toDate: today,
+      });
+      setAppointments(rows.map(mapRowToTodaySlot));
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Không thể tải lịch trình hôm nay từ máy chủ."
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) void loadToday();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [loadToday]);
 
   const handleUpdateStatus = (id: string, nextStatus: "in_progress" | "completed") => {
     setAppointments((prev) =>
       prev.map((a) => (a.id === id ? { ...a, status: nextStatus } : a))
     );
-    toast.success(
+    toast.info(
       nextStatus === "in_progress"
-        ? "Đã bắt đầu ca chăm sóc bé cưng!"
-        : "Đã hoàn thành ca chăm sóc!"
+        ? "Trạng thái ca làm việc được đồng bộ trực tiếp từ cổng Bác sĩ / Lễ tân."
+        : "Trạng thái hoàn thành được cập nhật từ cổng Chuyên viên."
     );
   };
 
@@ -95,14 +115,53 @@ export function AdminTodaySchedule() {
             </h2>
           </div>
           <p className="text-xs text-zinc-400 mt-0.5">
-            Phân bổ bác sĩ và tình trạng tiếp nhận bé cưng tại phòng khám
+            Phân bổ bác sĩ và tình trạng tiếp nhận bé cưng tại phòng khám (SQL Server)
           </p>
         </div>
 
-        <span className="text-xs font-bold px-3 py-1 rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
-          Đã xong: {completedCount}/{appointments.length} ca
-        </span>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void loadToday()}
+            className="p-1.5 rounded-lg border border-zinc-200 dark:border-border hover:bg-zinc-50 dark:hover:bg-muted cursor-pointer"
+            title="Làm mới"
+          >
+            <RefreshCw className="w-3.5 h-3.5 text-zinc-500" />
+          </button>
+          <span className="text-xs font-bold px-3 py-1 rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+            Đã xong: {completedCount}/{appointments.length} ca
+          </span>
+        </div>
       </div>
+
+      {loading && (
+        <div className="py-8 flex items-center justify-center gap-2 text-xs text-zinc-500">
+          <Loader2 className="w-4 h-4 animate-spin text-[#6B1F2E]" />
+          <span>Đang tải lịch trình hôm nay...</span>
+        </div>
+      )}
+
+      {!loading && error && (
+        <div className="p-4 rounded-2xl border border-rose-200 bg-rose-50/70 text-xs text-rose-700 flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 font-semibold">
+            <AlertCircle className="w-4 h-4" />
+            {error}
+          </span>
+          <button
+            type="button"
+            onClick={() => void loadToday()}
+            className="px-3 py-1 rounded-lg bg-rose-600 text-white font-bold cursor-pointer"
+          >
+            Thử lại
+          </button>
+        </div>
+      )}
+
+      {!loading && !error && appointments.length === 0 && (
+        <div className="py-6 text-center text-xs text-zinc-500">
+          Chưa có lịch hẹn nào được ghi nhận cho hôm nay.
+        </div>
+      )}
 
       <div className="space-y-3">
         {appointments.map((item) => (

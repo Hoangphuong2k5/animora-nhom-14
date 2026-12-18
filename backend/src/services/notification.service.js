@@ -36,50 +36,14 @@ class NotificationService {
     return toNotificationDTO(created);
   }
 
-  async processDueReminders(limit = 50) {
-    const queryRunner = this.dataSource.createQueryRunner();
-    await queryRunner.connect();
-    await queryRunner.startTransaction();
-    let processed = [];
-
-    try {
-      processed = await this.notificationRepo.lockDueCareReminders(limit, queryRunner);
-
-      if (processed.length > 0) {
-        const notifications = processed.map((r) => ({
-          user_id: Number(r.owner_user_id),
-          type: 'care_reminder',
-          title: r.title || `Nhắc lịch chăm sóc cho ${r.pet_name}`,
-          content: r.note || `Đã đến lịch ${r.reminder_type} cho ${r.pet_name}.`,
-          ref_type: 'PetReminder',
-          ref_id: Number(r.id),
-        }));
-        await this.notificationRepo.bulkCreateNotifications(notifications, queryRunner.manager);
-        await this.notificationRepo.markRemindersSent(
-          processed.map((r) => r.id),
-          queryRunner
-        );
-      }
-
-      await queryRunner.commitTransaction();
-    } catch (error) {
-      if (queryRunner.isTransactionActive) await queryRunner.rollbackTransaction();
-      logger.error('processDueReminders failed', {
-        errorName: error.name,
-        message: error.message,
-        input: { limit },
-      });
-      throw error;
-    } finally {
-      await queryRunner.release();
-    }
-
-    const bookingReminderCount = await this.notificationRepo.insertBookingReminders(2);
-    logger.info('Reminders processed', {
-      careReminders: processed.length,
-      bookingReminders: bookingReminderCount,
-    });
-    return processed;
+  async processDueReminders(limit = 50, manager = null) {
+    const work = async (tx) => {
+      const processed = await this.notificationRepo.insertDueHealthScheduleReminders(limit, tx);
+      await this.notificationRepo.insertUpcomingAppointmentReminders(tx);
+      await this.notificationRepo.insertPostpaidLockNotifications(tx);
+      return processed;
+    };
+    return manager ? work(manager) : this.dataSource.transaction(work);
   }
 
   async listMyNotifications(userId, query) {

@@ -10,7 +10,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
-import type { UnifiedPetRecord } from "@/utils/petDirectoryPolicy";
+import type { UnifiedPetRecord } from "@/policies/petDirectoryPolicy";
 import { formatDateTimeDdMmYyyy } from "@/utils/dateFormat";
 
 const PRESET_RESTORE_REASONS = [

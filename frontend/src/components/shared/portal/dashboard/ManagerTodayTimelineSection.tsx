@@ -20,7 +20,7 @@ import {
 } from "@/components/ui/table";
 import { TablePagination, usePagination } from "@/components/ui/table-pagination";
 import { formatDateDdMmYyyy } from "@/utils/dateFormat";
-import type { TodayTimelineBookingRow } from "@/utils/dashboardPolicy";
+import type { TodayTimelineBookingRow } from "@/policies/dashboardPolicy";
 
 interface ManagerTodayTimelineSectionProps {
   todayIso: string;
@@ -90,58 +90,58 @@ export function ManagerTodayTimelineSection({
 
   return (
     <section className="p-6 rounded-3xl border border-zinc-200/80 dark:border-border bg-white dark:bg-card shadow-sm space-y-4">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2">
-            <CalendarClock className="w-4 h-4 text-[#FF7F6B]" />
-            <h2 className="text-base font-bold text-zinc-900 dark:text-foreground">
-              Timeline Lịch Hẹn Hôm Nay ({formatDateDdMmYyyy(todayIso)})
-            </h2>
-            <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-zinc-100 dark:bg-muted text-zinc-700 dark:text-foreground">
-              {rows.length} ca
-            </span>
-          </div>
-          <p className="text-xs text-zinc-500 dark:text-muted-foreground mt-0.5">
-            Theo dõi &amp; điều phối từ cổng Quản lý (thao tác Check-in / Thu tiền thuộc độc quyền Quầy Lễ tân)
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1 p-1 rounded-xl bg-zinc-100 dark:bg-muted text-[11px] font-bold">
-            {(
-              [
-                { id: "all", label: "Tất cả" },
-                { id: "active", label: "Đang / Sắp tới" },
-                { id: "emergency", label: "Cần điều phối" },
-                { id: "completed", label: "Hoàn thành" },
-                { id: "closed", label: "Hủy / K.đến" },
-              ] as const
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => {
-                  setFilter(opt.id);
-                  setCurrentPage(1);
-                }}
-                className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
-                  filter === opt.id
-                    ? "bg-white dark:bg-card text-[#6B1F2E] dark:text-[#FF7F6B] shadow-xs"
-                    : "text-zinc-500 dark:text-muted-foreground hover:text-zinc-800 dark:hover:text-foreground"
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <CalendarClock className="w-4 h-4 text-[#FF7F6B] shrink-0" />
+              <h2 className="text-base font-bold text-zinc-900 dark:text-foreground">
+                Timeline Lịch Hẹn Hôm Nay ({formatDateDdMmYyyy(todayIso)})
+              </h2>
+              <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-zinc-100 dark:bg-muted text-zinc-700 dark:text-foreground whitespace-nowrap">
+                {rows.length} ca
+              </span>
+            </div>
+            <p className="text-xs text-zinc-500 dark:text-muted-foreground mt-0.5">
+              Theo dõi &amp; điều phối từ cổng Quản lý (thao tác Check-in / Thu tiền thuộc độc quyền Quầy Lễ tân)
+            </p>
           </div>
 
           <Link
             href="/manager/bookings"
-            className="text-xs font-bold text-[#6B1F2E] dark:text-[#FF7F6B] hover:underline inline-flex items-center gap-1 px-2"
+            className="text-xs font-bold text-[#6B1F2E] dark:text-[#FF7F6B] hover:underline inline-flex items-center gap-1 whitespace-nowrap shrink-0 mt-0.5"
           >
             <span>Tất cả lịch hẹn</span>
             <ArrowRight className="w-3.5 h-3.5" />
           </Link>
+        </div>
+
+        <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-zinc-100 dark:bg-muted text-[11px] font-bold w-fit max-w-full">
+          {(
+            [
+              { id: "all", label: "Tất cả" },
+              { id: "active", label: "Đang / Sắp tới" },
+              { id: "emergency", label: "Cần điều phối" },
+              { id: "completed", label: "Hoàn thành" },
+              { id: "closed", label: "Hủy / K.đến" },
+            ] as const
+          ).map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => {
+                setFilter(opt.id);
+                setCurrentPage(1);
+              }}
+              className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer whitespace-nowrap ${
+                filter === opt.id
+                  ? "bg-white dark:bg-card text-[#6B1F2E] dark:text-[#FF7F6B] shadow-xs"
+                  : "text-zinc-500 dark:text-muted-foreground hover:text-zinc-800 dark:hover:text-foreground"
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
         </div>
       </div>
 

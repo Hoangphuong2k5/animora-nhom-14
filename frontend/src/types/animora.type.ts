@@ -239,6 +239,12 @@ export interface Booking {
   paymentState?: 'paid' | 'unpaid' | 'refunded' | 'partial_fee';
   paymentMethod?: 'bank' | 'vnpay' | 'counter' | 'online';
   estimatedPrice?: number;
+  /** Số tiền dịch vụ khách đã thanh toán (từ SQL appointments.paid_amount) */
+  paidAmount?: number;
+  /** Số tiền dịch vụ còn thiếu cần thu bổ sung (final_total_amount - paid_amount) */
+  serviceBalanceDue?: number;
+  /** Số tiền thu thừa cần hoàn cho khách (cân thực tế nhẹ hơn hạng cân đặt trả trước) */
+  serviceRefundDue?: number;
   /** Mã voucher khuyến mãi / đền bù áp dụng cho lịch hẹn (v1.5 BR-VCH-06) */
   voucherCode?: string;
   voucherDiscountAmount?: number;
@@ -326,17 +332,23 @@ export interface ShippingAddress {
   recipientName: string;
   phone: string;
   addressLine: string;
+  ward?: string;
+  district?: string;
   city?: string;
   isDefault: boolean;
 }
 
 export interface UserAccount {
   id: string;
+  userCode?: string;
   fullName: string;
   email: string;
   phone: string;
   passwordHash: string;
   role: 'owner' | 'vet' | 'admin' | 'manager' | 'care_staff' | 'supplier' | 'receptionist';
+  isOAuth?: boolean;
+  hasPassword?: boolean;
+  avatar?: string;
   createdAt: string;
   addresses: ShippingAddress[];
 }

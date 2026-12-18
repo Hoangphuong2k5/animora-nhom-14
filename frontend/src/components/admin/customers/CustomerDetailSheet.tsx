@@ -39,7 +39,7 @@ import type {
   CustomerWorkspaceMode,
   UnifiedCustomerPet,
   UnifiedCustomerProfile,
-} from "@/utils/customerPolicy";
+} from "@/policies/customerPolicy";
 import {
   formatDateDdMmYyyy,
   formatDateTimeDdMmYyyy,
@@ -108,11 +108,17 @@ export function CustomerDetailSheet({
             {/* Header */}
             <SheetHeader className="px-6 py-4 border-b border-border shrink-0 pr-12">
               <div className="flex items-center gap-3.5">
-                <img
-                  src={customer.avatar}
-                  alt={customer.fullName}
-                  className="w-12 h-12 rounded-full object-cover border-2 border-[#FF7F6B] shrink-0"
-                />
+                {customer.avatar ? (
+                  <img
+                    src={customer.avatar}
+                    alt={customer.fullName}
+                    className="w-12 h-12 rounded-full object-cover border-2 border-[#FF7F6B] shrink-0"
+                  />
+                ) : (
+                  <div className="w-12 h-12 rounded-full bg-[#FF7F6B]/15 text-[#6B1F2E] dark:text-[#FF7F6B] border-2 border-[#FF7F6B] font-extrabold text-base flex items-center justify-center shrink-0">
+                    {(customer.fullName || "K").trim().charAt(0).toUpperCase()}
+                  </div>
+                )}
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2 flex-wrap">
                     <SheetTitle className="text-base font-heading font-extrabold text-zinc-900 dark:text-foreground">
@@ -854,8 +860,8 @@ export function CustomerDetailSheet({
                         />
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-[10px] text-zinc-400">
-                            Lưu bất biến (append-only) &amp; tự đồng bộ hiển thị
-                            cho Lễ tân tại /receptionist/customers.
+                            Ghi chú được lưu lịch sử và đồng bộ hiển thị cho bộ
+                            phận Lễ tân.
                           </span>
                           <button
                             type="button"
@@ -869,8 +875,8 @@ export function CustomerDetailSheet({
                       </div>
                     ) : (
                       <div className="p-3 rounded-2xl bg-zinc-100/80 dark:bg-muted/60 border border-zinc-200 dark:border-border text-[11px] text-zinc-500">
-                        Chế độ chỉ xem (Admin): Ghi chú chăm sóc nội bộ do Quản
-                        lý phòng khám cập nhật để phối hợp cùng quầy Lễ tân.
+                        Ghi chú chăm sóc nội bộ do Quản lý phòng khám cập nhật
+                        để phối hợp cùng quầy Lễ tân.
                       </div>
                     )}
 
@@ -958,9 +964,8 @@ export function CustomerDetailSheet({
                 )
               ) : (
                 <span className="text-[11px] text-zinc-500">
-                  Phân quyền hệ thống: Thao tác{" "}
-                  <strong>Khóa / Mở khóa tài khoản Web</strong> thuộc thẩm quyền
-                  độc quyền của Admin (<code>/admin/customers</code>).
+                  Thao tác khóa / mở khóa tài khoản khách hàng do Quản trị viên
+                  thực hiện.
                 </span>
               )}
             </div>

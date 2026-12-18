@@ -81,6 +81,10 @@ export const LoginModal = ({
     lang,
     currentUser,
     onUpdateUser,
+    onRequireRelogin: () => {
+      onLogout();
+      setMode('login');
+    },
     setErrorMsg,
     setSuccessBanner,
   });
@@ -136,10 +140,14 @@ export const LoginModal = ({
           type="button"
           data-testid="auth-modal-close"
           onClick={onClose}
-          aria-label="Close authentication modal"
+          aria-label={
+            lang === 'vi'
+              ? 'Đóng hộp thoại đăng nhập'
+              : 'Close authentication modal'
+          }
           className="absolute top-4 right-4 z-20 w-9 h-9 rounded-full flex items-center justify-center transition-all hover:scale-105 cursor-pointer"
           style={{
-            backgroundColor: 'var(--bg-soft)',
+            backgroundColor: 'var(--surface-2)',
             color: 'var(--text)',
           }}
         >
@@ -156,7 +164,7 @@ export const LoginModal = ({
                 <div
                   className="grid grid-cols-2 p-1 rounded-2xl border max-w-xs"
                   style={{
-                    backgroundColor: 'var(--bg-soft)',
+                    backgroundColor: 'var(--surface-2)',
                     borderColor: 'var(--border)',
                   }}
                 >
@@ -248,7 +256,7 @@ export const LoginModal = ({
                 accountMgmt={accountMgmt}
                 onSwitchMode={switchMode}
                 onClearFeedback={clearFeedback}
-                showDemoLoginButton={true}
+                showDemoLoginButton={false}
                 showAccountUserHeader={true}
                 onLogout={() => {
                   onLogout();

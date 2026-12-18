@@ -3,15 +3,16 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { ClipboardList, ShieldCheck } from "lucide-react";
 import { formatDateTimeDdMmYyyy } from "@/utils/dateFormat";
+import type { UnifiedBookingAuditEntry } from "@/sync/servicePricingSync";
+import { fetchManagerAuditLogsApi } from "@/services/animora/managerApi";
 import {
-  readManagerBookingAuditLogs,
-  SERVICE_PRICING_SYNC_EVENT,
-  type UnifiedBookingAuditEntry,
-} from "@/utils/servicePricingSync";
-import {
-  loadReceptionistAuditLogs,
-  RECEPTIONIST_SYNC_EVENT,
-} from "@/data/receptionistOpsData";
+  formatAuditActionLabel,
+  formatAuditActorName,
+  formatAuditDiffPair,
+  formatAuditEntityLabel,
+  isBookingAuditRow,
+  safeParseAuditJson,
+} from "@/utils/auditLogFormatter";
 
 type AuditFilterCategory =
   | "all"
@@ -19,58 +20,71 @@ type AuditFilterCategory =
   | "emergency_coordination"
   | "counter_ops";
 
-/** Immutable unified Audit Log panel for Bookings, Emergency Coordination, Service Pricing & Counter Ops. */
+/** Immutable unified Audit Log panel for Bookings, Emergency Coordination, Service Pricing & Counter Ops backed 100% by SQL Server. */
 export function BookingsAuditLogPanel() {
-  const [managerLogs, setManagerLogs] = useState<UnifiedBookingAuditEntry[]>([]);
-  const [counterLogs, setCounterLogs] = useState<UnifiedBookingAuditEntry[]>([]);
+  const [sqlLogs, setSqlLogs] = useState<UnifiedBookingAuditEntry[]>([]);
   const [categoryFilter, setCategoryFilter] = useState<AuditFilterCategory>("all");
 
   useEffect(() => {
-    const hydrate = () => {
-      setManagerLogs(readManagerBookingAuditLogs());
-      const recLogs = loadReceptionistAuditLogs().map<UnifiedBookingAuditEntry>(
-        (l) => ({
-          id: l.id,
-          category:
-            l.action === "booking_emergency_sync"
-              ? "emergency_coordination"
-              : "counter_ops",
-          actionLabel: l.actionLabel,
-          actorName: l.actorName,
-          targetCode: l.targetCode || "—",
-          beforeState: l.beforeState || "—",
-          afterState: l.afterState || "—",
-          reason: l.reason,
-          createdAt: l.createdAt,
-        })
-      );
-      setCounterLogs(recLogs);
-    };
-
-    queueMicrotask(hydrate);
-    window.addEventListener(SERVICE_PRICING_SYNC_EVENT, hydrate);
-    window.addEventListener(RECEPTIONIST_SYNC_EVENT, hydrate);
-    window.addEventListener("storage", hydrate);
+    let cancelled = false;
+    void fetchManagerAuditLogsApi({
+      auditGroup: "BOOKING_POS,HR_ADMIN",
+      limit: 120,
+    })
+      .then((rows) => {
+        if (cancelled) return;
+        const mapped: UnifiedBookingAuditEntry[] = rows
+          .filter((row) => isBookingAuditRow(row))
+          .map((row) => {
+            const ent = String(row.entity_name || "").toLowerCase();
+            const act = String(row.action_type || "").toUpperCase();
+            const oldObj = safeParseAuditJson(row.old_values);
+            const newObj = safeParseAuditJson(row.new_values);
+            const category: UnifiedBookingAuditEntry["category"] =
+              ent.includes("service") || act.includes("PRICE")
+                ? "service_price"
+                : act.includes("EMERGENCY") || act.includes("REASSIGNMENT") || act.includes("LEAVE")
+                  ? "emergency_coordination"
+                  : "counter_ops";
+            const { before, after } = formatAuditDiffPair(
+              row.old_values,
+              row.new_values,
+              {
+                entityName: row.entity_name,
+                entityId: row.entity_id,
+                actionType: row.action_type,
+              }
+            );
+            return {
+              id: `sql-bk-audit-${row.audit_log_id}`,
+              category,
+              actionLabel: formatAuditActionLabel(row.action_type, oldObj, newObj),
+              actorName: formatAuditActorName(row.actor_name, row.actor_role),
+              targetCode: formatAuditEntityLabel(
+                row.entity_name,
+                row.entity_id,
+                oldObj,
+                newObj
+              ),
+              beforeState: before,
+              afterState: after,
+              reason: row.reason || undefined,
+              createdAt: row.created_at,
+            };
+          });
+        setSqlLogs(mapped);
+      })
+      .catch(() => {});
     return () => {
-      window.removeEventListener(SERVICE_PRICING_SYNC_EVENT, hydrate);
-      window.removeEventListener(RECEPTIONIST_SYNC_EVENT, hydrate);
-      window.removeEventListener("storage", hydrate);
+      cancelled = true;
     };
   }, []);
 
   const mergedLogs = useMemo(() => {
-    const seen = new Set<string>();
-    const all = [...managerLogs, ...counterLogs].filter((item) => {
-      const dedupeKey = `${item.targetCode}|${item.actionLabel}|${item.createdAt.slice(0, 16)}`;
-      if (seen.has(item.id) || seen.has(dedupeKey)) return false;
-      seen.add(item.id);
-      seen.add(dedupeKey);
-      return true;
-    });
-    all.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const all = [...sqlLogs].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     if (categoryFilter === "all") return all;
     return all.filter((item) => item.category === categoryFilter);
-  }, [categoryFilter, counterLogs, managerLogs]);
+  }, [categoryFilter, sqlLogs]);
 
   const badgeStyle = (cat: UnifiedBookingAuditEntry["category"]) => {
     switch (cat) {
@@ -166,19 +180,19 @@ export function BookingsAuditLogPanel() {
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[11px] pt-1">
-                  <div className="p-2 rounded-xl bg-white/80 dark:bg-card/60 border border-zinc-200/60 dark:border-border/60">
+                  <div className="p-2.5 rounded-xl bg-white/80 dark:bg-card/60 border border-zinc-200/60 dark:border-border/60 min-w-0">
                     <span className="text-[10px] font-bold text-zinc-400 block">
                       TRƯỚC KHI THAY ĐỔI
                     </span>
-                    <span className="text-zinc-600 dark:text-muted-foreground">
+                    <span className="text-zinc-600 dark:text-muted-foreground break-words">
                       {log.beforeState}
                     </span>
                   </div>
-                  <div className="p-2 rounded-xl bg-white/80 dark:bg-card/60 border border-zinc-200/60 dark:border-border/60">
+                  <div className="p-2.5 rounded-xl bg-white/80 dark:bg-card/60 border border-zinc-200/60 dark:border-border/60 min-w-0">
                     <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 block">
                       SAU KHI THAY ĐỔI
                     </span>
-                    <span className="font-semibold text-zinc-800 dark:text-foreground">
+                    <span className="font-semibold text-zinc-800 dark:text-foreground break-words">
                       {log.afterState}
                     </span>
                   </div>

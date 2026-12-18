@@ -10,6 +10,7 @@ import {
   ExpertServiceDef,
 } from "@/types/expert.type";
 import { StatusBadge } from "@/components/expert/StatusBadge";
+import { getAppointmentStartReadiness } from "@/policies/expertPolicy";
 import { ROUTES } from "@/constants/config.constant";
 
 interface AppointmentTimelineProps {
@@ -57,6 +58,7 @@ export function AppointmentTimeline({
             const owner = owners.find((o) => o.id === appt.ownerId);
             const service = services.find((s) => s.id === appt.serviceId);
             const isCurrent = appt.status === "in_progress";
+            const readiness = getAppointmentStartReadiness(appt);
 
             return (
               <div
@@ -72,7 +74,15 @@ export function AppointmentTimeline({
                     <span className="font-extrabold text-xs text-[#6B1F2E] dark:text-[#FF7F6B]">
                       {appt.startAt.split("T")[1]?.slice(0, 5)}
                     </span>
-                    <StatusBadge status={appt.status} size="sm" />
+                    {appt.status === "upcoming" ? (
+                      appt.checkedInAt ? (
+                        <StatusBadge status="upcoming" label="Đã check-in quầy" size="sm" />
+                      ) : (
+                        <StatusBadge status="pending" label="Đang chờ check-in" size="sm" />
+                      )
+                    ) : (
+                      <StatusBadge status={appt.status} size="sm" />
+                    )}
                   </div>
 
                   {/* Pet & Owner Info */}
@@ -93,21 +103,43 @@ export function AppointmentTimeline({
                   </div>
 
                   <div className="text-[11px] text-zinc-600 dark:text-muted-foreground font-medium truncate pt-1 border-t border-zinc-100 dark:border-border">
-                    {service?.name.vi}
+                    {(appt.mergedAppointmentItemIds?.length ?? 0) > 1
+                      ? appt.serviceName || service?.name.vi
+                      : service?.name.vi || appt.serviceName}
                   </div>
                 </div>
 
                 {/* Actions for this slot */}
                 <div className="flex items-center gap-2 pt-2">
                   {appt.status === "upcoming" ? (
-                    <button
-                      type="button"
-                      onClick={() => onStart(appt.id)}
-                      className="flex-1 py-1.5 rounded-xl text-xs font-bold bg-[#6B1F2E] text-white hover:bg-[#521723] transition-colors cursor-pointer flex items-center justify-center gap-1"
-                    >
-                      <Sparkles className="w-3.5 h-3.5 text-[#FF7F6B]" />
-                      <span>Bắt đầu ca</span>
-                    </button>
+                    !readiness.ready && readiness.reason === "waiting_checkin" ? (
+                      <button
+                        type="button"
+                        onClick={() => onViewDetail(appt)}
+                        title="Đang chờ Lễ tân check-in tại quầy — bấm để xem chi tiết"
+                        className="flex-1 py-1.5 rounded-xl text-xs font-bold bg-amber-100 text-amber-800 border border-amber-200 hover:bg-amber-200/80 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-900/50 transition-colors cursor-pointer"
+                      >
+                        Chờ check-in
+                      </button>
+                    ) : !readiness.ready && readiness.reason === "waiting_previous_item" ? (
+                      <button
+                        type="button"
+                        onClick={() => onViewDetail(appt)}
+                        title={`Chờ hoàn tất dịch vụ #${readiness.pendingPrev.sequenceOrder}: ${readiness.pendingPrev.serviceName}`}
+                        className="flex-1 py-1.5 rounded-xl text-xs font-bold bg-amber-100 text-amber-800 border border-amber-200 hover:bg-amber-200/80 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-900/50 transition-colors cursor-pointer"
+                      >
+                        Chờ DV #{readiness.pendingPrev.sequenceOrder}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => onStart(appt.id)}
+                        className="flex-1 py-1.5 rounded-xl text-xs font-bold bg-[#6B1F2E] text-white hover:bg-[#521723] transition-colors cursor-pointer flex items-center justify-center gap-1"
+                      >
+                        <Sparkles className="w-3.5 h-3.5 text-[#FF7F6B]" />
+                        <span>Bắt đầu ca</span>
+                      </button>
+                    )
                   ) : (
                     <button
                       type="button"

@@ -1,8 +1,10 @@
 "use client";
 
-import React from "react";
+import React, { useSyncExternalStore } from "react";
 import { Moon, Sun } from "lucide-react";
 import { useTheme } from "@/contexts/ThemeContext";
+import { useLanguage } from "@/contexts/LanguageContext";
+import type { Language } from "@/types";
 import {
   Tooltip,
   TooltipContent,
@@ -12,23 +14,29 @@ import {
 interface ThemeToggleProps {
   darkMode?: boolean;
   onToggleDarkMode?: () => void;
+  lang?: Language;
   className?: string;
 }
+
+const emptySubscribe = () => () => {};
 
 export default function ThemeToggle({
   darkMode: propDarkMode,
   onToggleDarkMode: propOnToggle,
+  lang: propLang,
   className = "",
 }: ThemeToggleProps) {
   const { darkMode: contextDarkMode, toggleDarkMode } = useTheme();
-  const [mounted, setMounted] = React.useState(false);
-
-  React.useEffect(() => {
-    setMounted(true);
-  }, []);
+  const { lang: contextLang } = useLanguage();
+  const mounted = useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false
+  );
 
   const isDark = propDarkMode !== undefined ? propDarkMode : contextDarkMode;
   const effectiveDark = mounted ? isDark : false;
+  const activeLang = propLang ?? contextLang;
 
   const handleToggle = () => {
     if (propOnToggle) {
@@ -38,9 +46,14 @@ export default function ThemeToggle({
     toggleDarkMode();
   };
 
-  const label = effectiveDark
-    ? "Chuyển sang giao diện Sáng"
-    : "Chuyển sang giao diện Tối";
+  const label =
+    activeLang === "en"
+      ? effectiveDark
+        ? "Switch to Light mode"
+        : "Switch to Dark mode"
+      : effectiveDark
+        ? "Chuyển sang giao diện Sáng"
+        : "Chuyển sang giao diện Tối";
 
   return (
     <Tooltip>

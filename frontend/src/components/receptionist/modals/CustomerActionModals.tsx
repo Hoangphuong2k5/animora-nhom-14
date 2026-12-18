@@ -11,6 +11,13 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
   ALLOWED_V14_SPECIES,
   type AllowedV14Species,
   getPetWeightBounds,
@@ -61,12 +68,13 @@ export function CustomerActionModals(props: CustomerActionModalsProps) {
 
   return (
     <>
-      <Dialog
-        open={Boolean(props.petModalCustomer)}
-        onOpenChange={(open) => {
-          if (!open) props.onClosePetModal();
-        }}
-      >
+      {props.petModalCustomer && (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open) props.onClosePetModal();
+          }}
+        >
         <DialogContent className="sm:max-w-md rounded-2xl">
           <DialogHeader>
             <DialogTitle className="text-base font-bold flex items-center gap-2">
@@ -98,10 +106,15 @@ export function CustomerActionModals(props: CustomerActionModalsProps) {
                 </div>
                 <div>
                   <label className="font-bold block mb-1">Loài (4 loài v1.4 *):</label>
-                  <select
+                  <Select
                     value={props.petSpecies}
-                    onChange={(e) => {
-                      const nextSp = e.target.value as AllowedV14Species;
+                    items={ALLOWED_V14_SPECIES.map((sp) => ({
+                      value: sp,
+                      label: sp,
+                    }))}
+                    onValueChange={(val) => {
+                      if (!val) return;
+                      const nextSp = val as AllowedV14Species;
                       props.onChangePetSpecies(nextSp);
                       const check = validatePetWeightForSpecies(
                         nextSp,
@@ -113,14 +126,22 @@ export function CustomerActionModals(props: CustomerActionModalsProps) {
                         );
                       }
                     }}
-                    className="w-full h-9 px-3 rounded-xl border bg-white dark:bg-muted font-bold"
                   >
-                    {ALLOWED_V14_SPECIES.map((sp) => (
-                      <option key={sp} value={sp}>
-                        {sp}
-                      </option>
-                    ))}
-                  </select>
+                    <SelectTrigger className="w-full h-9! px-3 rounded-xl border-zinc-200 dark:border-border bg-white dark:bg-muted text-xs font-bold text-zinc-900 dark:text-foreground cursor-pointer">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent className="z-70 rounded-xl">
+                      {ALLOWED_V14_SPECIES.map((sp) => (
+                        <SelectItem
+                          key={sp}
+                          value={sp}
+                          className="text-xs font-medium"
+                        >
+                          {sp}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </div>
               </div>
 
@@ -136,16 +157,28 @@ export function CustomerActionModals(props: CustomerActionModalsProps) {
                 </div>
                 <div>
                   <label className="font-bold block mb-1">Giới tính:</label>
-                  <select
+                  <Select
                     value={props.petGender}
-                    onChange={(e) =>
-                      props.onChangePetGender(e.target.value as "Đực" | "Cái")
-                    }
-                    className="w-full h-9 px-3 rounded-xl border bg-white dark:bg-muted"
+                    items={[
+                      { value: "Đực", label: "Đực" },
+                      { value: "Cái", label: "Cái" },
+                    ]}
+                    onValueChange={(val) => {
+                      if (val) props.onChangePetGender(val as "Đực" | "Cái");
+                    }}
                   >
-                    <option value="Đực">Đực</option>
-                    <option value="Cái">Cái</option>
-                  </select>
+                    <SelectTrigger className="w-full h-9! px-3 rounded-xl border-zinc-200 dark:border-border bg-white dark:bg-muted text-xs font-semibold text-zinc-900 dark:text-foreground cursor-pointer">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent className="z-70 rounded-xl">
+                      <SelectItem value="Đực" className="text-xs font-medium">
+                        Đực
+                      </SelectItem>
+                      <SelectItem value="Cái" className="text-xs font-medium">
+                        Cái
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
                 </div>
                 <div>
                   <label className="font-bold block mb-1">
@@ -224,14 +257,16 @@ export function CustomerActionModals(props: CustomerActionModalsProps) {
             </button>
           </DialogFooter>
         </DialogContent>
-      </Dialog>
+        </Dialog>
+      )}
 
-      <Dialog
-        open={Boolean(props.webAccountTarget)}
-        onOpenChange={(open) => {
-          if (!open) props.onCloseWebModal();
-        }}
-      >
+      {props.webAccountTarget && (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open) props.onCloseWebModal();
+          }}
+        >
         <DialogContent className="sm:max-w-md rounded-2xl">
           <DialogHeader>
             <DialogTitle className="text-base font-bold flex items-center gap-2">
@@ -340,7 +375,8 @@ export function CustomerActionModals(props: CustomerActionModalsProps) {
             </button>
           </DialogFooter>
         </DialogContent>
-      </Dialog>
+        </Dialog>
+      )}
     </>
   );
 }

@@ -3,7 +3,7 @@ import type {
   FinanceTxStatus,
   FinanceTxType,
   UnifiedFinanceTransaction,
-} from "@/utils/financePolicy";
+} from "@/policies/financePolicy";
 import { formatDateTimeDdMmYyyy, getTodayLocalIso } from "@/utils/dateFormat";
 
 const TX_TYPE_LABEL_VI: Record<FinanceTxType, string> = {

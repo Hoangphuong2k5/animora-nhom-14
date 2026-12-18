@@ -7,7 +7,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import type { Language, Pet } from '@/types';
-import type { OrderReviewableItemTarget } from '@/utils/productReviewSync';
+import type { OrderReviewableItemTarget } from '@/sync/productReviewSync';
 
 const QUICK_REVIEW_TAGS = [
   { id: 'packaging', vi: 'Đóng gói cẩn thận', en: 'Well packaged' },
@@ -53,7 +53,6 @@ export const ProductReviewDialog = ({
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [selectedPetId, setSelectedPetId] = useState<string>(pets[0]?.id ?? '');
   const [comment, setComment] = useState('');
-  const [error, setError] = useState<string | null>(null);
 
   const activeStars = (hoverStar ?? stars) as 1 | 2 | 3 | 4 | 5;
 
@@ -70,7 +69,6 @@ export const ProductReviewDialog = ({
     setHoverStar(null);
     setSelectedTags([]);
     setComment('');
-    setError(null);
   };
 
   const handleClose = () => {
@@ -81,14 +79,6 @@ export const ProductReviewDialog = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!target) return;
-    if (!comment.trim()) {
-      setError(
-        isVi
-          ? 'Vui lòng nhập vài dòng cảm nhận về sản phẩm.'
-          : 'Please write a short review about this product.'
-      );
-      return;
-    }
 
     const chosenPet = pets.find((p) => p.id === selectedPetId) ?? null;
     const petInfoVi = chosenPet
@@ -311,7 +301,7 @@ export const ProductReviewDialog = ({
                     className="text-xs font-bold"
                     style={{ color: 'var(--text)' }}
                   >
-                    {isVi ? 'Nhận xét chi tiết *' : 'Your review *'}
+                    {isVi ? 'Nhận xét chi tiết (tùy chọn)' : 'Your review (optional)'}
                   </label>
                   <span
                     className="text-[11px] font-semibold tabular-nums"
@@ -326,22 +316,14 @@ export const ProductReviewDialog = ({
                   rows={3}
                   maxLength={500}
                   value={comment}
-                  onChange={(e) => {
-                    setComment(e.target.value.slice(0, 500));
-                    if (error) setError(null);
-                  }}
+                  onChange={(e) => setComment(e.target.value.slice(0, 500))}
                   placeholder={
                     isVi
-                      ? 'Chia sẻ chất lượng sản phẩm, mùi vị hoặc phản ứng của bé cưng...'
-                      : 'Share product quality, scent, or how your pet reacted...'
+                      ? 'Chia sẻ chất lượng sản phẩm, mùi vị hoặc phản ứng của bé cưng (không bắt buộc)...'
+                      : 'Share product quality, scent, or how your pet reacted (optional)...'
                   }
                   className="form-input w-full text-sm resize-none"
                 />
-                {error && (
-                  <p role="alert" className="text-xs font-bold text-rose-600">
-                    {error}
-                  </p>
-                )}
               </div>
 
               {/* Immutability notice */}

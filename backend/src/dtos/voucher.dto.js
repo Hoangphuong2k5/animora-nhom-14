@@ -52,7 +52,12 @@ function toVoucherDTO(voucher, now = new Date()) {
         : null;
   const usedCount = Number(voucher.used_count ?? voucher.UsedCount ?? 0);
   const isActive = voucher.is_active !== undefined ? Boolean(voucher.is_active) : Boolean(voucher.IsActive);
-  const scope = (voucher.voucher_scope ?? voucher.voucherScope ?? 'ALL').toLowerCase();
+  const rawScopeUpper = String(
+    voucher.voucher_scope ?? voucher.VoucherScope ?? voucher.voucherScope ?? voucher.applicableScope ?? 'SHOP'
+  )
+    .trim()
+    .toUpperCase();
+  const scope = rawScopeUpper.toLowerCase();
 
   return {
     id,
@@ -65,8 +70,8 @@ function toVoucherDTO(voucher, now = new Date()) {
     voucher_name: name,
     voucherName: name,
     scope,
-    voucher_scope: voucher.voucher_scope ?? 'ALL',
-    voucherScope: voucher.voucher_scope ?? 'ALL',
+    voucher_scope: rawScopeUpper,
+    voucherScope: rawScopeUpper,
     discountType,
     discount_type: discountType,
     discountValue,
@@ -88,6 +93,11 @@ function toVoucherDTO(voucher, now = new Date()) {
     isActive,
     is_active: isActive,
     is_emergency_comp: Boolean(voucher.is_emergency_comp),
+    isEmergencyComp: Boolean(voucher.is_emergency_comp),
+    target_customer_phone: voucher.target_customer_phone || null,
+    targetCustomerPhone: voucher.target_customer_phone || null,
+    source_booking_code: voucher.source_booking_code || null,
+    sourceBookingCode: voucher.source_booking_code || null,
     effectiveStatus: computeEffectiveVoucherStatus(voucher, now),
     applicableScope: scope,
     created_at: voucher.created_at ?? voucher.CreatedAt,
@@ -103,6 +113,7 @@ function toVoucherUsageDTO(history) {
     voucherId: Number(history.voucher_id ?? history.VoucherID),
     customerId: Number(history.customer_id ?? history.CustomerID),
     voucher_status: history.voucher_status ?? history.UsageStatus,
+    usageStatus: history.UsageStatus ?? history.voucher_status,
     saved_at: history.saved_at ?? history.UsedAt,
   };
 }

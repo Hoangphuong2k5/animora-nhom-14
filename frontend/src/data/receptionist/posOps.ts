@@ -1,5 +1,4 @@
 import type { ExtendedBooking } from "@/components/shared/operations/bookings/bookingsTypesAndData";
-import { INITIAL_CUSTOMERS } from "@/components/admin/customers/customersData";
 import type { DoctorDirectoryItem } from "@/data/doctorsDirectory";
 import type { ServiceEntity } from "@/data/servicesData";
 import {
@@ -7,31 +6,20 @@ import {
   estimateServicePrice,
   generateServiceBookingCode,
   mapPetSpeciesToBookingPetType,
+  type TimeSlotAvailability,
 } from "@/data/serviceBookingData";
 import {
   assignAvailableStaff,
+  type BlockedShiftWindow,
+  type LiveStaffPoolMember,
   PREFERRED_STAFF_SURCHARGE_RATE,
-} from "@/utils/bookingPolicy";
-import { safeGetStorage } from "@/utils/cartLogic";
-import {
-  readExpertStoreByKey,
-  resolveExpertStoreKey,
-} from "@/utils/clinicalSync";
-import { buildUnifiedCustomerDirectory } from "@/utils/customerPolicy";
-import { collectScopedCustomerPetsFromStorage } from "@/utils/petDirectoryPolicy";
+} from "@/policies/bookingPolicy";
 import type {
   BookingServiceLineItem,
   BookingWeightRangeId,
-  UserAccount,
 } from "@/types";
 import { normalizeVietnamPhone } from "./customerPetOps";
 import {
-  getPetWeightBounds,
-  validatePetWeightForSpecies,
-} from "./petWeightConstraints";
-import { loadWalkInCustomers, loadWalkInPets } from "./storage";
-import {
-  type AllowedV14Species,
   createAuditLogEntry,
   type ReceptionistAuditLogEntry,
   type ServiceInvoiceRecord,
@@ -51,135 +39,82 @@ function normalizeStaffName(name?: string): string {
   return (name || "").trim().toLowerCase().replace(/\s+/g, " ");
 }
 
-function doesBookingBelongToStaff(
-  booking: ExtendedBooking,
-  staff: DoctorDirectoryItem
+type LiveDoctorCandidate = DoctorDirectoryItem & {
+  userId?: number;
+  staffId?: number;
+};
+
+function buildLiveStaffPool(
+  doctors: DoctorDirectoryItem[]
+): LiveStaffPoolMember[] | undefined {
+  const livePool: LiveStaffPoolMember[] = [];
+  for (const d of doctors) {
+    const liveDoc = d as LiveDoctorCandidate;
+    const uid = Number(liveDoc.userId ?? 0);
+    if (uid > 0) {
+      livePool.push({
+        userId: uid,
+        staffId: Number(liveDoc.staffId ?? 0) || undefined,
+        name: d.name,
+        role: d.staffRole === "vet" || d.expertType === "vet" ? "vet" : "care",
+      });
+    }
+  }
+  return livePool.length > 0 ? livePool : undefined;
+}
+
+function matchesDoctorCandidate(
+  doctor: DoctorDirectoryItem,
+  candidate: { expertId?: string; staffProfileId?: string; name?: string }
 ): boolean {
-  if (booking.doctorId && booking.doctorId === staff.id) return true;
-  const targetName = normalizeStaffName(staff.name);
-  if (!targetName) return false;
+  const liveDoc = doctor as LiveDoctorCandidate;
+  const uidStr = liveDoc.userId ? String(liveDoc.userId) : "";
+  const sidStr = liveDoc.staffId ? String(liveDoc.staffId) : "";
   return (
-    normalizeStaffName(booking.doctorName) === targetName ||
-    normalizeStaffName(booking.staffName) === targetName
+    (Boolean(candidate.expertId) &&
+      (doctor.id === candidate.expertId ||
+        uidStr === candidate.expertId ||
+        sidStr === candidate.expertId)) ||
+    (Boolean(candidate.staffProfileId) &&
+      (doctor.id === candidate.staffProfileId ||
+        uidStr === candidate.staffProfileId ||
+        sidStr === candidate.staffProfileId)) ||
+    (Boolean(candidate.name) &&
+      normalizeStaffName(doctor.name) === normalizeStaffName(candidate.name))
+  );
+}
+
+function doesStaffMatchLeaveSet(
+  staff: DoctorDirectoryItem,
+  leaveBlockedSet: Set<string>
+): boolean {
+  const liveDoc = staff as LiveDoctorCandidate;
+  return (
+    leaveBlockedSet.has(staff.id) ||
+    (Boolean(liveDoc.userId) && leaveBlockedSet.has(String(liveDoc.userId))) ||
+    (Boolean(liveDoc.staffId) && leaveBlockedSet.has(String(liveDoc.staffId)))
   );
 }
 
 /**
- * Kiểm tra BS/NVCS có đơn nghỉ phép thường hoặc nghỉ đột xuất đã được duyệt trong ngày `dateIso` không.
- * Dùng chung cho POS Đặt lịch, Dời 30 phút và Hoàn tác Không đến.
+ * Kiểm tra BS/NVCS có thuộc danh sách nhân sự đang nghỉ (APPROVED/PENDING)
+ * lấy live từ SQL Server `/bookings/availability` trong ngày đó không.
  */
 export function isExpertOnApprovedLeave(
   staffId: string | undefined,
-  dateIso: string
+  _dateIso: string,
+  leaveBlockedStaffIds?: Array<string | number>
 ): boolean {
-  if (!staffId || !dateIso || typeof window === "undefined") return false;
-  try {
-    const { expertId, storageKey } = resolveExpertStoreKey(staffId);
-    const store = readExpertStoreByKey(expertId, storageKey);
-    return store.shiftRequests.some(
-      (r) =>
-        r.kind === "leave" &&
-        r.date === dateIso &&
-        r.status === "approved"
-    );
-  } catch {
+  if (!staffId || !leaveBlockedStaffIds || leaveBlockedStaffIds.length === 0) {
     return false;
   }
-}
-
-/**
- * Lọc nhân sự thực sự RẢNH tại khung giờ [startTime, startTime + durationMinutes] trong ngày,
- * đồng bộ 100% với `assignAvailableStaff()` (chặn nghỉ phép `approved`, hold `pending`, `Khóa slot tạm` & lịch hẹn trùng),
- * sắp xếp theo ít ca nhất trong ngày -> hòa theo mã nhân sự (v1.5 BR-BKG-04).
- */
-export function getAvailableStaffForPosSlot(params: {
-  eligibleStaff: DoctorDirectoryItem[];
-  bookings: ExtendedBooking[];
-  date: string;
-  startTime: string;
-  durationMinutes: number;
-  category?: "vet" | "spa";
-}): DoctorDirectoryItem[] {
-  const { eligibleStaff, bookings, date, startTime, durationMinutes, category } =
-    params;
-  if (!startTime) {
-    return eligibleStaff.filter((s) => !isExpertOnApprovedLeave(s.id, date));
-  }
-
-  const safeCategory: "vet" | "spa" =
-    category ||
-    (eligibleStaff[0]?.expertType === "vet" ? "vet" : "spa");
-  const cleanStart = startTime.split(" - ")[0].trim().slice(0, 5);
-  const endTime = calculateServiceEndTime(
-    cleanStart,
-    Math.max(15, durationMinutes || 45)
-  );
-
-  const alloc = assignAvailableStaff({
-    category: safeCategory,
-    dateIso: date,
-    startTime: cleanStart,
-    endTime,
-    allBookings: bookings,
-  });
-
-  if (alloc.availablePool.length > 0) {
-    const matched: DoctorDirectoryItem[] = [];
-    for (const candidate of alloc.availablePool) {
-      const found = eligibleStaff.find(
-        (s) =>
-          s.id === candidate.expertId ||
-          s.id === candidate.staffProfileId ||
-          normalizeStaffName(s.name) === normalizeStaffName(candidate.name)
-      );
-      if (found) matched.push(found);
-    }
-    if (matched.length > 0) return matched;
-  }
-
-  // Fallback nếu ngày/giờ không hợp lệ từ assignAvailableStaff (vd: tràn trưa / CN / hết người)
-  if (!alloc.ok) return [];
-
-  const slotStart = parseTimeToMinutes(startTime);
-  const slotDuration = Math.max(15, durationMinutes || 45);
-  const slotEnd = slotStart !== null ? slotStart + slotDuration : null;
-  const activeBookingsOnDate = bookings.filter(
-    (b) =>
-      b.date === date &&
-      b.status !== "Đã hủy" &&
-      b.status !== "Không đến"
-  );
-
-  const available = eligibleStaff.filter((staff) => {
-    if (isExpertOnApprovedLeave(staff.id, date)) return false;
-    if (slotStart === null || slotEnd === null) return true;
-    const hasOverlap = activeBookingsOnDate.some((b) => {
-      if (!doesBookingBelongToStaff(b, staff)) return false;
-      const bStart = parseTimeToMinutes(b.startTime || b.timeSlot);
-      if (bStart === null) return false;
-      const rawEnd = b.endTime || b.timeSlot?.split(" - ")[1];
-      const parsedEnd = parseTimeToMinutes(rawEnd);
-      const bEnd =
-        parsedEnd !== null && parsedEnd > bStart
-          ? parsedEnd
-          : bStart + (b.durationMinutes || 60);
-      return bStart < slotEnd && bEnd > slotStart;
-    });
-    return !hasOverlap;
-  });
-
-  const countOnDate = (staff: DoctorDirectoryItem) =>
-    activeBookingsOnDate.filter((b) => doesBookingBelongToStaff(b, staff)).length;
-
-  return [...available].sort((a, b) => {
-    const diff = countOnDate(a) - countOnDate(b);
-    if (diff !== 0) return diff;
-    return a.id.localeCompare(b.id);
-  });
+  const cleanId = String(staffId);
+  return leaveBlockedStaffIds.some((id) => String(id) === cleanId);
 }
 
 export type CounterPosPaymentOption =
   | "postpaid_cash"
+  | "postpaid_bank"
   | "prepaid_cash"
   | "prepaid_bank";
 
@@ -229,7 +164,10 @@ export function buildPosSequentialSchedulePreview(params: {
   firstStartTime: string;
   weightRange: BookingWeightRangeId;
   petType: string;
+  weightKg?: number;
   preferredStaffByServiceId: Record<string, string>;
+  leaveBlockedStaffIds?: Array<string | number>;
+  blockedShifts?: BlockedShiftWindow[];
 }): {
   ok: boolean;
   lines: PosSequentialServiceLinePreview[];
@@ -246,7 +184,10 @@ export function buildPosSequentialSchedulePreview(params: {
     firstStartTime,
     weightRange,
     petType,
+    weightKg,
     preferredStaffByServiceId,
+    leaveBlockedStaffIds = [],
+    blockedShifts = [],
   } = params;
 
   if (selectedServices.length === 0) {
@@ -265,6 +206,8 @@ export function buildPosSequentialSchedulePreview(params: {
     : null;
   let cursorMin = parsedStart ?? WORK_START_MIN;
 
+  const liveStaffPool = buildLiveStaffPool(allDoctors);
+
   const lines: PosSequentialServiceLinePreview[] = [];
   let totalBasePrice = 0;
   let totalPreferredSurcharge = 0;
@@ -277,7 +220,7 @@ export function buildPosSequentialSchedulePreview(params: {
     const endMin = startMin + durationMinutes;
     const startTime = parsedStart !== null ? formatMinutesHhMm(startMin) : "";
     const endTime = parsedStart !== null ? formatMinutesHhMm(endMin) : "";
-    const basePrice = estimateServicePrice(srv, weightRange, petType);
+    const basePrice = estimateServicePrice(srv, weightRange, petType, weightKg);
 
     const eligibleForCategory = allDoctors.filter((d) =>
       d.serviceCategories.includes(category)
@@ -290,13 +233,22 @@ export function buildPosSequentialSchedulePreview(params: {
     let autoAssignedStaff: DoctorDirectoryItem | null = null;
     let assignedStaff: DoctorDirectoryItem | null = null;
 
+    const leaveBlockedSet = new Set(leaveBlockedStaffIds.map(String));
+
     if (parsedStart === null) {
       availableStaffPool = eligibleForCategory.filter(
-        (s) => !isExpertOnApprovedLeave(s.id, dateIso)
+        (s) => !doesStaffMatchLeaveSet(s, leaveBlockedSet)
       );
       autoAssignedStaff = availableStaffPool[0] || null;
       assignedStaff = isPreferredStaff
-        ? availableStaffPool.find((s) => s.id === preferredStaffId) || null
+        ? availableStaffPool.find((s) => {
+            const liveDoc = s as LiveDoctorCandidate;
+            return (
+              s.id === preferredStaffId ||
+              (liveDoc.userId && String(liveDoc.userId) === preferredStaffId) ||
+              (liveDoc.staffId && String(liveDoc.staffId) === preferredStaffId)
+            );
+          }) || null
         : autoAssignedStaff;
     } else if (startMin < WORK_START_MIN || startMin >= WORK_END_MIN) {
       lineError = "Giờ bắt đầu phải nằm trong khung 08:00–17:00.";
@@ -312,15 +264,15 @@ export function buildPosSequentialSchedulePreview(params: {
         endTime,
         allBookings: bookings,
         preferredStaffId: isPreferredStaff ? preferredStaffId : undefined,
+        liveStaffPool,
+        leaveBlockedStaffIds,
+        blockedShifts,
       });
 
       const matchedPool: DoctorDirectoryItem[] = [];
       for (const candidate of alloc.availablePool) {
-        const found = eligibleForCategory.find(
-          (s) =>
-            s.id === candidate.expertId ||
-            s.id === candidate.staffProfileId ||
-            normalizeStaffName(s.name) === normalizeStaffName(candidate.name)
+        const found = eligibleForCategory.find((s) =>
+          matchesDoctorCandidate(s, candidate)
         );
         if (found) matchedPool.push(found);
       }
@@ -334,12 +286,8 @@ export function buildPosSequentialSchedulePreview(params: {
           `Không còn ${category === "vet" ? "Bác sĩ" : "NV Chăm sóc"} rảnh cho "${srv.name.vi}" lúc ${startTime}–${endTime}.`;
       } else {
         const resolved =
-          matchedPool.find(
-            (s) =>
-              s.id === alloc.assignedStaff?.expertId ||
-              s.id === alloc.assignedStaff?.staffProfileId ||
-              normalizeStaffName(s.name) ===
-                normalizeStaffName(alloc.assignedStaff?.name)
+          matchedPool.find((s) =>
+            matchesDoctorCandidate(s, alloc.assignedStaff!)
           ) || autoAssignedStaff;
         assignedStaff = resolved;
       }
@@ -394,129 +342,153 @@ export function buildPosSequentialSchedulePreview(params: {
 }
 
 /**
- * Re-export SSOT từ `@/utils/clinicalSync` (không viết lại logic đồng bộ đa dịch vụ).
+ * Đánh giá nhân sự thực sự RẢNH cho từng khung giờ trên POS (`/receptionist/booking`):
+ * - Nếu chưa chọn dịch vụ: tính số BS & NVCS thực sự rảnh trong khung [slot, slot + 30p];
+ *   khóa slot nếu cả BS và NVCS đều = 0.
+ * - Nếu đã chọn 1+ dịch vụ: kiểm tra `buildPosSequentialSchedulePreview()` cho chính khung giờ đó;
+ *   khóa slot khi thiếu đúng chuyên môn BS/NVCS cần thiết, nhân sự đích danh bận,
+ *   hoặc tràn nghỉ trưa 12:00–13:00 / quá 17:00; chỉ hiển thị số lượng rảnh của chuyên môn liên quan.
  */
-export { syncMultiServiceBookingToAllExperts } from "@/utils/clinicalSync";
-
-function parseWeightKgForSpecies(
-  weightLabel: string | undefined,
-  species: AllowedV14Species
-): number {
-  const bounds = getPetWeightBounds(species);
-  if (!weightLabel) return bounds.defaultKg;
-  const match = weightLabel.replace(",", ".").match(/(\d+(\.\d+)?)/);
-  if (!match) return bounds.defaultKg;
-  const kg = parseFloat(match[1]);
-  const check = validatePetWeightForSpecies(species, kg);
-  return check.valid ? Math.round(kg * 100) / 100 : bounds.defaultKg;
-}
-
-/**
- * Hợp nhất danh sách Khách hàng & Thú cưng hoạt động cho màn Đặt lịch tại quầy POS:
- * kết hợp live cả Khách Vãng lai tại quầy lẫn Tài khoản Web (`INITIAL_CUSTOMERS`, `animora_users_v2`,
- * các bucket thú cưng `animora_pet_profiles_u_*` & lịch hẹn), chống trùng theo SĐT 10 số.
- */
-export function loadUnifiedPosDirectory(bookings: ExtendedBooking[]): {
-  customers: WalkInCustomerRecord[];
-  pets: WalkInPetRecord[];
+export function evaluatePosTimeSlotsWithStaff(params: {
+  rawTimeSlots: TimeSlotAvailability[];
+  allDoctors: DoctorDirectoryItem[];
+  bookings: ExtendedBooking[];
+  dateIso: string;
+  selectedServices: ServiceEntity[];
+  weightRange: BookingWeightRangeId;
+  petType: string;
+  weightKg?: number;
+  preferredStaffByServiceId: Record<string, string>;
+  leaveBlockedStaffIds?: Array<string | number>;
+  blockedShifts?: BlockedShiftWindow[];
+}): {
+  timeSlots: TimeSlotAvailability[];
+  freeStaffLabelsBySlot: Record<string, string>;
 } {
-  const walkInCustomers = loadWalkInCustomers();
-  const walkInPets = loadWalkInPets();
-  const webUsers =
-    typeof window !== "undefined"
-      ? safeGetStorage<UserAccount[]>("animora_users_v2", [])
-      : [];
-  const scopedSnapshot = collectScopedCustomerPetsFromStorage();
-
-  const unified = buildUnifiedCustomerDirectory({
-    seedCustomers: INITIAL_CUSTOMERS,
-    walkInCustomers,
-    webUsers: Array.isArray(webUsers) ? webUsers : [],
-    petProfiles: scopedSnapshot.webProfiles,
-    walkInPets,
+  const {
+    rawTimeSlots,
+    allDoctors,
     bookings,
-    shopOrders: [],
-  });
+    dateIso,
+    selectedServices,
+    weightRange,
+    petType,
+    weightKg,
+    preferredStaffByServiceId,
+    leaveBlockedStaffIds = [],
+    blockedShifts = [],
+  } = params;
 
-  const walkInCustomerPhones = new Set(
-    walkInCustomers.map((c) => normalizeVietnamPhone(c.phone))
-  );
-  const walkInPetById = new Map(walkInPets.map((p) => [p.id, p]));
-  const walkInPetByKey = new Map(
-    walkInPets.map((p) => [
-      `${normalizeVietnamPhone(p.ownerPhone)}::${p.name.trim().toLowerCase()}::${p.species}`,
-      p,
-    ])
-  );
+  const freeStaffLabelsBySlot: Record<string, string> = {};
+  const liveStaffPool = buildLiveStaffPool(allDoctors);
 
-  // Sắp xếp ưu tiên khách mới/vãng lai quầy ở đầu danh sách chọn nhanh nhưng vẫn đầy đủ toàn bộ khách Web
-  const sortedUnified = [...unified].sort((a, b) => {
-    const aInWalkIn = walkInCustomerPhones.has(a.phone) ? 0 : 1;
-    const bInWalkIn = walkInCustomerPhones.has(b.phone) ? 0 : 1;
-    if (aInWalkIn !== bInWalkIn) return aInWalkIn - bInWalkIn;
-    return b.registeredDate.localeCompare(a.registeredDate);
-  });
-
-  const customers: WalkInCustomerRecord[] = [];
-  const pets: WalkInPetRecord[] = [];
-
-  for (const u of sortedUnified) {
-    const existingWalkIn = walkInCustomers.find(
-      (c) => normalizeVietnamPhone(c.phone) === u.phone
-    );
-    const customerRecord: WalkInCustomerRecord = {
-      id: existingWalkIn?.id || u.id,
-      fullName: u.fullName,
-      phone: u.phone,
-      email: u.email || existingWalkIn?.email || undefined,
-      isWalkInGuest: u.accountType === "walk_in",
-      hasWebAccount: u.hasWebAccount,
-      webAccountMethod: u.webAccountMethod || existingWalkIn?.webAccountMethod,
-      webAccountActivatedAt:
-        u.webAccountActivatedAt || existingWalkIn?.webAccountActivatedAt,
-      createdBy: u.createdBy || existingWalkIn?.createdBy || "Hệ thống",
-      createdAt:
-        existingWalkIn?.createdAt ||
-        (u.registeredDate ? `${u.registeredDate}T08:00:00.000Z` : new Date().toISOString()),
-    };
-    customers.push(customerRecord);
-
-    for (const p of u.activePets) {
-      const matchedWalkInPet =
-        walkInPetById.get(p.id) ||
-        walkInPetByKey.get(`${u.phone}::${p.name.trim().toLowerCase()}::${p.species}`);
-      if (matchedWalkInPet) {
-        pets.push({
-          ...matchedWalkInPet,
-          customerId: customerRecord.id,
-          ownerName: customerRecord.fullName,
-          ownerPhone: customerRecord.phone,
-        });
-      } else {
-        pets.push({
-          id: p.id,
-          customerId: customerRecord.id,
-          ownerName: customerRecord.fullName,
-          ownerPhone: customerRecord.phone,
-          name: p.name,
-          species: p.species,
-          breed: p.breed || "Lai",
-          gender: p.gender === "Cái" ? "Cái" : "Đực",
-          age: p.age || "Chưa rõ",
-          weightKg: parseWeightKgForSpecies(p.weightLabel, p.species),
-          allergies: p.allergies || "Chưa ghi nhận",
-          declarationSource:
-            p.weightSource === "vet_locked" ? "vet_locked" : "customer_declared",
-          lockedByVet: p.weightSource === "vet_locked",
-          isHidden: false,
-          createdBy: u.hasWebAccount ? "Tài khoản Web" : customerRecord.createdBy,
-          createdAt: customerRecord.createdAt,
-        });
-      }
+  const timeSlots = rawTimeSlots.map((slot) => {
+    if (slot.disabled || slot.time === "12:00") {
+      return slot;
     }
-  }
 
-  return { customers, pets };
+    const hr = parseInt(slot.time.split(":")[0], 10);
+    if (Number.isNaN(hr) || hr < 8 || hr >= 17) {
+      return slot;
+    }
+
+    if (selectedServices.length === 0) {
+      const probeEnd = calculateServiceEndTime(slot.time, 30);
+      const freeVet = assignAvailableStaff({
+        category: "vet",
+        dateIso,
+        startTime: slot.time,
+        endTime: probeEnd,
+        allBookings: bookings,
+        liveStaffPool,
+        leaveBlockedStaffIds,
+        blockedShifts,
+      }).availablePool.length;
+      const freeCare = assignAvailableStaff({
+        category: "spa",
+        dateIso,
+        startTime: slot.time,
+        endTime: probeEnd,
+        allBookings: bookings,
+        liveStaffPool,
+        leaveBlockedStaffIds,
+        blockedShifts,
+      }).availablePool.length;
+
+      if (freeVet === 0 && freeCare === 0) {
+        return {
+          ...slot,
+          isFull: true,
+          disabled: true,
+          reasonVi: "Hết nhân sự",
+          reasonEn: "No staff available",
+        };
+      }
+      freeStaffLabelsBySlot[slot.time] = `${freeVet} BS • ${freeCare} NVCS`;
+      return slot;
+    }
+
+    const seq = buildPosSequentialSchedulePreview({
+      selectedServices,
+      allDoctors,
+      bookings,
+      dateIso,
+      firstStartTime: slot.time,
+      weightRange,
+      petType,
+      weightKg,
+      preferredStaffByServiceId,
+      leaveBlockedStaffIds,
+      blockedShifts,
+    });
+
+    if (!seq.ok) {
+      let reasonVi = "Hết nhân sự";
+      if (seq.firstError?.includes("Nghỉ trưa")) {
+        reasonVi = "Tràn nghỉ trưa";
+      } else if (seq.firstError?.includes("17:00")) {
+        reasonVi = "Quá giờ 17:00";
+      } else {
+        const failedLine = seq.lines.find((l) => Boolean(l.error));
+        if (failedLine && failedLine.availableStaffPool.length === 0) {
+          reasonVi =
+            failedLine.category === "vet" ? "Hết BS rảnh" : "Hết NVCS rảnh";
+        } else if (failedLine?.preferredStaffId) {
+          reasonVi = "Nhân sự bận";
+        }
+      }
+      return {
+        ...slot,
+        isFull: true,
+        disabled: true,
+        reasonVi,
+        reasonEn: "No staff available",
+      };
+    }
+
+    const vetLines = seq.lines.filter((l) => l.category === "vet");
+    const careLines = seq.lines.filter((l) => l.category === "spa");
+    const minFreeVet =
+      vetLines.length > 0
+        ? Math.min(...vetLines.map((l) => l.availableStaffPool.length))
+        : 0;
+    const minFreeCare =
+      careLines.length > 0
+        ? Math.min(...careLines.map((l) => l.availableStaffPool.length))
+        : 0;
+
+    if (vetLines.length > 0 && careLines.length === 0) {
+      freeStaffLabelsBySlot[slot.time] = `${minFreeVet} BS rảnh`;
+    } else if (careLines.length > 0 && vetLines.length === 0) {
+      freeStaffLabelsBySlot[slot.time] = `${minFreeCare} NVCS rảnh`;
+    } else {
+      freeStaffLabelsBySlot[slot.time] = `${minFreeVet} BS • ${minFreeCare} NVCS`;
+    }
+
+    return slot;
+  });
+
+  return { timeSlots, freeStaffLabelsBySlot };
 }
 
 /**
@@ -561,12 +533,13 @@ export function findPetScheduleConflict(params: {
     }
 
     const matchesSamePet =
-      (Boolean(petId) && Boolean(b.petId) && b.petId === petId) ||
-      (Boolean(normPetName) &&
-        (b.petName || "").trim().toLowerCase() === normPetName &&
-        (!normPhone ||
-          !b.phone ||
-          normalizeVietnamPhone(b.phone) === normPhone));
+      Boolean(petId) && Boolean(b.petId)
+        ? b.petId === petId
+        : Boolean(normPetName) &&
+          (b.petName || "").trim().toLowerCase() === normPetName &&
+          (!normPhone ||
+            !b.phone ||
+            normalizeVietnamPhone(b.phone) === normPhone);
 
     if (!matchesSamePet) continue;
 
@@ -650,7 +623,7 @@ export function buildCounterPosBookingAndInvoice(params: {
   const primarySrv = selectedServices[0];
   const safeDuration = totalDurationMinutes || 45;
   const endTime = calculateServiceEndTime(startTime, safeDuration);
-  const isPrepaid = paymentOption !== "postpaid_cash";
+  const isPrepaid = paymentOption.startsWith("prepaid_");
 
   const ymd = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(
     2,
@@ -708,7 +681,7 @@ export function buildCounterPosBookingAndInvoice(params: {
     paymentTiming: isPrepaid ? "prepaid" : "postpaid",
     paymentState: isPrepaid ? "paid" : "unpaid",
     paymentStatus: isPrepaid ? "paid" : "unpaid",
-    paymentMethod: paymentOption === "prepaid_bank" ? "online" : "counter",
+    paymentMethod: paymentOption.endsWith("_bank") ? "online" : "counter",
     invoiceCode,
     invoiceIssuedAt: isPrepaid ? nowIso : undefined,
     collectedByName: isPrepaid ? actorName : undefined,
@@ -729,14 +702,14 @@ export function buildCounterPosBookingAndInvoice(params: {
           bookingChannel: "counter",
           paymentTiming: "prepaid",
           paymentMethod:
-            paymentOption === "prepaid_bank" ? "bank_transfer" : "cash",
+            paymentOption.endsWith("_bank") ? "bank_transfer" : "cash",
           originalPrice: totalPrice,
           declaredWeightKg: pet.weightKg,
           weightDifferenceAmount: 0,
           finalAmount: totalPrice,
           issuedBy: actorName,
           issuedAt: nowIso,
-          note: note.trim() || "Thu trả trước ngay khi đặt lịch tại quầy (POS)",
+          note: note.trim() || "Thu trả trước ngay khi đặt lịch tại quầy",
         }
       : undefined;
 
@@ -759,7 +732,7 @@ export function buildCounterPosBookingAndInvoice(params: {
     targetCode: code,
     customerName: customer.fullName,
     customerPhone: customer.phone,
-    beforeState: "Tạo đơn POS mới tại quầy",
+    beforeState: "Tạo đơn mới tại quầy",
     afterState: `Đơn ${code} • ${serviceNames} (${pet.name}) • ${totalPrice.toLocaleString(
       "vi-VN"
     )}đ • Nhân sự: ${allAssignedStaffNames || assignedStaff.name} • Trạng thái: ${booking.status}${

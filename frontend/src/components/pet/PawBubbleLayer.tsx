@@ -10,6 +10,9 @@ import {
   isPointNearBubble,
   generateBurstParticles,
   BurstParticle,
+  isInternalPortalRoute,
+  getBubbleLayerOpacity,
+  shouldPopBubbleFromTarget,
 } from '@/utils/pawBubbles';
 
 interface ActiveBubble {
@@ -46,15 +49,15 @@ export const PawBubbleLayer = ({
   reducedOpacity = false,
 }: PawBubbleLayerProps) => {
   const pathname = usePathname();
-  const isPortalRoute =
-    pathname?.startsWith('/admin') ||
-    pathname?.startsWith('/manager') ||
-    pathname?.startsWith('/expert') ||
-    pathname?.startsWith('/staff') ||
-    pathname?.startsWith('/doctor') ||
-    pathname?.startsWith('/vet');
+  const isPortalRoute = isInternalPortalRoute(pathname);
+  const layerOpacity = getBubbleLayerOpacity({
+    pathname,
+    darkMode,
+    reducedOpacity,
+    inFooter,
+  });
   const [isMounted, setIsMounted] = useState<boolean>(false);
-  const [enabled, setEnabled] = useState<boolean>(true);
+  const [enabled, setEnabled] = useState<boolean>(false);
   const [prefersReducedMotion, setPrefersReducedMotion] = useState<boolean>(false);
   const [bubbles, setBubbles] = useState<ActiveBubble[]>([]);
 
@@ -66,13 +69,9 @@ export const PawBubbleLayer = ({
       try {
         const savedEffects = localStorage.getItem('animora_effects_enabled');
         const savedPerf = localStorage.getItem('animora_performance_mode');
-        if (savedEffects === 'false' || savedPerf === 'true') {
-          setEnabled(false);
-        } else {
-          setEnabled(true);
-        }
+        setEnabled(savedEffects === 'true' && savedPerf !== 'true');
       } catch {
-        setEnabled(true);
+        setEnabled(false);
       }
 
       if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -162,24 +161,23 @@ export const PawBubbleLayer = ({
   }, [inFooter, prefersReducedMotion]);
 
   useEffect(() => {
-    let animId: number | null = null;
-    if (enabled) {
-      animId = requestAnimationFrame(() => {
-        initBubbles();
-      });
-    }
+    if (!enabled || isPortalRoute) return;
+    const animId = requestAnimationFrame(() => {
+      initBubbles();
+    });
     const handleResize = () => {
       initBubbles();
     };
     window.addEventListener('resize', handleResize);
     return () => {
-      if (animId !== null) cancelAnimationFrame(animId);
+      cancelAnimationFrame(animId);
       window.removeEventListener('resize', handleResize);
     };
-  }, [initBubbles, enabled]);
+  }, [initBubbles, enabled, isPortalRoute]);
 
   // Pointer move tracking for cursor avoidance
   useEffect(() => {
+    if (!enabled || isPortalRoute) return;
     const handlePointerMove = (e: PointerEvent) => {
       mousePosRef.current = { x: e.clientX, y: e.clientY };
       isPointerInsideRef.current = true;
@@ -197,13 +195,17 @@ export const PawBubbleLayer = ({
       window.removeEventListener('pointermove', handlePointerMove);
       document.removeEventListener('mouseleave', handlePointerLeave);
     };
-  }, []);
+  }, [enabled, isPortalRoute]);
 
   // Click / tap detection for popping bubbles
   useEffect(() => {
     if (!enabled || prefersReducedMotion) return;
 
     const handlePointerDown = (e: PointerEvent) => {
+      if (!shouldPopBubbleFromTarget(e.target)) {
+        return;
+      }
+
       const clickX = e.clientX;
       const clickY = e.clientY;
 
@@ -241,6 +243,7 @@ export const PawBubbleLayer = ({
 
   // Scroll parallax & fast-scroll pausing
   useEffect(() => {
+    if (!enabled || isPortalRoute) return;
     let ticking = false;
 
     const handleScroll = () => {
@@ -275,7 +278,7 @@ export const PawBubbleLayer = ({
       window.removeEventListener('scroll', onScroll);
       if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
     };
-  }, []);
+  }, [enabled, isPortalRoute]);
 
   // Animation RAF loop
   useEffect(() => {
@@ -410,18 +413,20 @@ export const PawBubbleLayer = ({
 
     return (
       <div
+        data-testid="paw-bubble-layer"
         aria-hidden="true"
         role="presentation"
         className={
           inFooter
-            ? 'absolute inset-0 pointer-events-none overflow-hidden z-10'
-            : 'fixed inset-0 pointer-events-none overflow-hidden z-20'
+            ? 'absolute inset-0 pointer-events-none overflow-hidden z-[1]'
+            : 'fixed inset-0 pointer-events-none overflow-hidden z-[1]'
         }
+        style={{ opacity: layerOpacity }}
       >
         {staticPositions.map((p, idx) => (
           <div
             key={idx}
-            className="absolute opacity-40 transition-opacity duration-300"
+            className="absolute opacity-55 transition-opacity duration-300"
             style={{
               left: p.x,
               top: p.y,
@@ -431,6 +436,7 @@ export const PawBubbleLayer = ({
             }}
           >
             <PawBubbleSVG
+              bubbleId={`static-${idx}`}
               size={p.size}
               style="cat"
               colorType="pink"
@@ -446,32 +452,26 @@ export const PawBubbleLayer = ({
   return (
     <div
       ref={containerRef}
+      data-testid="paw-bubble-layer"
       aria-hidden="true"
       role="presentation"
       className={
         inFooter
           ? 'absolute inset-0 pointer-events-none overflow-hidden z-[1] transition-opacity duration-300'
-          : isPortalRoute
-          ? 'fixed inset-0 pointer-events-none overflow-hidden z-0 transition-opacity duration-300'
-          : 'fixed inset-0 pointer-events-none overflow-hidden z-20 transition-opacity duration-300'
+          : 'fixed inset-0 pointer-events-none overflow-hidden z-[1] transition-opacity duration-300'
       }
       style={{
         width: inFooter ? '100%' : '100vw',
         height: inFooter ? '100%' : '100vh',
-        opacity: isPortalRoute ? 0.2 : reducedOpacity ? 0.45 : 0.85,
-        ...(isPortalRoute
-          ? {
-              // Keep paw motifs strictly in outer margins around content cards
-              clipPath:
-                'polygon(0% 0%, 288px 0%, 288px 100%, calc(100% - 96px) 100%, calc(100% - 96px) 0%, 100% 0%, 100% 100%, 0% 100%)',
-            }
-          : {}),
+        opacity: layerOpacity,
       }}
     >
       {bubbles.map((b) => (
         <div
           key={b.id}
-          className="absolute top-0 left-0 will-change-transform"
+          className={`absolute top-0 left-0 will-change-transform ${
+            b.size >= 55 ? 'blur-[0.5px]' : ''
+          }`}
           style={{
             width: `${b.size}px`,
             height: `${b.size}px`,
@@ -479,6 +479,7 @@ export const PawBubbleLayer = ({
           }}
         >
           <PawBubbleSVG
+            bubbleId={b.id}
             size={b.size}
             style={b.pawStyle}
             colorType={b.colorType}
@@ -518,6 +519,7 @@ export const PawBubbleLayer = ({
 };
 
 interface PawBubbleSVGProps {
+  bubbleId: number | string;
   size: number;
   style: PawStyle;
   colorType: 'pink' | 'coral' | 'wine';
@@ -526,64 +528,61 @@ interface PawBubbleSVGProps {
 }
 
 const PawBubbleSVG = ({
+  bubbleId,
   size,
   style,
   colorType,
   darkMode,
   inFooter = false,
 }: PawBubbleSVGProps) => {
-  // Gradient and colors
-  // Light mode: pink #F4B6C2 and coral #FF7F6B, fill opacity 0.18-0.35, rim rgba(107,31,46,.18), highlight rgba(255,255,255,.7)
-  // Dark mode: pink #F4B6C2 at opacity 0.12-0.22 and burgundy-tinted #4A1A27 / #5E2A38 fills, rim rgba(244,182,194,.25), highlight rgba(255,244,232,.25)
-  // Footer: cream #FFF4E8 at opacity 0.15-0.25
-
+  // Gradient and colors softened for calm behind-content depth
   let pawFill = '#F4B6C2';
-  let pawOpacity = 0.28;
-  let rimColor = 'rgba(107, 31, 46, 0.18)';
-  let highlightColor = 'rgba(255, 255, 255, 0.7)';
-  let innerGlow = 'rgba(255, 255, 255, 0.15)';
+  let pawOpacity = 0.24;
+  let rimColor = 'rgba(107, 31, 46, 0.14)';
+  let highlightColor = 'rgba(255, 255, 255, 0.65)';
+  let innerGlow = 'rgba(255, 255, 255, 0.18)';
 
   if (inFooter) {
     pawFill = '#FFF4E8';
-    pawOpacity = 0.22;
-    rimColor = 'rgba(255, 244, 232, 0.28)';
-    highlightColor = 'rgba(255, 255, 255, 0.8)';
-    innerGlow = 'rgba(255, 244, 232, 0.16)';
+    pawOpacity = 0.2;
+    rimColor = 'rgba(255, 244, 232, 0.24)';
+    highlightColor = 'rgba(255, 255, 255, 0.72)';
+    innerGlow = 'rgba(255, 244, 232, 0.14)';
   } else if (darkMode) {
-    rimColor = 'rgba(244, 182, 194, 0.25)';
-    highlightColor = 'rgba(255, 244, 232, 0.25)';
+    rimColor = 'rgba(244, 182, 194, 0.2)';
+    highlightColor = 'rgba(255, 244, 232, 0.22)';
     innerGlow = 'rgba(244, 182, 194, 0.08)';
 
     if (colorType === 'coral') {
       pawFill = '#FF7F6B';
-      pawOpacity = 0.18;
+      pawOpacity = 0.16;
     } else if (colorType === 'wine') {
-      pawFill = '#4A1A27';
-      pawOpacity = 0.22;
+      pawFill = '#7A2E42';
+      pawOpacity = 0.2;
     } else {
       pawFill = '#F4B6C2';
-      pawOpacity = 0.16;
+      pawOpacity = 0.15;
     }
   } else {
     // Light mode
-    rimColor = 'rgba(107, 31, 46, 0.18)';
-    highlightColor = 'rgba(255, 255, 255, 0.7)';
-    innerGlow = 'rgba(255, 255, 255, 0.25)';
+    rimColor = 'rgba(107, 31, 46, 0.14)';
+    highlightColor = 'rgba(255, 255, 255, 0.68)';
+    innerGlow = 'rgba(255, 255, 255, 0.22)';
 
     if (colorType === 'coral') {
       pawFill = '#FF7F6B';
-      pawOpacity = 0.32;
+      pawOpacity = 0.26;
     } else if (colorType === 'wine') {
       pawFill = '#6B1F2E';
-      pawOpacity = 0.22;
+      pawOpacity = 0.18;
     } else {
       pawFill = '#F4B6C2';
-      pawOpacity = 0.30;
+      pawOpacity = 0.26;
     }
   }
 
-  const gradId = `bubble-grad-${size}-${colorType}-${inFooter ? 'f' : darkMode ? 'd' : 'l'}`;
-  const hlGradId = `hl-grad-${size}-${inFooter ? 'f' : darkMode ? 'd' : 'l'}`;
+  const gradId = `bubble-grad-${bubbleId}-${size}-${colorType}-${inFooter ? 'f' : darkMode ? 'd' : 'l'}`;
+  const hlGradId = `hl-grad-${bubbleId}-${size}-${inFooter ? 'f' : darkMode ? 'd' : 'l'}`;
 
   return (
     <svg

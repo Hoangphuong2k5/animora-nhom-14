@@ -9,6 +9,8 @@ import {
   updateSupplierProfileSchema,
   respondPurchaseOrderSchema,
   shipPurchaseOrderSchema,
+  createSupplierCatalogProductSchema,
+  updateSupplierCatalogItemSchema,
 } from '../../validators/supplier.validator.js';
 
 const router = express.Router();
@@ -20,7 +22,12 @@ router.use(verifyToken, authorizeRoles(ROLES.SUP, ROLES.SUPPLIER, ROLES.QL, ROLE
 // MODULE 1: PROFILE MANAGEMENT
 // ==========================================
 router.get('/profile', supplierController.getProfile);
-router.put('/profile', validate(updateSupplierProfileSchema), supplierController.updateProfile);
+router.put(
+  '/profile',
+  authorizeRoles(ROLES.SUP, ROLES.SUPPLIER),
+  validate(updateSupplierProfileSchema),
+  supplierController.updateProfile
+);
 
 // ==========================================
 // MODULE 2: PURCHASE ORDERS MANAGEMENT
@@ -31,17 +38,39 @@ router.get('/purchase-orders/:id', supplierController.getPurchaseOrderDetail);
 // ==========================================
 // MODULE 3: PO CONFIRMATION & ADJUSTMENT
 // ==========================================
-router.post('/purchase-orders/:id/respond', validate(respondPurchaseOrderSchema), supplierController.respondPurchaseOrder);
+router.post(
+  '/purchase-orders/:id/respond',
+  authorizeRoles(ROLES.SUP, ROLES.SUPPLIER),
+  validate(respondPurchaseOrderSchema),
+  supplierController.respondPurchaseOrder
+);
 
 // ==========================================
 // MODULE 4: DISPATCH / SHIPPING
 // ==========================================
-router.post('/purchase-orders/:id/ship', validate(shipPurchaseOrderSchema), supplierController.shipPurchaseOrder);
+router.post(
+  '/purchase-orders/:id/ship',
+  authorizeRoles(ROLES.SUP, ROLES.SUPPLIER),
+  validate(shipPurchaseOrderSchema),
+  supplierController.shipPurchaseOrder
+);
 
 // ==========================================
 // MODULE 5: PRODUCTS & STATISTICS
 // ==========================================
 router.get('/products', supplierController.getAvailableProducts);
+router.post(
+  '/products',
+  authorizeRoles(ROLES.SUP, ROLES.SUPPLIER),
+  validate(createSupplierCatalogProductSchema),
+  supplierController.createCatalogProduct
+);
+router.put(
+  '/products/:productId',
+  authorizeRoles(ROLES.SUP, ROLES.SUPPLIER),
+  validate(updateSupplierCatalogItemSchema),
+  supplierController.updateCatalogItem
+);
 router.get('/statistics', supplierController.getStatistics);
 
 export default router;

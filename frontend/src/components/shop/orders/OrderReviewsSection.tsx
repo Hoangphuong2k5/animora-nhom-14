@@ -9,7 +9,7 @@ import type { Language, Product } from '@/types';
 import type {
   CustomerProductReview,
   OrderReviewableItemTarget,
-} from '@/utils/productReviewSync';
+} from '@/sync/productReviewSync';
 
 interface OrderReviewsSectionProps {
   lang: Language;

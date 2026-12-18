@@ -20,8 +20,8 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { TablePagination, usePagination } from "@/components/ui/table-pagination";
-import type { UnifiedPetRecord } from "@/utils/petDirectoryPolicy";
-import { getFallbackPetPhotoV15 } from "@/utils/petDirectoryPolicy";
+import type { UnifiedPetRecord } from "@/policies/petDirectoryPolicy";
+import { getFallbackPetPhotoV15 } from "@/policies/petDirectoryPolicy";
 import { formatDateDdMmYyyy } from "@/utils/dateFormat";
 
 interface PetsTableProps {
@@ -99,7 +99,7 @@ export function PetsTable({
                   <TableCell className="py-3.5 px-3">
                     <div className="flex items-center gap-3">
                       <img
-                        src={p.photo}
+                        src={p.photo || getFallbackPetPhotoV15(p.species)}
                         alt={p.name}
                         onError={(e) => {
                           e.currentTarget.onerror = null;
@@ -161,7 +161,7 @@ export function PetsTable({
                             : "bg-zinc-100 dark:bg-muted text-zinc-600 dark:text-zinc-300"
                         }`}
                       >
-                        {p.sourceChannel === "walk_in" ? "Vãng lai LT" : "TK Web"}
+                        {p.sourceChannel === "walk_in" ? "Vãng lai" : "TK Web"}
                       </span>
                     </div>
                     <div className="text-[11px] text-zinc-400 flex items-center gap-1 mt-0.5">

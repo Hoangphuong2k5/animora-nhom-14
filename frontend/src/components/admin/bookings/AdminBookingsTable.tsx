@@ -1,3 +1,5 @@
+"use client";
+
 import React from "react";
 import { CalendarCheck, Phone } from "lucide-react";
 import {
@@ -8,6 +10,7 @@ import {
   TableHead,
   TableCell,
 } from "@/components/ui/table";
+import { TablePagination, usePagination } from "@/components/ui/table-pagination";
 import { BookingStatus } from "@/types";
 import { ExtendedBooking } from "@/hooks/admin/useAdminBookings";
 import { formatDateDdMmYyyy } from "@/utils/dateFormat";
@@ -22,6 +25,13 @@ export const AdminBookingsTable = ({
   bookings,
   onSelectBooking,
 }: AdminBookingsTableProps) => {
+  const {
+    paginatedItems,
+    currentPage,
+    setCurrentPage,
+    totalPages,
+  } = usePagination(bookings, 5);
+
   return (
     <div className="p-4 sm:p-6 rounded-3xl border border-zinc-200/80 dark:border-border bg-white dark:bg-card shadow-sm overflow-hidden">
       {bookings.length === 0 ? (
@@ -70,7 +80,7 @@ export const AdminBookingsTable = ({
             </TableRow>
           </TableHeader>
           <TableBody className="divide-y divide-zinc-100 dark:divide-border/60 text-zinc-700 dark:text-foreground/80">
-            {bookings.map((b, idx) => {
+            {paginatedItems.map((b, idx) => {
               const status = b.status || "Mới";
               const badgeClasses =
                 status === "Hoàn thành"
@@ -114,7 +124,7 @@ export const AdminBookingsTable = ({
                   </TableCell>
 
                   <TableCell className="py-3.5 px-3 text-zinc-500 font-medium">
-                    {b.staffName || "BS. Lê Huy Hoàng"}
+                    {b.staffName || "BS. Nguyễn Văn Tuấn Anh"}
                   </TableCell>
 
                   <TableCell className="py-3.5 px-3">
@@ -167,6 +177,13 @@ export const AdminBookingsTable = ({
           </TableBody>
         </Table>
       )}
+
+      <TablePagination
+        currentPage={currentPage}
+        totalPages={totalPages}
+        onPageChange={setCurrentPage}
+        tone="manager"
+      />
     </div>
   );
 };

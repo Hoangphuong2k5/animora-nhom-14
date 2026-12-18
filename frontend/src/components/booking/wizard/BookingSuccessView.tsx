@@ -1,10 +1,9 @@
 import React from 'react';
-import { Calendar, Check, CheckCircle2, Clock, Copy } from 'lucide-react';
+import { Calendar, Check, CheckCircle2, Clock, Copy, Search } from 'lucide-react';
 import { Booking, Language, PageId, UserAccount } from '@/types';
 import { ServiceEntity } from '@/data/servicesData';
 import {
-  formatBookingPhoneOnBlur,
-  formatEstimatedPriceText,
+  formatBookingDisplayPrice,
   formatIsoDateForDisplay,
   getPetTypeLabel,
   resolveServiceBySlugOrName,
@@ -27,8 +26,6 @@ interface BookingSuccessViewProps {
 export const BookingSuccessView = ({
   lang,
   confirmedBooking,
-  selectedService,
-  formState,
   currentUser,
   copiedCode,
   onCopyBookingCode,
@@ -37,24 +34,78 @@ export const BookingSuccessView = ({
   onNavigateBookingUrl,
 }: BookingSuccessViewProps) => {
   const isVi = lang === 'vi';
-  const bk: Booking = confirmedBooking || {
-    id: 'bk-demo',
-    code: 'DL-2026-0001',
-    serviceSlug: selectedService.slug,
-    service: selectedService.name.vi,
-    petType: formState.petType,
-    petName: formState.petName || 'Mây Mây',
-    weightRange: formState.weightRange,
-    date: formState.date,
-    timeSlot: formState.timeSlot || '10:00',
-    fullName: formState.fullName || 'Nguyễn Minh Anh',
-    phone: formatBookingPhoneOnBlur(formState.phoneDigits || '0912345678'),
-    email: formState.email || 'minhanh@animora.vn',
-    preferredContact: formState.preferredContact,
-    status: 'Mới',
-    createdAt: new Date().toISOString(),
-  };
 
+  if (!confirmedBooking) {
+    return (
+      <div
+        data-testid="page-booking-success"
+        className="pt-20 pb-12 shared-container"
+      >
+        <div
+          className="max-w-xl mx-auto rounded-[24px] border p-7 sm:p-9 text-center space-y-5"
+          style={{
+            backgroundColor: 'var(--surface)',
+            borderColor: 'var(--border)',
+            boxShadow: 'var(--shadow)',
+          }}
+        >
+          <div
+            className="w-12 h-12 rounded-full mx-auto flex items-center justify-center"
+            style={{
+              backgroundColor: 'var(--surface-2)',
+              color: 'var(--primary)',
+            }}
+          >
+            <Search className="w-6 h-6" />
+          </div>
+          <div className="space-y-2">
+            <h1
+              className="font-heading font-extrabold text-2xl sm:text-3xl"
+              style={{ color: 'var(--primary)' }}
+            >
+              {isVi
+                ? 'Không tìm thấy lịch hẹn vừa xác nhận'
+                : 'No recent confirmed booking found'}
+            </h1>
+            <p
+              className="text-sm leading-relaxed"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              {isVi
+                ? 'Phiên xác nhận lịch hẹn đã hết hạn hoặc trang vừa được tải lại. Bạn có thể tra cứu lịch hẹn bằng mã đặt lịch hoặc tạo lịch hẹn mới.'
+                : 'This confirmation session has expired or the page was refreshed. You can look up an existing booking or schedule a new appointment.'}
+            </p>
+          </div>
+          <div className="flex flex-col sm:flex-row flex-wrap items-center justify-center gap-2.5 pt-1">
+            <button
+              type="button"
+              data-testid="success-view-my-bookings-btn"
+              onClick={() => onNavigateBookingUrl('/lich-hen')}
+              className="btn-secondary min-h-[44px] px-5 py-2.5 text-sm font-bold inline-flex items-center justify-center gap-2 w-full sm:w-auto cursor-pointer"
+            >
+              <Clock className="w-4 h-4" />
+              <span>{isVi ? 'Tra cứu lịch hẹn' : 'View / Lookup bookings'}</span>
+            </button>
+            <button
+              type="button"
+              data-testid="success-book-another-btn"
+              onClick={() => {
+                onClearDraft();
+                onNavigateBookingUrl('/dat-lich');
+              }}
+              className="btn-primary min-h-[44px] px-6 py-2.5 text-sm font-bold inline-flex items-center justify-center gap-2 w-full sm:w-auto cursor-pointer shadow-sm"
+            >
+              <Calendar className="w-4 h-4" />
+              <span>{isVi ? 'Đặt lịch mới' : 'Book appointment'}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const bk = confirmedBooking;
+  const bookingCode = bk.code || bk.id;
   const bkService = resolveServiceBySlugOrName(bk.serviceSlug || bk.service);
 
   return (
@@ -144,13 +195,13 @@ export const BookingSuccessView = ({
               className="font-heading text-lg sm:text-xl font-extrabold tracking-wider tabular-nums"
               style={{ color: 'var(--primary)' }}
             >
-              {bk.code || 'DL-2026-0001'}
+              {bookingCode}
             </span>
           </div>
           <button
             type="button"
             data-testid="copy-booking-code-btn"
-            onClick={() => onCopyBookingCode(bk.code || 'DL-2026-0001')}
+            onClick={() => onCopyBookingCode(bookingCode)}
             className="h-9 px-3.5 rounded-full border text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[#FF7F6B]"
             style={{
               backgroundColor: 'var(--surface)',
@@ -236,13 +287,19 @@ export const BookingSuccessView = ({
                 className="block text-[11px] font-bold"
                 style={{ color: 'var(--text-muted)' }}
               >
-                {isVi ? 'Chi phí dự kiến' : 'Estimated price'}
+                {(bk.adjustedPrice ?? bk.estimatedPrice ?? 0) > 0
+                  ? isVi
+                    ? 'Tổng chi phí'
+                    : 'Total cost'
+                  : isVi
+                    ? 'Chi phí dự kiến'
+                    : 'Estimated price'}
               </span>
               <span
-                className="font-extrabold text-sm"
+                className="font-extrabold text-sm tabular-nums"
                 style={{ color: 'var(--primary)' }}
               >
-                {formatEstimatedPriceText(bkService, bk.weightRange, lang)}
+                {formatBookingDisplayPrice(bk, bkService, lang)}
               </span>
             </div>
 
@@ -282,10 +339,9 @@ export const BookingSuccessView = ({
             type="button"
             data-testid="success-view-my-bookings-btn"
             onClick={() => {
-              const codeParam = bk.code || 'DL-2026-0001';
               const targetPath = currentUser
                 ? '/lich-hen'
-                : `/lich-hen?code=${encodeURIComponent(codeParam)}`;
+                : `/lich-hen?code=${encodeURIComponent(bookingCode)}`;
               onNavigateBookingUrl(targetPath);
             }}
             className="btn-secondary min-h-[42px] px-5 py-2 text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 w-full sm:w-auto cursor-pointer focus-visible:outline-2 focus-visible:outline-[#FF7F6B]"

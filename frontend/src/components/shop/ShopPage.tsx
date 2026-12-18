@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { RefreshCw } from 'lucide-react';
 import {
   Language,
   Product,
@@ -9,14 +10,13 @@ import {
   UserAccount,
 } from '@/types';
 import {
-  SHOP_PRODUCTS,
   isPublicShopProduct,
   normalizeViText,
   mapSpeciesToShopPetGroup,
   parsePetAgeStage,
 } from '@/data/shopData';
-import { safeGetStorage, safeSetStorage } from '@/utils/cartLogic';
-import { getScopedWishlistKey } from '@/utils/userCartScope';
+import { safeGetStorage, safeSetStorage } from '@/policies/cartLogic';
+import { getScopedWishlistKey } from '@/policies/userCartScope';
 import { ProductCard, PawPlaceholderSVG } from './views/ProductCard';
 import { ProductDetailView } from './views/ProductDetailView';
 import { ShopHeroAndToolbar, SortOption } from './views/ShopHeroAndToolbar';
@@ -28,6 +28,9 @@ interface ShopPageProps {
   lang: Language;
   currentUser?: UserAccount | null;
   products: Product[];
+  isLoading?: boolean;
+  error?: string | null;
+  onRetry?: () => void;
   pets?: Pet[];
   onAddToCart: (product: Product, quantity?: number, selectedSpec?: string) => boolean | void;
   onBuyNow?: (product: Product, quantity?: number, selectedSpec?: string) => void;
@@ -45,15 +48,16 @@ export const ShopPage = ({
   lang,
   currentUser = null,
   products: propProducts,
+  isLoading = false,
+  error = null,
+  onRetry,
   pets = [],
   onAddToCart,
   onBuyNow,
-  onOpenCart,
   onNavigate,
 }: ShopPageProps) => {
   const catalogProducts = useMemo(() => {
-    const source = propProducts.length > 0 ? propProducts : SHOP_PRODUCTS;
-    return source.filter(isPublicShopProduct);
+    return propProducts.filter(isPublicShopProduct);
   }, [propProducts]);
 
   // URL slug state for /cua-hang/{slug}
@@ -97,9 +101,8 @@ export const ShopPage = ({
     [lang]
   );
 
-  // Pagination ("Xem thêm" loads 12 at a time)
+  // Pagination ("Xem thêm" loads 12 at a time synchronously without artificial lag)
   const [visibleCount, setVisibleCount] = useState(12);
-  const [isLoadingMore, setIsLoadingMore] = useState(false);
 
   // Wishlist & Add-to-cart feedback states (tách biệt theo từng tài khoản)
   const wishlistKey = getScopedWishlistKey(currentUser);
@@ -127,10 +130,11 @@ export const ShopPage = ({
     pets.length > 0 ? pets[0].id : ''
   );
 
-  // Debounce search input by 300ms
+  // Debounce search input by 300ms and reset pagination when query changes
   useEffect(() => {
     const timer = window.setTimeout(() => {
       setDebouncedQuery(searchInput);
+      setVisibleCount(12);
     }, 300);
     return () => window.clearTimeout(timer);
   }, [searchInput]);
@@ -154,7 +158,6 @@ export const ShopPage = ({
     window.setTimeout(() => {
       setAddedIds((prev) => ({ ...prev, [product.id]: false }));
     }, 1500);
-    onOpenCart();
   };
 
   const handleBuyNowProduct = (product: Product, quantity = 1, customSpec?: string) => {
@@ -234,6 +237,7 @@ export const ShopPage = ({
     setSearchInput('');
     setDebouncedQuery('');
     setSortBy('popular');
+    setVisibleCount(12);
   };
 
   const hasAnyActiveFilter =
@@ -243,11 +247,7 @@ export const ShopPage = ({
     debouncedQuery.trim() !== '';
 
   const handleLoadMore = () => {
-    setIsLoadingMore(true);
-    window.setTimeout(() => {
-      setVisibleCount((prev) => prev + 12);
-      setIsLoadingMore(false);
-    }, 450);
+    setVisibleCount((prev) => prev + 12);
   };
 
   // VIEW 1: PRODUCT DETAIL PAGE (/cua-hang/{slug})
@@ -282,23 +282,37 @@ export const ShopPage = ({
           onClearSearch={() => {
             setSearchInput('');
             setDebouncedQuery('');
+            setVisibleCount(12);
           }}
           debouncedQuery={debouncedQuery}
           sortBy={sortBy}
-          onSortByChange={setSortBy}
+          onSortByChange={(val) => {
+            setSortBy(val);
+            setVisibleCount(12);
+          }}
           sortItems={sortItems}
           activeCategory={activeCategory}
-          onCategoryChange={setActiveCategory}
+          onCategoryChange={(cat) => {
+            setActiveCategory(cat);
+            setVisibleCount(12);
+          }}
           activePetGroup={activePetGroup}
-          onPetGroupChange={setActivePetGroup}
+          onPetGroupChange={(group) => {
+            setActivePetGroup(group);
+            setVisibleCount(12);
+          }}
           onlyOnSale={onlyOnSale}
-          onOnlyOnSaleChange={setOnlyOnSale}
+          onOnlyOnSaleChange={(val) => {
+            setOnlyOnSale(val);
+            setVisibleCount(12);
+          }}
           filteredCount={filteredProducts.length}
           hasAnyActiveFilter={hasAnyActiveFilter}
           onClearAllFilters={clearAllFilters}
           onShopDeals={() => {
             setOnlyOnSale(true);
             setActiveCategory('all');
+            setVisibleCount(12);
             gridSectionRef.current?.scrollIntoView({ behavior: 'smooth' });
           }}
           pets={pets}
@@ -312,7 +326,39 @@ export const ShopPage = ({
           onBuyNowProduct={handleBuyNowProduct}
           onNavigateToProductSlug={navigateToProductSlug}
         >
-          {filteredProducts.length === 0 ? (
+          {isLoading && catalogProducts.length === 0 ? (
+            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6">
+              {[0, 1, 2, 3, 4, 5, 6, 7].map((idx) => (
+                <div
+                  key={`init-skeleton-${idx}`}
+                  className="rounded-[20px] border p-4 space-y-3 animate-pulse"
+                  style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
+                >
+                  <div className="aspect-square w-full rounded-2xl" style={{ backgroundColor: 'var(--surface-2)' }} />
+                  <div className="h-4 w-4/5 rounded-full" style={{ backgroundColor: 'var(--surface-2)' }} />
+                  <div className="h-3 w-1/3 rounded-full" style={{ backgroundColor: 'var(--surface-2)' }} />
+                  <div className="h-5 w-1/2 rounded-full" style={{ backgroundColor: 'var(--surface-2)' }} />
+                </div>
+              ))}
+            </div>
+          ) : error && catalogProducts.length === 0 ? (
+            <div
+              className="rounded-3xl border py-14 px-6 text-center space-y-4"
+              style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
+            >
+              <p className="text-sm font-bold text-red-600 dark:text-red-400">{error}</p>
+              {onRetry && (
+                <button
+                  type="button"
+                  onClick={onRetry}
+                  className="btn-primary px-6 py-2.5 rounded-full text-xs sm:text-sm font-bold inline-flex items-center gap-2 cursor-pointer"
+                >
+                  <RefreshCw className="w-4 h-4" />
+                  <span>{lang === 'vi' ? 'Thử tải lại sản phẩm' : 'Retry loading products'}</span>
+                </button>
+              )}
+            </div>
+          ) : filteredProducts.length === 0 ? (
             <div
               className="rounded-3xl border py-16 px-6 text-center space-y-4"
               style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
@@ -343,7 +389,7 @@ export const ShopPage = ({
             </div>
           ) : (
             <>
-              <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-6">
+              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6">
                 {visibleProducts.map((product) => (
                   <ProductCard
                     key={product.id}
@@ -357,37 +403,17 @@ export const ShopPage = ({
                     onOpenProductDetail={(slug) => navigateToProductSlug(slug)}
                   />
                 ))}
-
-                {isLoadingMore &&
-                  [...Array(4)].map((_, idx) => (
-                    <div
-                      key={`skeleton-${idx}`}
-                      className="rounded-[20px] border p-4 space-y-3 animate-pulse"
-                      style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
-                    >
-                      <div className="aspect-square w-full rounded-2xl" style={{ backgroundColor: 'var(--surface-2)' }} />
-                      <div className="h-4 w-4/5 rounded-full" style={{ backgroundColor: 'var(--surface-2)' }} />
-                      <div className="h-3 w-1/3 rounded-full" style={{ backgroundColor: 'var(--surface-2)' }} />
-                      <div className="h-5 w-1/2 rounded-full" style={{ backgroundColor: 'var(--surface-2)' }} />
-                      <div className="h-11 w-full rounded-full" style={{ backgroundColor: 'var(--surface-2)' }} />
-                    </div>
-                  ))}
               </div>
 
               {hasMoreProducts && (
                 <div className="pt-4 text-center">
                   <button
                     type="button"
-                    disabled={isLoadingMore}
                     onClick={handleLoadMore}
                     className="btn-secondary px-8 py-3 rounded-full text-sm font-bold inline-flex items-center gap-2 cursor-pointer"
                   >
                     <span>
-                      {isLoadingMore
-                        ? lang === 'vi'
-                          ? 'Đang tải thêm...'
-                          : 'Loading...'
-                        : lang === 'vi'
+                      {lang === 'vi'
                         ? `Xem thêm (${filteredProducts.length - visibleCount} sản phẩm)`
                         : `Load more (${filteredProducts.length - visibleCount} products)`}
                     </span>

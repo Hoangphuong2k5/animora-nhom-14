@@ -1,8 +1,12 @@
 // Author: ToanNgoDev & Animora Team (Group 14)
 import defaultPetRepository from '../repositories/pet.repository.js';
+import defaultNotificationRepo from '../repositories/notification.repository.js';
+import defaultBookingService from './booking.service.js';
 import ApiError from '../utils/ApiError.js';
+import logger from '../utils/logger.js';
 import { toPetDTO, toSpeciesDTO } from '../dtos/pet.dto.js';
 import { ROLES } from '../utils/constants.js';
+import { savePetAvatarImage } from '../providers/localUpload.provider.js';
 
 const STAFF_ROLES = new Set([ROLES.ADMIN, ROLES.MANAGER, ROLES.DOCTOR, ROLES.CARE_STAFF, ROLES.RECEPTIONIST]);
 
@@ -15,8 +19,50 @@ const STAFF_ROLES = new Set([ROLES.ADMIN, ROLES.MANAGER, ROLES.DOCTOR, ROLES.CAR
  * 4. Ghi chú bổ sung từ khách (pet_customer_notes): Chỉ thêm dòng mới có timestamp, không sửa/xóa.
  */
 class PetService {
-  constructor(petRepository = defaultPetRepository) {
+  constructor(
+    petRepository = defaultPetRepository,
+    notificationRepo = defaultNotificationRepo,
+    bookingService = defaultBookingService
+  ) {
     this.petRepository = petRepository;
+    this.notificationRepo = notificationRepo;
+    this.bookingService = bookingService;
+  }
+
+  async recordAudit(currentUser, payload) {
+    if (typeof this.notificationRepo?.createAuditLog !== 'function') return;
+    if (this.notificationRepo.dataSource?.isInitialized === false) return;
+    const rawRole = String(currentUser?.role_code || currentUser?.role || 'KH').toUpperCase();
+    const roleMap = {
+      CUSTOMER: 'KH',
+      ADMIN: 'AD',
+      MANAGER: 'QL',
+      DOCTOR: 'BS',
+      CARE_STAFF: 'NVCS',
+      RECEPTIONIST: 'LT',
+    };
+    const actorRole = roleMap[rawRole] || rawRole;
+    try {
+      await this.notificationRepo.createAuditLog({
+        actor_user_id: Number(currentUser?.user_id || currentUser?.id) || null,
+        actor_role: actorRole,
+        audit_group: 'PROFILE',
+        ...payload,
+      });
+    } catch (err) {
+      logger.error('PetService audit log failed', {
+        message: err?.message,
+        action: payload?.action,
+      });
+    }
+  }
+
+  /**
+   * 📌 Tải ảnh đại diện thú cưng từ máy lên thư mục uploads/pets
+   */
+  async uploadPetAvatar(currentUser, fileInput) {
+    const userId = currentUser?.user_id || currentUser?.id || 'user';
+    return await savePetAvatarImage(fileInput, userId);
   }
 
   /**
@@ -128,6 +174,18 @@ class PetService {
       created_by_user_id: Number(userId),
     });
 
+    await this.recordAudit(currentUser, {
+      action: 'PET_CREATE',
+      entity_name: 'pets',
+      entity_id: String(created?.pet_id ?? created?.id ?? '0'),
+      new_values: {
+        pet_name: created?.pet_name || payload.name || payload.pet_name,
+        species_id: speciesId,
+        weight_kg: created?.weight_kg ?? payload.weight_kg ?? null,
+      },
+      reason: 'Tạo hồ sơ thú cưng mới',
+    });
+
     return toPetDTO(created);
   }
 
@@ -215,6 +273,27 @@ class PetService {
     }
 
     const updated = await this.petRepository.updatePet(petId, patch);
+    await this.recordAudit(currentUser, {
+      action: 'PET_UPDATE',
+      entity_name: 'pets',
+      entity_id: String(petId),
+      old_values: {
+        pet_name: pet.pet_name,
+        weight_kg: pet.weight_kg,
+        allergies: pet.allergies,
+        special_behaviors: pet.special_behaviors,
+        neutered_status: pet.neutered_status,
+      },
+      new_values: {
+        pet_name: updated?.pet_name ?? patch.pet_name ?? pet.pet_name,
+        weight_kg: updated?.weight_kg ?? patch.weight_kg ?? pet.weight_kg,
+        allergies: updated?.allergies ?? patch.allergies ?? pet.allergies,
+        special_behaviors:
+          updated?.special_behaviors ?? patch.special_behaviors ?? pet.special_behaviors,
+        neutered_status: updated?.neutered_status ?? patch.neutered_status ?? pet.neutered_status,
+      },
+      reason: 'Cập nhật hồ sơ thú cưng',
+    });
     return toPetDTO(updated);
   }
 
@@ -231,6 +310,13 @@ class PetService {
 
     const userId = currentUser.user_id || currentUser.id;
     const note = await this.petRepository.addCustomerNote(petId, userId, content);
+    await this.recordAudit(currentUser, {
+      action: 'PET_CUSTOMER_NOTE_ADD',
+      entity_name: 'pet_customer_notes',
+      entity_id: String(note?.note_id ?? petId),
+      new_values: { pet_id: Number(petId), content },
+      reason: 'Khách hàng thêm ghi chú bổ sung cho hồ sơ thú cưng',
+    });
 
     return {
       note_id: Number(note.note_id),
@@ -265,19 +351,50 @@ class PetService {
       );
     }
 
-    // Kiểm tra lịch hẹn tương lai để gửi thông tin cảnh báo nếu có
-    const upcomingAppointments = await this.petRepository.getUpcomingAppointments(petId);
+    // Lấy toàn bộ lịch hẹn sắp tới và hủy theo đúng chính sách phạt/hoàn/violation trước khi ẩn thú cưng
+    const upcomingAppointments = (await this.petRepository.getUpcomingAppointments(petId)) || [];
+    const cancelledAppointments = [];
+    const hideReason = reason || 'Khách hàng ẩn hồ sơ thú cưng';
+    for (const upcoming of upcomingAppointments) {
+      if (typeof this.bookingService?.cancelBooking === 'function' && upcoming?.appointment_id) {
+        const cancelResult = await this.bookingService.cancelBooking(
+          currentUser,
+          upcoming.appointment_id,
+          { reason: `Tự động hủy do ẩn thú cưng: ${hideReason}` }
+        );
+        cancelledAppointments.push({
+          appointment_id: Number(upcoming.appointment_id),
+          appointment_code: upcoming.appointment_code || null,
+          cancel_fee: Number(cancelResult?.cancel_fee || 0),
+          refunded_amount: Number(cancelResult?.refunded_amount || 0),
+          violation_recorded: Boolean(cancelResult?.violation?.violationRecorded),
+        });
+      }
+    }
+
     const userId = currentUser.user_id || currentUser.id;
 
-    await this.petRepository.hidePet(petId, userId, reason || 'Khách hàng ẩn hồ sơ');
+    await this.petRepository.hidePet(petId, userId, hideReason);
+    await this.recordAudit(currentUser, {
+      action: 'PET_HIDE',
+      entity_name: 'pets',
+      entity_id: String(petId),
+      old_values: { is_hidden: false },
+      new_values: {
+        is_hidden: true,
+        cancelled_upcoming_count: cancelledAppointments.length,
+      },
+      reason: hideReason,
+    });
 
     return {
       hidden: true,
       pet_id: Number(petId),
       petId: Number(petId),
-      reason,
+      reason: hideReason,
       upcoming_appointments_affected: upcomingAppointments.length,
       upcoming_appointments: upcomingAppointments,
+      cancelled_appointments: cancelledAppointments,
     };
   }
 
@@ -303,13 +420,9 @@ class PetService {
   }
 
   /**
-   * 📌 Phân quyền chỉnh sửa / ẩn hồ sơ thú cưng
+   * 📌 Phân quyền chỉnh sửa / ẩn hồ sơ thú cưng (chỉ chủ nuôi sở hữu thú cưng)
    */
   assertCanModifyPet(currentUser, pet) {
-    const roleCode = currentUser.role_code || currentUser.role;
-    if (roleCode === ROLES.ADMIN || roleCode === ROLES.MANAGER) {
-      return;
-    }
     const currentCustId = currentUser.customer_id;
     const currentUserId = currentUser.user_id || currentUser.id;
 
@@ -320,7 +433,7 @@ class PetService {
       return;
     }
 
-    throw new ApiError(403, 'Bạn không có quyền chỉnh sửa hồ sơ thú cưng này', 'FORBIDDEN');
+    throw new ApiError(403, 'Chỉ chủ nuôi sở hữu thú cưng mới có quyền chỉnh sửa hoặc ẩn hồ sơ này', 'FORBIDDEN');
   }
 }
 

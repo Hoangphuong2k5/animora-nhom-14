@@ -1,169 +1,172 @@
 "use client";
 
-import React, { useState, useEffect, useRef, useCallback } from "react";
-import { useRouter } from "next/navigation";
+import React, { useEffect, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import {
-  Shield,
-  User,
+  Check,
+  ChevronUp,
+  ConciergeBell,
+  Loader2,
   LogOut,
+  Scissors,
+  Shield,
+  Stethoscope,
+  Truck,
+  User,
+  UserCheck,
   Wrench,
   X,
-  ChevronUp,
-  Check,
-  Stethoscope,
-  Scissors,
-  UserCheck,
-  Truck,
-  ConciergeBell,
 } from "lucide-react";
-import {
-  devQuickLoginAction,
-  devGetSessionInfoAction,
-  devLogoutAction,
-  type DevQuickRole,
-} from "@/actions/auth.action";
-import { toast } from "sonner";
+import { useAuth } from "@/contexts/AuthContext";
+import { loginUser, logoutUser } from "@/services/animora/authApi";
+import { ROUTES } from "@/constants/config.constant";
+import { QUERY_KEYS } from "@/constants/query-keys.constant";
 
+interface DevQuickAccount {
+  id: string;
+  label: string;
+  sub: string;
+  email: string;
+  password: string;
+  targetPath: string;
+  badge?: string;
+  group?: "expert";
+  Icon: React.ComponentType<{ className?: string }>;
+  activeCls: string;
+  iconCls: string;
+  checkCls: string;
+  badgeCls?: string;
+}
+
+const PRIMARY_ACCOUNTS: readonly DevQuickAccount[] = [
+  {
+    id: "admin",
+    label: "Admin",
+    sub: "admin@animora.vn",
+    email: "admin@animora.vn",
+    password: "Admin@123",
+    targetPath: ROUTES.ADMIN,
+    Icon: Shield,
+    activeCls:
+      "bg-red-50 dark:bg-red-500/15 border-red-200 dark:border-red-500/45 text-red-700 dark:text-red-200",
+    iconCls: "bg-red-100 dark:bg-red-500/20 text-red-600 dark:text-red-300",
+    checkCls: "text-red-600 dark:text-red-400",
+  },
+  {
+    id: "manager",
+    label: "Manager",
+    sub: "manager@animora.vn",
+    email: "manager@animora.vn",
+    password: "Manager@123",
+    targetPath: ROUTES.MANAGER,
+    Icon: UserCheck,
+    activeCls:
+      "bg-indigo-50 dark:bg-indigo-500/15 border-indigo-200 dark:border-indigo-400/45 text-indigo-700 dark:text-indigo-200",
+    iconCls:
+      "bg-indigo-100 dark:bg-indigo-500/20 text-indigo-600 dark:text-indigo-300",
+    checkCls: "text-indigo-600 dark:text-indigo-400",
+  },
+  {
+    id: "supplier",
+    label: "Nhà cung cấp",
+    sub: "supplier@animora.vn",
+    email: "supplier@animora.vn",
+    password: "Supplier@123",
+    targetPath: "/supplier",
+    Icon: Truck,
+    activeCls:
+      "bg-teal-50 dark:bg-teal-500/15 border-teal-200 dark:border-teal-400/45 text-teal-700 dark:text-teal-200",
+    iconCls: "bg-teal-100 dark:bg-teal-500/20 text-teal-600 dark:text-teal-300",
+    checkCls: "text-teal-600 dark:text-teal-400",
+  },
+];
+
+const EXPERT_ACCOUNTS: readonly DevQuickAccount[] = [
+  {
+    id: "expert-vet",
+    label: "Bác sĩ thú y",
+    sub: "vet.thuy@animora.vn",
+    email: "vet.thuy@animora.vn",
+    password: "Vet@123",
+    targetPath: ROUTES.EXPERT,
+    group: "expert",
+    Icon: Stethoscope,
+    activeCls:
+      "bg-cyan-50 dark:bg-cyan-500/15 border-cyan-200 dark:border-cyan-400/45 text-cyan-700 dark:text-cyan-200",
+    iconCls: "bg-cyan-100 dark:bg-cyan-500/20 text-cyan-700 dark:text-cyan-300",
+    checkCls: "text-cyan-600 dark:text-cyan-400",
+    badgeCls:
+      "bg-cyan-100/80 text-cyan-700 dark:bg-cyan-500/20 dark:text-cyan-300",
+  },
+  {
+    id: "expert-spa",
+    label: "NV Chăm sóc thú cưng",
+    sub: "spa@animora.vn",
+    email: "spa@animora.vn",
+    password: "Spa@123",
+    targetPath: ROUTES.EXPERT,
+    group: "expert",
+    Icon: Scissors,
+    activeCls:
+      "bg-[#6B1F2E]/10 dark:bg-[#FF8573]/15 border-[#6B1F2E]/30 dark:border-[#FF8573]/45 text-[#6B1F2E] dark:text-[#F4B6C2]",
+    iconCls:
+      "bg-[#6B1F2E]/10 dark:bg-[#FF8573]/20 text-[#6B1F2E] dark:text-[#FF8573]",
+    checkCls: "text-[#6B1F2E] dark:text-[#FF8573]",
+    badgeCls:
+      "bg-[#6B1F2E]/10 text-[#6B1F2E] dark:bg-[#FF8573]/20 dark:text-[#FF8573]",
+  },
+];
+
+const SECONDARY_ACCOUNTS: readonly DevQuickAccount[] = [
+  {
+    id: "receptionist",
+    label: "Lễ tân",
+    sub: "receptionist@animora.vn",
+    email: "receptionist@animora.vn",
+    password: "Reception@123",
+    targetPath: "/receptionist",
+    Icon: ConciergeBell,
+    activeCls:
+      "bg-amber-50 dark:bg-amber-500/15 border-amber-200 dark:border-amber-400/45 text-amber-700 dark:text-amber-200",
+    iconCls:
+      "bg-amber-100 dark:bg-amber-500/20 text-amber-600 dark:text-amber-300",
+    checkCls: "text-amber-600 dark:text-amber-400",
+  },
+  {
+    id: "customer",
+    label: "User",
+    sub: "user@animora.vn",
+    email: "user@animora.vn",
+    password: "Customer@123",
+    targetPath: ROUTES.HOME,
+    Icon: User,
+    activeCls:
+      "bg-emerald-50 dark:bg-emerald-500/15 border-emerald-200 dark:border-emerald-400/45 text-emerald-700 dark:text-emerald-200",
+    iconCls:
+      "bg-emerald-100 dark:bg-emerald-500/20 text-emerald-600 dark:text-emerald-300",
+    checkCls: "text-emerald-600 dark:text-emerald-400",
+  },
+];
+
+const INACTIVE_CARD_CLS =
+  "bg-white dark:bg-[#222735]/80 hover:bg-neutral-50 dark:hover:bg-[#293042] border-neutral-200 dark:border-[#2E3548] text-neutral-800 dark:text-[#F4F5F8]";
+
+/**
+ * Dev Mode Role Switcher (chỉ hiển thị trong môi trường development).
+ * Giữ nguyên giao diện Light/Dark dễ nhìn gốc, đồng thời gọi API thật
+ * `POST /api/v1/auth/login` để nhận HttpOnly Cookie JWT từ SQL Server (`AnimoraDB`).
+ */
 export function DevRoleSwitcher() {
-  const router = useRouter();
-  const [mounted, setMounted] = useState(false);
   const [isOpen, setIsOpen] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [session, setSession] = useState<{
-    isLoggedIn: boolean;
-    role: "admin" | "manager" | "user" | "expert" | "supplier" | "receptionist" | "guest";
-    expertType?: string;
-    employmentType?: "full_time";
-    email?: string;
-    fullName?: string;
-  }>({
-    isLoggedIn: false,
-    role: "guest",
-  });
-
+  const [pendingId, setPendingId] = useState<string | null>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
-
-  const refreshSession = useCallback(async () => {
-    try {
-      const res = await devGetSessionInfoAction();
-      if (res && res.isLoggedIn) {
-        setSession(res);
-        return;
-      }
-    } catch {
-      // Fallback to local storage check
-    }
-
-    try {
-      const savedStr = localStorage.getItem("animora_current_user");
-      if (savedStr) {
-        const saved = JSON.parse(savedStr);
-        if (saved && (saved.role || saved.fullName)) {
-          let role: "admin" | "manager" | "user" | "expert" | "supplier" | "receptionist" = "user";
-          let quickRole: DevQuickRole = "user";
-          let expertType: "vet" | "spa" | undefined = undefined;
-          let employmentType: "full_time" | undefined = undefined;
-
-          if (saved.role === "admin" || saved.id === "admin-root") {
-            role = "admin";
-            quickRole = "admin";
-          } else if (saved.role === "manager" || saved.id === "manager-root") {
-            role = "manager";
-            quickRole = "manager";
-          } else if (saved.role === "supplier" || saved.id === "sup-01") {
-            role = "supplier";
-            quickRole = "supplier";
-          } else if (saved.role === "receptionist" || saved.id === "rec-01") {
-            role = "receptionist";
-            quickRole = "receptionist";
-            employmentType = "full_time";
-          } else if (
-            saved.role === "vet" ||
-            saved.id === "exp-vet-01" ||
-            saved.id === "exp-vet-02" ||
-            saved.id === "exp-vet-03" ||
-            saved.expertType === "vet"
-          ) {
-            role = "expert";
-            quickRole =
-              saved.id === "exp-vet-02" || saved.email === "vet.toan@animora.vn"
-                ? "expert-vet-2"
-                : saved.id === "exp-vet-03" || saved.email === "vet.phuong@animora.vn"
-                ? "expert-vet-3"
-                : "expert-vet";
-            expertType = "vet";
-            employmentType = "full_time";
-          } else if (
-            saved.role === "spa" ||
-            saved.role === "care_staff" ||
-            saved.role === "expert" ||
-            saved.id === "exp-spa-01" ||
-            saved.id === "exp-spa-02" ||
-            saved.expertType === "spa" ||
-            saved.expertType === "groomer"
-          ) {
-            role = "expert";
-            quickRole =
-              saved.id === "exp-spa-02" || saved.email === "care2@animora.vn"
-                ? "expert-spa-2"
-                : "expert-spa";
-            expertType = "spa";
-            employmentType = "full_time";
-          }
-
-          setSession({
-            isLoggedIn: true,
-            role,
-            expertType,
-            employmentType,
-            email: saved.email,
-            fullName: saved.fullName,
-          });
-
-          try {
-            devQuickLoginAction(quickRole);
-          } catch {
-            // ignore
-          }
-          return;
-        }
-      }
-    } catch {
-      // ignore
-    }
-
-    setSession({ isLoggedIn: false, role: "guest" });
-  }, []);
+  const { currentUser } = useAuth();
+  const queryClient = useQueryClient();
 
   useEffect(() => {
-    let cancelled = false;
-    Promise.resolve().then(() => {
-      if (cancelled) return;
-      setMounted(true);
-      refreshSession();
-    });
+    if (!isOpen) return;
 
-    const handleSync = () => {
-      try {
-        const saved = localStorage.getItem("animora_current_user");
-        if (!saved) {
-          setSession({ isLoggedIn: false, role: "guest" });
-          return;
-        }
-      } catch {
-        // ignore
-      }
-      refreshSession();
-    };
-
-    window.addEventListener("animora_user_sync", handleSync);
-    return () => {
-      cancelled = true;
-      window.removeEventListener("animora_user_sync", handleSync);
-    };
-  }, [refreshSession]);
-
-  useEffect(() => {
     function handleClickOutside(e: MouseEvent) {
       if (
         popoverRef.current &&
@@ -172,186 +175,147 @@ export function DevRoleSwitcher() {
         setIsOpen(false);
       }
     }
-    if (isOpen) {
-      document.addEventListener("mousedown", handleClickOutside);
+
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        setIsOpen(false);
+      }
     }
+
+    document.addEventListener("mousedown", handleClickOutside);
+    document.addEventListener("keydown", handleKeyDown);
     return () => {
       document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("keydown", handleKeyDown);
     };
   }, [isOpen]);
 
-  if (process.env.NODE_ENV === "production") {
+  if (process.env.NODE_ENV !== "development") {
     return null;
   }
 
-  if (!mounted) {
-    return null;
-  }
-
-  const handleSwitchRole = async (targetRole: DevQuickRole) => {
-    setLoading(true);
+  const handleSwitchAccount = async (account: DevQuickAccount) => {
+    if (pendingId) return;
+    setPendingId(account.id);
     try {
-      const res = await devQuickLoginAction(targetRole);
-      if (res.success) {
-        toast.success(res.message);
-        setIsOpen(false);
-        try {
-          const devUserMap: Record<
-            DevQuickRole,
-            { id: string; fullName: string; email: string; role: string }
-          > = {
-            admin: {
-              id: "admin-root",
-              fullName: "Animora Administrator",
-              email: "admin@animora.vn",
-              role: "admin",
-            },
-            manager: {
-              id: "manager-root",
-              fullName: "Animora Manager",
-              email: "manager@animora.vn",
-              role: "manager",
-            },
-            user: {
-              id: "user-demo",
-              fullName: "Animora User",
-              email: "user@animora.vn",
-              role: "owner",
-            },
-            "expert-vet": {
-              id: "exp-vet-01",
-              fullName: "BS. Lê Huy Hoàng",
-              email: "vet@animora.vn",
-              role: "vet",
-            },
-            "expert-vet-2": {
-              id: "exp-vet-02",
-              fullName: "BS. Ngô Phước Toàn",
-              email: "vet.toan@animora.vn",
-              role: "vet",
-            },
-            "expert-vet-3": {
-              id: "exp-vet-03",
-              fullName: "BS. Nguyễn Thúc Hoàng Phương",
-              email: "vet.phuong@animora.vn",
-              role: "vet",
-            },
-            "expert-spa": {
-              id: "exp-spa-01",
-              fullName: "Phan Thị Đình Thùy",
-              email: "spa@animora.vn",
-              role: "expert",
-            },
-            "expert-spa-2": {
-              id: "exp-spa-02",
-              fullName: "Nguyễn Văn Tuấn Anh",
-              email: "care2@animora.vn",
-              role: "expert",
-            },
-            supplier: {
-              id: "sup-01",
-              fullName: "Công ty TNHH Royal Canin Việt Nam",
-              email: "supplier@animora.vn",
-              role: "supplier",
-            },
-            receptionist: {
-              id: "rec-01",
-              fullName: "LT. Trần Ngọc Bảo Trâm",
-              email: "receptionist@animora.vn",
-              role: "receptionist",
-            },
-          };
-          const devUser = {
-            ...devUserMap[targetRole],
-            createdAt: "2026-01-01",
-            addresses: [],
-          };
-          localStorage.setItem(
-            "animora_current_user",
-            JSON.stringify(devUser)
-          );
-          window.dispatchEvent(new Event("animora_user_sync"));
-        } catch {
-          // ignore
-        }
-        await refreshSession();
-        router.push(res.redirectTo);
-        router.refresh();
-      }
-    } catch {
-      toast.error("Có lỗi xảy ra khi đổi quyền.");
-    } finally {
-      setLoading(false);
+      await loginUser(account.email, account.password);
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.auth.all });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.cart.all });
+      window.dispatchEvent(new Event("animora_user_sync"));
+      toast.success(`Đã đăng nhập ${account.label} (${account.email})`);
+      setIsOpen(false);
+      window.location.assign(account.targetPath);
+    } catch (err) {
+      toast.error(
+        err instanceof Error
+          ? `Đăng nhập nhanh thất bại: ${err.message}`
+          : "Không thể đăng nhập nhanh qua API Backend."
+      );
+      setPendingId(null);
     }
   };
 
   const handleLogout = async () => {
-    setLoading(true);
+    if (pendingId) return;
+    setPendingId("logout");
     try {
-      await devLogoutAction();
-      setSession({ isLoggedIn: false, role: "guest" });
-      setIsOpen(false);
-      try {
-        localStorage.removeItem("animora_current_user");
-        window.dispatchEvent(new Event("animora_user_sync"));
-      } catch {
-        // ignore
-      }
-      toast.info("Đã đăng xuất về trạng thái Khách (Guest)");
-      router.push("/");
-      router.refresh();
+      await logoutUser();
     } catch {
-      toast.error("Lỗi khi đăng xuất.");
-    } finally {
-      setLoading(false);
+      // Ignore network errors when clearing dev session
     }
+    queryClient.setQueryData(QUERY_KEYS.auth.me, null);
+    queryClient.invalidateQueries({ queryKey: QUERY_KEYS.cart.all });
+    window.dispatchEvent(new Event("animora_user_sync"));
+    toast.info("Đã đăng xuất về trạng thái Khách (Guest)");
+    setIsOpen(false);
+    window.location.assign(ROUTES.HOME);
   };
 
-  const roleBadgeConfig = {
-    admin: {
-      label: "Admin",
-      pillClass: "bg-red-500 text-white",
-      dotClass: "bg-red-400",
-    },
-    manager: {
-      label: "Manager",
-      pillClass: "bg-indigo-600 text-white",
-      dotClass: "bg-indigo-400",
-    },
-    user: {
-      label: "User",
-      pillClass: "bg-emerald-600 text-white",
-      dotClass: "bg-emerald-400",
-    },
-    expert: {
-      label:
-        session.expertType === "vet"
-          ? "Bác sĩ"
-          : "NV Chăm sóc",
-      pillClass: "bg-[#6B1F2E] text-white",
-      dotClass: "bg-[#FF7F6B]",
-    },
-    supplier: {
-      label: "Supplier",
-      pillClass: "bg-teal-600 text-white",
-      dotClass: "bg-teal-400",
-    },
-    receptionist: {
-      label: "Lễ tân",
-      pillClass: "bg-amber-600 text-white",
-      dotClass: "bg-amber-400",
-    },
-    guest: {
-      label: "Khách",
-      pillClass: "bg-neutral-600 text-white",
-      dotClass: "bg-neutral-400",
-    },
-  }[session.role];
+  const roleBadgeConfig = (() => {
+    switch (currentUser?.role) {
+      case "admin":
+        return { label: "Admin", pillClass: "bg-red-500 text-white" };
+      case "manager":
+        return { label: "Manager", pillClass: "bg-indigo-600 text-white" };
+      case "receptionist":
+        return { label: "Lễ tân", pillClass: "bg-amber-600 text-white" };
+      case "vet":
+        return { label: "Bác sĩ", pillClass: "bg-cyan-600 text-white" };
+      case "care_staff":
+        return { label: "NV Chăm sóc", pillClass: "bg-[#6B1F2E] text-white" };
+      case "supplier":
+        return { label: "Supplier", pillClass: "bg-teal-600 text-white" };
+      case "owner":
+        return { label: "User", pillClass: "bg-emerald-600 text-white" };
+      default:
+        return { label: "Khách", pillClass: "bg-neutral-600 text-white" };
+    }
+  })();
+
+  const isAccountActive = (account: DevQuickAccount) => {
+    if (!currentUser) return false;
+    if (currentUser.email?.toLowerCase() === account.email.toLowerCase()) {
+      return true;
+    }
+    if (account.id === "expert-vet" && currentUser.role === "vet") return true;
+    if (account.id === "expert-spa" && currentUser.role === "care_staff") {
+      return true;
+    }
+    if (account.id === "customer" && currentUser.role === "owner") return true;
+    return currentUser.role === account.id;
+  };
+
+  const renderAccountButton = (account: DevQuickAccount) => {
+    const { Icon } = account;
+    const active = isAccountActive(account);
+    const isLoading = pendingId === account.id;
+
+    return (
+      <button
+        key={account.id}
+        type="button"
+        disabled={Boolean(pendingId)}
+        onClick={() => void handleSwitchAccount(account)}
+        className={`w-full flex items-center justify-between px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all duration-150 cursor-pointer disabled:opacity-60 ${
+          active ? account.activeCls : INACTIVE_CARD_CLS
+        }`}
+      >
+        <div className="flex items-center gap-2.5 text-left min-w-0">
+          <span className={`p-1.5 rounded-lg shrink-0 ${account.iconCls}`}>
+            {isLoading ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Icon className="w-4 h-4" />
+            )}
+          </span>
+          <div className="min-w-0">
+            <div className="font-bold flex items-center gap-1.5">
+              <span className="truncate">{account.label}</span>
+              {account.badge && account.badgeCls && (
+                <span
+                  className={`px-1.5 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wide shrink-0 ${account.badgeCls}`}
+                >
+                  {account.badge}
+                </span>
+              )}
+              {active && (
+                <Check className={`w-3.5 h-3.5 shrink-0 ${account.checkCls}`} />
+              )}
+            </div>
+            <div className="text-[10px] text-neutral-500 dark:text-[#A8B0C2] truncate">
+              {account.sub}
+            </div>
+          </div>
+        </div>
+      </button>
+    );
+  };
 
   return (
     <div
       ref={popoverRef}
-      className={`fixed bottom-5 right-5 ${isOpen ? "z-50" : "z-20"} flex flex-col items-end select-none font-sans`}
+      data-testid="dev-role-switcher"
+      className={`fixed bottom-5 right-5 ${isOpen ? "z-[9999]" : "z-40"} flex flex-col items-end select-none font-sans`}
     >
       {/* Popover Menu (Expanded upwards) */}
       {isOpen && (
@@ -367,13 +331,14 @@ export function DevRoleSwitcher() {
                   Dev Mode Role Switcher
                 </h4>
                 <p className="text-[11px] text-neutral-500 dark:text-[#9CA3B4]">
-                  Tự động đăng nhập test 1-click
+                  Đăng nhập nhanh 1-click (API thật)
                 </p>
               </div>
             </div>
             <button
               type="button"
               onClick={() => setIsOpen(false)}
+              aria-label="Đóng Dev Mode"
               className="p-1 rounded-full text-neutral-400 dark:text-[#9CA3B4] hover:text-neutral-600 dark:hover:text-white hover:bg-neutral-100 dark:hover:bg-[#222735] cursor-pointer transition-colors"
             >
               <X className="w-4 h-4" />
@@ -382,250 +347,29 @@ export function DevRoleSwitcher() {
 
           {/* Role Switcher Actions */}
           <div className="mt-2 space-y-1.5">
-            {/* 1. Quick Admin */}
-            <button
-              type="button"
-              disabled={loading}
-              onClick={() => handleSwitchRole("admin")}
-              className={`w-full flex items-center justify-between px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all duration-150 cursor-pointer ${
-                session.role === "admin"
-                  ? "bg-red-50 dark:bg-red-500/15 border-red-200 dark:border-red-500/45 text-red-700 dark:text-red-200"
-                  : "bg-white dark:bg-[#222735]/80 hover:bg-neutral-50 dark:hover:bg-[#293042] border-neutral-200 dark:border-[#2E3548] text-neutral-800 dark:text-[#F4F5F8]"
-              }`}
-            >
-              <div className="flex items-center gap-2.5 text-left">
-                <span className="p-1.5 rounded-lg bg-red-100 dark:bg-red-500/20 text-red-600 dark:text-red-300">
-                  <Shield className="w-4 h-4" />
-                </span>
-                <div>
-                  <div className="font-bold flex items-center gap-1.5">
-                    Admin
-                    {session.role === "admin" && (
-                      <Check className="w-3.5 h-3.5 text-red-600 dark:text-red-400" />
-                    )}
-                  </div>
-                  <div className="text-[10px] text-neutral-500 dark:text-[#A8B0C2]">
-                    admin@animora.vn • Điều hướng /admin
-                  </div>
-                </div>
-              </div>
-            </button>
+            {PRIMARY_ACCOUNTS.map(renderAccountButton)}
 
-            {/* 1b. Quick Manager */}
-            <button
-              type="button"
-              disabled={loading}
-              onClick={() => handleSwitchRole("manager")}
-              className={`w-full flex items-center justify-between px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all duration-150 cursor-pointer ${
-                session.role === "manager"
-                  ? "bg-indigo-50 dark:bg-indigo-500/15 border-indigo-200 dark:border-indigo-400/45 text-indigo-700 dark:text-indigo-200"
-                  : "bg-white dark:bg-[#222735]/80 hover:bg-neutral-50 dark:hover:bg-[#293042] border-neutral-200 dark:border-[#2E3548] text-neutral-800 dark:text-[#F4F5F8]"
-              }`}
-            >
-              <div className="flex items-center gap-2.5 text-left">
-                <span className="p-1.5 rounded-lg bg-indigo-100 dark:bg-indigo-500/20 text-indigo-600 dark:text-indigo-300">
-                  <UserCheck className="w-4 h-4" />
-                </span>
-                <div>
-                  <div className="font-bold flex items-center gap-1.5">
-                    Manager
-                    {session.role === "manager" && (
-                      <Check className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-                    )}
-                  </div>
-                  <div className="text-[10px] text-neutral-500 dark:text-[#A8B0C2]">
-                    manager@animora.vn • Điều hướng /manager
-                  </div>
-                </div>
-              </div>
-            </button>
-
-            {/* 1c. Quick Receptionist */}
-            <button
-              type="button"
-              disabled={loading}
-              onClick={() => handleSwitchRole("receptionist")}
-              className={`w-full flex items-center justify-between px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all duration-150 cursor-pointer ${
-                session.role === "receptionist"
-                  ? "bg-amber-50 dark:bg-amber-500/15 border-amber-200 dark:border-amber-400/45 text-amber-700 dark:text-amber-200"
-                  : "bg-white dark:bg-[#222735]/80 hover:bg-neutral-50 dark:hover:bg-[#293042] border-neutral-200 dark:border-[#2E3548] text-neutral-800 dark:text-[#F4F5F8]"
-              }`}
-            >
-              <div className="flex items-center gap-2.5 text-left">
-                <span className="p-1.5 rounded-lg bg-amber-100 dark:bg-amber-500/20 text-amber-600 dark:text-amber-300">
-                  <ConciergeBell className="w-4 h-4" />
-                </span>
-                <div>
-                  <div className="font-bold flex items-center gap-1.5">
-                    Lễ tân (Receptionist)
-                    {session.role === "receptionist" && (
-                      <Check className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-                    )}
-                  </div>
-                  <div className="text-[10px] text-neutral-500 dark:text-[#A8B0C2]">
-                    receptionist@animora.vn • Điều hướng /receptionist
-                  </div>
-                </div>
-              </div>
-            </button>
-
-            {/* 2, 3, 4. Quick Expert roles */}
             <div className="pt-1 pb-0.5 space-y-1.5">
               <div className="px-1 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-neutral-500 dark:text-[#9CA3B4]">
                 <span>Cổng Chuyên viên (/expert)</span>
               </div>
-              {[
-                {
-                  key: "expert-vet-2" as const,
-                  label: "BS. Ngô Phước Toàn",
-                  sub: "vet.toan@animora.vn",
-                  badge: "Bác sĩ",
-                  Icon: Stethoscope,
-                  active:
-                    session.role === "expert" &&
-                    session.expertType === "vet",
-                  activeCls:
-                    "bg-cyan-50 dark:bg-cyan-500/15 border-cyan-200 dark:border-cyan-400/45 text-cyan-700 dark:text-cyan-200",
-                  iconCls:
-                    "bg-cyan-100 dark:bg-cyan-500/20 text-cyan-700 dark:text-cyan-300",
-                  checkCls: "text-cyan-600 dark:text-cyan-400",
-                  badgeCls:
-                    "bg-cyan-100/80 text-cyan-700 dark:bg-cyan-500/20 dark:text-cyan-300",
-                },
-                {
-                  key: "expert-spa" as const,
-                  label: "NV Chăm sóc thú cưng",
-                  sub: "spa@animora.vn",
-                  badge: "Full-time",
-                  Icon: Scissors,
-                  active:
-                    session.role === "expert" &&
-                    session.expertType !== "vet",
-                  activeCls:
-                    "bg-[#6B1F2E]/10 dark:bg-[#FF8573]/15 border-[#6B1F2E]/30 dark:border-[#FF8573]/45 text-[#6B1F2E] dark:text-[#F4B6C2]",
-                  iconCls:
-                    "bg-[#6B1F2E]/10 dark:bg-[#FF8573]/20 text-[#6B1F2E] dark:text-[#FF8573]",
-                  checkCls: "text-[#6B1F2E] dark:text-[#FF8573]",
-                  badgeCls:
-                    "bg-[#6B1F2E]/10 text-[#6B1F2E] dark:bg-[#FF8573]/20 dark:text-[#FF8573]",
-                },
-              ].map(
-                ({
-                  key,
-                  label,
-                  sub,
-                  badge,
-                  Icon,
-                  active,
-                  activeCls,
-                  iconCls,
-                  checkCls,
-                  badgeCls,
-                }) => (
-                  <button
-                    key={key}
-                    type="button"
-                    disabled={loading}
-                    onClick={() => handleSwitchRole(key)}
-                    className={`w-full flex items-center justify-between px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all duration-150 cursor-pointer ${
-                      active
-                        ? activeCls
-                        : "bg-white dark:bg-[#222735]/80 hover:bg-neutral-50 dark:hover:bg-[#293042] border-neutral-200 dark:border-[#2E3548] text-neutral-800 dark:text-[#F4F5F8]"
-                    }`}
-                  >
-                    <div className="flex items-center gap-2.5 text-left min-w-0">
-                      <span className={`p-1.5 rounded-lg shrink-0 ${iconCls}`}>
-                        <Icon className="w-4 h-4" />
-                      </span>
-                      <div className="min-w-0">
-                        <div className="font-bold flex items-center gap-1.5">
-                          <span className="truncate">{label}</span>
-                          <span
-                            className={`px-1.5 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wide shrink-0 ${badgeCls}`}
-                          >
-                            {badge}
-                          </span>
-                          {active && (
-                            <Check className={`w-3.5 h-3.5 shrink-0 ${checkCls}`} />
-                          )}
-                        </div>
-                        <div className="text-[10px] text-neutral-500 dark:text-[#A8B0C2] truncate">
-                          {sub}
-                        </div>
-                      </div>
-                    </div>
-                  </button>
-                )
-              )}
+              {EXPERT_ACCOUNTS.map(renderAccountButton)}
             </div>
 
-            {/* 4b. Quick Supplier */}
-            <button
-              type="button"
-              disabled={loading}
-              onClick={() => handleSwitchRole("supplier")}
-              className={`w-full flex items-center justify-between px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all duration-150 cursor-pointer ${
-                session.role === "supplier"
-                  ? "bg-teal-50 dark:bg-teal-500/15 border-teal-200 dark:border-teal-400/45 text-teal-700 dark:text-teal-200"
-                  : "bg-white dark:bg-[#222735]/80 hover:bg-neutral-50 dark:hover:bg-[#293042] border-neutral-200 dark:border-[#2E3548] text-neutral-800 dark:text-[#F4F5F8]"
-              }`}
-            >
-              <div className="flex items-center gap-2.5 text-left">
-                <span className="p-1.5 rounded-lg bg-teal-100 dark:bg-teal-500/20 text-teal-600 dark:text-teal-300">
-                  <Truck className="w-4 h-4" />
-                </span>
-                <div>
-                  <div className="font-bold flex items-center gap-1.5">
-                    Nhà cung cấp
-                    {session.role === "supplier" && (
-                      <Check className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
-                    )}
-                  </div>
-                  <div className="text-[10px] text-neutral-500 dark:text-[#A8B0C2]">
-                    supplier@animora.vn • Điều hướng /supplier
-                  </div>
-                </div>
-              </div>
-            </button>
+            {SECONDARY_ACCOUNTS.map(renderAccountButton)}
 
-            {/* 5. Quick User */}
-            <button
-              type="button"
-              disabled={loading}
-              onClick={() => handleSwitchRole("user")}
-              className={`w-full flex items-center justify-between px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all duration-150 cursor-pointer ${
-                session.role === "user"
-                  ? "bg-emerald-50 dark:bg-emerald-500/15 border-emerald-200 dark:border-emerald-400/45 text-emerald-700 dark:text-emerald-200"
-                  : "bg-white dark:bg-[#222735]/80 hover:bg-neutral-50 dark:hover:bg-[#293042] border-neutral-200 dark:border-[#2E3548] text-neutral-800 dark:text-[#F4F5F8]"
-              }`}
-            >
-              <div className="flex items-center gap-2.5 text-left">
-                <span className="p-1.5 rounded-lg bg-emerald-100 dark:bg-emerald-500/20 text-emerald-600 dark:text-emerald-300">
-                  <User className="w-4 h-4" />
-                </span>
-                <div>
-                  <div className="font-bold flex items-center gap-1.5">
-                    User
-                    {session.role === "user" && (
-                      <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                    )}
-                  </div>
-                  <div className="text-[10px] text-neutral-500 dark:text-[#A8B0C2]">
-                    user@animora.vn • Điều hướng /
-                  </div>
-                </div>
-              </div>
-            </button>
-
-            {/* Quick Logout (only if logged in) */}
-            {session.isLoggedIn && (
+            {currentUser && (
               <button
                 type="button"
-                disabled={loading}
-                onClick={handleLogout}
-                className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold text-neutral-600 dark:text-[#C5CBD8] hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/15 border border-transparent dark:border-[#2B3142]/70 transition-all cursor-pointer"
+                disabled={Boolean(pendingId)}
+                onClick={() => void handleLogout()}
+                className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold text-neutral-600 dark:text-[#C5CBD8] hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/15 border border-transparent dark:border-[#2B3142]/70 transition-all cursor-pointer disabled:opacity-60"
               >
-                <LogOut className="w-3.5 h-3.5" />
+                {pendingId === "logout" ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <LogOut className="w-3.5 h-3.5" />
+                )}
                 <span>Đăng xuất về Khách (Guest)</span>
               </button>
             )}
@@ -639,7 +383,7 @@ export function DevRoleSwitcher() {
         onClick={() => setIsOpen((prev) => !prev)}
         aria-expanded={isOpen}
         title="Bấm để mở công cụ chuyển đổi nhanh vai trò Dev Mode"
-        className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-bold transition-all duration-200 border shadow-lg hover:scale-105 active:scale-95 focus:outline-none focus:ring-2 focus:ring-[#FF7F6B] cursor-pointer bg-white/90 dark:bg-[#181C26]/95 backdrop-blur-md border-neutral-200 dark:border-[#2B3142] text-neutral-800 dark:text-[#F4F5F8]"
+        className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-bold transition-all duration-200 border shadow-lg hover:scale-105 active:scale-95 focus:outline-none focus:ring-2 focus:ring-[#FF7F6B] cursor-pointer bg-white/95 dark:bg-[#181C26]/95 backdrop-blur-md border-neutral-200 dark:border-[#2B3142] text-neutral-800 dark:text-[#F4F5F8]"
       >
         <Wrench className="w-3.5 h-3.5 text-[#FF7F6B]" />
         <span>Dev Mode</span>

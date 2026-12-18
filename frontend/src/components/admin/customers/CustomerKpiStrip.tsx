@@ -11,7 +11,7 @@ import {
 import type {
   CustomerDirectoryKpis,
   CustomerWorkspaceMode,
-} from "@/utils/customerPolicy";
+} from "@/policies/customerPolicy";
 
 interface CustomerKpiStripProps {
   mode: CustomerWorkspaceMode;

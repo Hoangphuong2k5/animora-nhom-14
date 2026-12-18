@@ -23,7 +23,7 @@ import { TablePagination, usePagination } from "@/components/ui/table-pagination
 import type {
   PetDirectoryAuditCategory,
   PetDirectoryAuditEntry,
-} from "@/utils/petDirectoryPolicy";
+} from "@/policies/petDirectoryPolicy";
 import { formatDateTimeDdMmYyyy } from "@/utils/dateFormat";
 
 const CATEGORY_META: Record<
@@ -109,7 +109,7 @@ export function PetAuditLogDrawer({
       <SheetContent
         side="right"
         showCloseButton={true}
-        className="w-full data-[side=right]:w-full data-[side=right]:sm:max-w-xl p-0 gap-0 flex flex-col h-full bg-popover text-popover-foreground border-l border-border shadow-2xl"
+        className="w-full data-[side=right]:w-full data-[side=right]:sm:max-w-3xl p-0 gap-0 flex flex-col h-full bg-popover text-popover-foreground border-l border-border shadow-2xl"
       >
         <SheetHeader className="px-6 py-4 pr-12 border-b border-border shrink-0">
           <SheetTitle className="text-base font-heading font-extrabold flex items-center gap-2">
@@ -156,7 +156,7 @@ export function PetAuditLogDrawer({
                 { id: "medical_update", label: "Y tế BS" },
                 { id: "customer_note_confirm", label: "Xác nhận ghi chú" },
                 { id: "pet_restore", label: "Khôi phục QL" },
-                { id: "walkin_pet_create", label: "Vãng lai LT" },
+                { id: "walkin_pet_create", label: "Vãng lai" },
               ] as Array<{ id: "all" | PetDirectoryAuditCategory; label: string }>
             ).map((item) => (
               <button
@@ -186,7 +186,7 @@ export function PetAuditLogDrawer({
               </div>
             ) : (
               paginatedItems.map((entry) => {
-                const meta = CATEGORY_META[entry.category];
+                const meta = CATEGORY_META[entry.category] ?? CATEGORY_META.medical_update;
                 return (
                   <div
                     key={entry.id}
@@ -216,18 +216,18 @@ export function PetAuditLogDrawer({
                     </div>
 
                     <div className="p-2.5 rounded-xl bg-zinc-50 dark:bg-muted/50 border border-zinc-200/70 dark:border-border text-[11px] space-y-1">
-                      <div className="text-zinc-500 dark:text-muted-foreground">
+                      <div className="text-zinc-500 dark:text-muted-foreground break-words">
                         <span className="font-semibold">Trước:</span>{" "}
                         {entry.beforeState}
                       </div>
-                      <div className="text-zinc-900 dark:text-foreground">
+                      <div className="text-zinc-900 dark:text-foreground break-words">
                         <span className="font-semibold text-[#6B1F2E] dark:text-[#FF7F6B]">
                           Sau:
                         </span>{" "}
                         {entry.afterState}
                       </div>
                       {entry.reason && (
-                        <div className="text-zinc-600 dark:text-zinc-300 pt-0.5 border-t border-zinc-200/60 dark:border-border/60">
+                        <div className="text-zinc-600 dark:text-zinc-300 pt-0.5 border-t border-zinc-200/60 dark:border-border/60 break-words">
                           <span className="font-semibold">Lý do:</span>{" "}
                           {entry.reason}
                         </div>

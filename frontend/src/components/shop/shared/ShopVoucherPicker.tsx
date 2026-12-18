@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -12,17 +12,50 @@ import {
   X,
 } from 'lucide-react';
 import type { Language, UserAccount } from '@/types';
-import { formatVnd, validateCouponCode } from '@/utils/cartLogic';
+import { formatVnd } from '@/policies/cartLogic';
 import {
   VOUCHERS_SYNC_EVENT,
+  canUseVoucherRole,
   computeVoucherDiscountAmount,
-  getEffectiveVoucherStatus,
-  hasCustomerUsedVoucher,
-  isVoucherAllowedForCustomer,
-  isVoucherScopeCompatible,
-  readVouchersFromStorage,
   type ShopVoucher,
-} from '@/utils/voucherSync';
+  type VoucherScope,
+} from '@/sync/voucherSync';
+import {
+  fetchAvailableVouchersApi,
+  validateVoucherApi,
+  type AvailableVoucherDTO,
+} from '@/services/animora/orderApi';
+import { resolveAutoApplyVoucherDecision } from './voucherAutoApply';
+
+function mapAvailableVoucherDtoToShopVoucher(dto: AvailableVoucherDTO): ShopVoucher {
+  const rawScope = String(dto.applicableScope || dto.scope || 'shop').trim().toLowerCase();
+  const applicableScope: VoucherScope =
+    rawScope === 'service' || rawScope === 'all' ? rawScope : 'shop';
+  const rawType = String(dto.discountType || dto.discount_type || '').toUpperCase();
+  const discountType: 'percent' | 'fixed' = rawType.includes('FIXED') ? 'fixed' : 'percent';
+  const maxDiscountRaw = dto.maxDiscount ?? dto.max_discount_amount;
+  return {
+    id: String(dto.id ?? dto.voucher_id ?? dto.code),
+    code: String(dto.code || '').trim().toUpperCase(),
+    discountType,
+    discountValue: Number(dto.discountValue ?? dto.discount_value ?? 0),
+    minOrderValue: Number(dto.minOrderValue ?? dto.min_order_amount ?? 0),
+    maxDiscount:
+      maxDiscountRaw !== null && maxDiscountRaw !== undefined
+        ? Number(maxDiscountRaw)
+        : undefined,
+    applicableTo: dto.name || '',
+    applicableScope,
+    startDate: dto.startAt ? String(dto.startAt).slice(0, 10) : '',
+    endDate: dto.endAt ? String(dto.endAt).slice(0, 10) : '',
+    usedCount: Number(dto.usedCount ?? 0),
+    maxUsage: dto.usageLimit != null ? Number(dto.usageLimit) : 999999,
+    status: dto.isActive === false ? 'paused' : 'active',
+    isEmergencyComp: Boolean(dto.isEmergencyComp ?? dto.is_emergency_comp),
+    targetCustomerPhone: dto.targetCustomerPhone || undefined,
+    sourceBookingCode: dto.sourceBookingCode || undefined,
+  };
+}
 
 interface ShopVoucherPickerProps {
   lang: Language;
@@ -37,6 +70,8 @@ interface ShopVoucherPickerProps {
   customerPhone?: string | null;
   /** True khi Lễ tân áp hộ mã cho khách tại POS Quầy */
   onBehalfOfCustomer?: boolean;
+  /** Tự động áp dụng voucher khả dụng tốt nhất khi chưa có mã (mặc định true) */
+  autoApplyBest?: boolean;
   onApplyCoupon: (code: string) => void;
   onRemoveCoupon: () => void;
 }
@@ -57,6 +92,7 @@ export const ShopVoucherPicker = ({
   scope = 'shop',
   customerPhone = null,
   onBehalfOfCustomer = false,
+  autoApplyBest = true,
   onApplyCoupon,
   onRemoveCoupon,
 }: ShopVoucherPickerProps) => {
@@ -65,35 +101,65 @@ export const ShopVoucherPicker = ({
   const [codeInput, setCodeInput] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isListOpen, setIsListOpen] = useState(false);
+  const [isValidating, setIsValidating] = useState(false);
+  const [autoAppliedCode, setAutoAppliedCode] = useState<string | null>(null);
+  const userDismissedAutoApplyRef = useRef(false);
+  const lastAutoAttemptKeyRef = useRef('');
+  const onApplyCouponRef = useRef(onApplyCoupon);
+  const onRemoveCouponRef = useRef(onRemoveCoupon);
 
   useEffect(() => {
+    onApplyCouponRef.current = onApplyCoupon;
+    onRemoveCouponRef.current = onRemoveCoupon;
+  }, [onApplyCoupon, onRemoveCoupon]);
+
+  useEffect(() => {
+    userDismissedAutoApplyRef.current = false;
+    lastAutoAttemptKeyRef.current = '';
+    queueMicrotask(() => setAutoAppliedCode(null));
+  }, [currentUser?.id, scope]);
+
+  const canQueryVoucherApi = Boolean(
+    onBehalfOfCustomer || (currentUser && canUseVoucherRole(currentUser, false))
+  );
+
+  useEffect(() => {
+    if (!canQueryVoucherApi) {
+      return;
+    }
     let cancelled = false;
-    const syncVouchers = () => {
-      if (cancelled) return;
-      setVouchers(readVouchersFromStorage());
+    const syncVouchers = async () => {
+      try {
+        const rows = await fetchAvailableVouchersApi({
+          scope,
+          customerPhone: customerPhone || undefined,
+        });
+        if (cancelled) return;
+        setVouchers(rows.map(mapAvailableVoucherDtoToShopVoucher));
+      } catch {
+        if (!cancelled) {
+          setVouchers([]);
+        }
+      }
     };
-    queueMicrotask(syncVouchers);
-    window.addEventListener(VOUCHERS_SYNC_EVENT, syncVouchers);
-    window.addEventListener('storage', syncVouchers);
+    void syncVouchers();
+    const handleSyncEvent = () => {
+      void syncVouchers();
+    };
+    window.addEventListener(VOUCHERS_SYNC_EVENT, handleSyncEvent);
     return () => {
       cancelled = true;
-      window.removeEventListener(VOUCHERS_SYNC_EVENT, syncVouchers);
-      window.removeEventListener('storage', syncVouchers);
+      window.removeEventListener(VOUCHERS_SYNC_EVENT, handleSyncEvent);
     };
-  }, []);
+  }, [canQueryVoucherApi, customerPhone, scope, currentUser?.id]);
 
   const rankedVouchers = useMemo(() => {
-    const activeCompatible = vouchers.filter(
-      (v) =>
-        getEffectiveVoucherStatus(v) === 'active' &&
-        isVoucherScopeCompatible(v.applicableScope, scope) &&
-        isVoucherAllowedForCustomer(v, { currentUser, customerPhone })
-    );
-    return activeCompatible
+    if (!canQueryVoucherApi) return [];
+    return vouchers
       .map((v) => {
-        const alreadyUsed = hasCustomerUsedVoucher(v.code, currentUser, customerPhone);
+        const alreadyUsed = false;
         const shortfall = Math.max(0, v.minOrderValue - subtotal);
-        const eligible = !alreadyUsed && shortfall === 0;
+        const eligible = shortfall === 0;
         const previewDiscount = computeVoucherDiscountAmount(v, subtotal);
         return { voucher: v, alreadyUsed, shortfall, eligible, previewDiscount };
       })
@@ -104,17 +170,111 @@ export const ShopVoucherPicker = ({
           return a.voucher.isEmergencyComp ? -1 : 1;
         }
         if (a.eligible && b.eligible) return b.previewDiscount - a.previewDiscount;
-        if (a.alreadyUsed !== b.alreadyUsed) return a.alreadyUsed ? 1 : -1;
         return a.shortfall - b.shortfall;
       });
-  }, [currentUser, customerPhone, scope, subtotal, vouchers]);
+  }, [canQueryVoucherApi, subtotal, vouchers]);
+
+  const displayedVouchers = useMemo(() => {
+    const appliedUpper = appliedCouponCode?.trim().toUpperCase() || '';
+    return rankedVouchers.filter(
+      (item) =>
+        item.eligible ||
+        (Boolean(appliedUpper) &&
+          item.voucher.code.toUpperCase() === appliedUpper)
+    );
+  }, [appliedCouponCode, rankedVouchers]);
 
   const eligibleCount = rankedVouchers.filter((item) => item.eligible).length;
   const personalCompCount = rankedVouchers.filter(
     (item) => item.eligible && item.voucher.isEmergencyComp
   ).length;
 
-  const tryApplyCode = (rawCode: string) => {
+  useEffect(() => {
+    const decision = resolveAutoApplyVoucherDecision({
+      enabled: autoApplyBest,
+      canQuery: canQueryVoucherApi,
+      subtotal,
+      userDismissed: userDismissedAutoApplyRef.current,
+      appliedCouponCode,
+      autoAppliedCode,
+      rankedCandidates: rankedVouchers.map((item) => ({
+        code: item.voucher.code,
+        eligible: item.eligible,
+        previewDiscount: item.previewDiscount,
+        isEmergencyComp: item.voucher.isEmergencyComp,
+      })),
+    });
+
+    if (decision.type === 'noop') {
+      if (subtotal <= 0) {
+        lastAutoAttemptKeyRef.current = '';
+      }
+      return;
+    }
+
+    if (decision.type === 'clear') {
+      lastAutoAttemptKeyRef.current = '';
+      queueMicrotask(() => {
+        setAutoAppliedCode(null);
+        onRemoveCouponRef.current();
+      });
+      return;
+    }
+
+    const attemptKey = `${scope}|${decision.code}|${subtotal}|${customerPhone || ''}`;
+    if (lastAutoAttemptKeyRef.current === attemptKey) return;
+    lastAutoAttemptKeyRef.current = attemptKey;
+
+    let cancelled = false;
+    const applyBest = async () => {
+      const candidates = [decision.code, ...decision.fallbackCodes];
+      for (const candidateCode of candidates) {
+        if (cancelled) return;
+        try {
+          const res = await validateVoucherApi({
+            code: candidateCode,
+            subtotal,
+            scope,
+            customerPhone: customerPhone || null,
+          });
+          if (cancelled) return;
+          const confirmedCode = (res.voucher?.code || candidateCode)
+            .trim()
+            .toUpperCase();
+          setAutoAppliedCode(confirmedCode);
+          setErrorMsg(null);
+          onApplyCouponRef.current(confirmedCode);
+          return;
+        } catch {
+          // Thử âm thầm mã khả dụng tiếp theo nếu mã top 1 không đạt kiểm tra backend
+        }
+      }
+    };
+
+    void applyBest();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    autoApplyBest,
+    canQueryVoucherApi,
+    subtotal,
+    appliedCouponCode,
+    autoAppliedCode,
+    rankedVouchers,
+    scope,
+    customerPhone,
+  ]);
+
+  const handleRemoveCoupon = () => {
+    userDismissedAutoApplyRef.current = true;
+    lastAutoAttemptKeyRef.current = '';
+    setAutoAppliedCode(null);
+    setErrorMsg(null);
+    onRemoveCouponRef.current();
+  };
+
+  const tryApplyCode = async (rawCode: string) => {
     const normalized = rawCode.trim().toUpperCase();
     setErrorMsg(null);
     if (!normalized) {
@@ -123,22 +283,42 @@ export const ShopVoucherPicker = ({
       );
       return;
     }
-    const check = validateCouponCode(normalized, subtotal, lang, {
-      currentUser,
-      customerPhone,
-      onBehalfOfCustomer,
-      scope,
-    });
-    if (!check.valid) {
+    if (!canQueryVoucherApi) {
       setErrorMsg(
-        check.errorMessage ||
-          (isVi ? 'Mã giảm giá không hợp lệ.' : 'Invalid voucher code.')
+        !currentUser
+          ? isVi
+            ? 'Vui lòng đăng nhập tài khoản Khách hàng để áp dụng mã giảm giá.'
+            : 'Please sign in as a Customer to apply a voucher code.'
+          : isVi
+            ? 'Chỉ tài khoản Khách hàng mới được phép áp dụng voucher.'
+            : 'Only Customer accounts can apply vouchers.'
       );
       return;
     }
-    onApplyCoupon(normalized);
-    setCodeInput('');
-    setIsListOpen(false);
+    setIsValidating(true);
+    try {
+      const res = await validateVoucherApi({
+        code: normalized,
+        subtotal,
+        scope,
+        customerPhone: customerPhone || null,
+      });
+      userDismissedAutoApplyRef.current = false;
+      setAutoAppliedCode(null);
+      onApplyCoupon(res.voucher?.code || normalized);
+      setCodeInput('');
+      setIsListOpen(false);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error && err.message
+          ? err.message
+          : isVi
+            ? 'Mã giảm giá không hợp lệ hoặc không đủ điều kiện.'
+            : 'Invalid or ineligible voucher code.'
+      );
+    } finally {
+      setIsValidating(false);
+    }
   };
 
   return (
@@ -164,7 +344,7 @@ export const ShopVoucherPicker = ({
           )}
         </span>
 
-        {rankedVouchers.length > 0 && (
+        {displayedVouchers.length > 0 && (
           <button
             type="button"
             data-testid="checkout-toggle-voucher-list-btn"
@@ -174,12 +354,8 @@ export const ShopVoucherPicker = ({
           >
             <span>
               {isVi
-                ? eligibleCount > 0
-                  ? `Chọn mã (${eligibleCount} khả dụng)`
-                  : `Xem mã (${rankedVouchers.length})`
-                : eligibleCount > 0
-                ? `Pick (${eligibleCount} available)`
-                : `View (${rankedVouchers.length})`}
+                ? `Chọn mã (${eligibleCount} khả dụng)`
+                : `Pick (${eligibleCount} available)`}
             </span>
             {isListOpen ? (
               <ChevronUp className="w-3.5 h-3.5" />
@@ -247,15 +423,22 @@ export const ShopVoucherPicker = ({
         <button
           type="button"
           data-testid="checkout-voucher-apply-btn"
-          onClick={() => tryApplyCode(codeInput)}
-          className="h-11 px-4 rounded-2xl border-[1.5px] text-xs sm:text-[13px] font-extrabold shrink-0 transition-colors hover:bg-[var(--surface-2)] focus-visible:outline-2 focus-visible:outline-[#FF7F6B] cursor-pointer"
+          disabled={isValidating}
+          onClick={() => void tryApplyCode(codeInput)}
+          className="h-11 px-4 rounded-2xl border-[1.5px] text-xs sm:text-[13px] font-extrabold shrink-0 transition-colors hover:bg-[var(--surface-2)] focus-visible:outline-2 focus-visible:outline-[#FF7F6B] cursor-pointer disabled:opacity-60"
           style={{
             borderColor: 'var(--primary)',
             color: 'var(--primary)',
             backgroundColor: 'var(--surface)',
           }}
         >
-          {isVi ? 'Áp dụng' : 'Apply'}
+          {isValidating
+            ? isVi
+              ? 'Đang kiểm tra...'
+              : 'Checking...'
+            : isVi
+              ? 'Áp dụng'
+              : 'Apply'}
         </button>
       </div>
 
@@ -287,14 +470,17 @@ export const ShopVoucherPicker = ({
             <span className="truncate">
               {appliedCouponCode} (-{formatVnd(discountAmount)})
             </span>
+            {autoAppliedCode &&
+              appliedCouponCode.trim().toUpperCase() === autoAppliedCode && (
+                <span className="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-[var(--primary)]/12 text-[var(--primary)] shrink-0">
+                  {isVi ? 'Tự động' : 'Auto'}
+                </span>
+              )}
           </span>
           <button
             type="button"
             data-testid="checkout-remove-coupon-btn"
-            onClick={() => {
-              setErrorMsg(null);
-              onRemoveCoupon();
-            }}
+            onClick={handleRemoveCoupon}
             className="inline-flex items-center gap-0.5 underline font-extrabold shrink-0 cursor-pointer"
           >
             <X className="w-3 h-3" />
@@ -304,12 +490,12 @@ export const ShopVoucherPicker = ({
       )}
 
       {/* Danh sách voucher khả dụng từ kho Quản lý */}
-      {isListOpen && rankedVouchers.length > 0 && (
+      {isListOpen && displayedVouchers.length > 0 && (
         <div
           data-testid="checkout-voucher-list"
           className="space-y-2 max-h-[220px] overflow-y-auto pr-1 pt-0.5"
         >
-          {rankedVouchers.map(
+          {displayedVouchers.map(
             ({ voucher, alreadyUsed, shortfall, eligible, previewDiscount }) => {
               const isSelected =
                 Boolean(appliedCouponCode) &&
@@ -395,7 +581,7 @@ export const ShopVoucherPicker = ({
                   {isSelected ? (
                     <button
                       type="button"
-                      onClick={() => onRemoveCoupon()}
+                      onClick={handleRemoveCoupon}
                       className="px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold border shrink-0 cursor-pointer"
                       style={{
                         borderColor: 'var(--primary)',

@@ -12,8 +12,13 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { Booking, Language, PageId, Pet, UserAccount, Vaccination } from '@/types';
-import { saveNewPetProfileToStorage } from '@/data/serviceBookingData';
-import { PetProfileEntity, WeightLog } from '@/data/petProfilesData';
+import { PetProfileEntity } from '@/data/petProfilesData';
+import {
+  createPetApi,
+  mapBackendPetToProfileEntity,
+  mapSpeciesViToCode,
+} from '@/services/animora/petApi';
+import { PET_SYNC_EVENT } from '@/utils/medicationReminders';
 import {
   useServiceBookingWizard,
   type CounterBookingContext,
@@ -39,6 +44,13 @@ interface ServiceBookingPageProps {
   onAddPet?: (newPet: Pet, newVaccinations: Vaccination[]) => void;
   onNavigate: (page: PageId) => void;
   onNavigateBookingUrl: (path: string) => void;
+  onShowToast?: (text: string) => void;
+  onRequireLoginForConfirm?: (
+    targetUrl: string,
+    serviceSlug: string,
+    serviceName: string,
+    serviceNameEn: string
+  ) => void;
   counterContext?: CounterBookingContext;
   embeddedInPortal?: boolean;
 }
@@ -55,6 +67,8 @@ export const ServiceBookingPage = ({
   onAddPet,
   onNavigate,
   onNavigateBookingUrl,
+  onShowToast,
+  onRequireLoginForConfirm,
   counterContext,
   embeddedInPortal = false,
 }: ServiceBookingPageProps) => {
@@ -95,12 +109,10 @@ export const ServiceBookingPage = ({
     onAddBooking,
     onAddPet,
     onNavigateBookingUrl,
+    onShowToast,
+    onRequireLoginForConfirm,
     counterContext,
   });
-
-  if (!embeddedInPortal && !currentUser) {
-    return null;
-  }
 
   if (wizard.isOnSuccessPath) {
     return (
@@ -331,12 +343,17 @@ export const ServiceBookingPage = ({
               {wizard.formState.step === 1 && (
                 <Step1ServiceAndSchedule
                   lang={lang}
+                  isGuest={!currentUser && !counterContext?.isCounterChannel}
                   formState={wizard.formState}
                   selectedService={wizard.selectedService}
+                  selectedSavedPet={wizard.selectedSavedPet}
+                  resolvedPetSpecies={wizard.resolvedPetSpecies}
+                  petWeightKg={wizard.parsedPetWeightKg}
                   multiServicePlan={wizard.multiServicePlan}
                   onToggleExtraService={wizard.toggleExtraService}
                   pets={pets}
                   bookings={bookings}
+                  liveDoctors={wizard.liveDoctors}
                   todayIso={wizard.todayIso}
                   maxDateIso={wizard.maxDateIso}
                   viDateText={wizard.viDateText}
@@ -375,7 +392,9 @@ export const ServiceBookingPage = ({
                   emailInputRef={emailInputRef}
                   petNameInputRef={petNameInputRef}
                   onChangePet={() => wizard.goToStep(1)}
-                  onOpenAddPetModal={() => setIsAddPetModalOpen(true)}
+                  onOpenAddPetModal={
+                    currentUser ? () => setIsAddPetModalOpen(true) : undefined
+                  }
                   onUpdateField={wizard.updateField}
                   onMarkTouched={(field) =>
                     wizard.setTouched((prev) => ({ ...prev, [field]: true }))
@@ -395,6 +414,7 @@ export const ServiceBookingPage = ({
                   multiServicePlan={wizard.multiServicePlan}
                   estimatedPriceDisplay={wizard.estimatedPriceDisplay}
                   submitError={wizard.submitError}
+                  step3Submitted={wizard.step3Submitted}
                   errorTextColor={errorTextColor}
                   stepHeadingRef={stepHeadingRef}
                   consentCheckboxRef={consentCheckboxRef}
@@ -414,6 +434,7 @@ export const ServiceBookingPage = ({
               <MobileBookingSummaryBar
                 lang={lang}
                 selectedService={wizard.selectedService}
+                multiServicePlan={wizard.multiServicePlan}
                 formState={wizard.formState}
                 estimatedPriceDisplay={wizard.estimatedPriceDisplay}
                 mobileSummaryOpen={wizard.mobileSummaryOpen}
@@ -423,7 +444,7 @@ export const ServiceBookingPage = ({
               />
 
               <div
-                className="mt-6 pt-5 border-t flex items-center justify-between gap-3"
+                className="mt-6 pt-5 border-t flex flex-wrap items-center justify-between gap-3"
                 style={{ borderColor: 'var(--border)' }}
               >
                 {wizard.formState.step > 1 ? (
@@ -470,7 +491,7 @@ export const ServiceBookingPage = ({
                   <button
                     type="submit"
                     data-testid="wizard-submit-btn"
-                    disabled={!wizard.formState.consentContact || wizard.isSubmitting}
+                    disabled={wizard.isSubmitting}
                     className="btn-primary min-h-[46px] px-8 py-2.5 text-sm sm:text-[15px] font-bold inline-flex items-center justify-center gap-2 shadow-md disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-2 focus-visible:outline-[#FF7F6B]"
                   >
                     {wizard.isSubmitting ? (
@@ -478,7 +499,29 @@ export const ServiceBookingPage = ({
                     ) : (
                       <CheckCircle2 className="w-4 h-4" />
                     )}
-                    <span>{isVi ? 'Xác nhận đặt lịch' : 'Confirm booking'}</span>
+                    <span>
+                      {!currentUser && !counterContext?.isCounterChannel
+                        ? isVi
+                          ? 'Đăng nhập & xác nhận lịch'
+                          : 'Sign in & confirm booking'
+                        : !counterContext?.isCounterChannel &&
+                            (wizard.formState.paymentTiming ||
+                              wizard.selectedService.defaultPaymentTiming) === 'prepaid'
+                          ? wizard.isSubmitting
+                            ? isVi
+                              ? 'Đang chuyển sang PayOS...'
+                              : 'Redirecting to PayOS...'
+                            : isVi
+                              ? 'Xác nhận & Thanh toán PayOS'
+                              : 'Confirm & Pay via PayOS'
+                          : wizard.isSubmitting
+                            ? isVi
+                              ? 'Đang xác nhận...'
+                              : 'Confirming...'
+                            : isVi
+                              ? 'Xác nhận đặt lịch'
+                              : 'Confirm booking'}
+                    </span>
                   </button>
                 )}
               </div>
@@ -489,6 +532,9 @@ export const ServiceBookingPage = ({
         <BookingSummarySidebar
           lang={lang}
           selectedService={wizard.selectedService}
+          selectedSavedPet={wizard.selectedSavedPet}
+          resolvedPetSpecies={wizard.resolvedPetSpecies}
+          petWeightKg={wizard.parsedPetWeightKg}
           multiServicePlan={wizard.multiServicePlan}
           formState={wizard.formState}
           estimatedPriceDisplay={wizard.estimatedPriceDisplay}
@@ -501,11 +547,57 @@ export const ServiceBookingPage = ({
         open={isAddPetModalOpen}
         lang={lang}
         onOpenChange={setIsAddPetModalOpen}
-        onAddNewPet={(created: PetProfileEntity, initialWeightLog: WeightLog) => {
-          saveNewPetProfileToStorage(created, initialWeightLog, currentUser);
-          onAddPet?.(created, []);
-          wizard.handleSelectSavedPet(created);
-          setIsAddPetModalOpen(false);
+        onAddNewPet={async (created: PetProfileEntity) => {
+          if (!currentUser) {
+            throw new Error(
+              isVi
+                ? 'Vui lòng đăng nhập để tạo và lưu hồ sơ thú cưng vào tài khoản.'
+                : 'Please sign in to create and save a pet profile to your account.'
+            );
+          }
+
+          const weightNum = Number.parseFloat(
+            String(created.weight || '').replace(/[^\d.,]/g, '').replace(',', '.')
+          );
+
+          try {
+            const savedDto = await createPetApi({
+              name: created.name.trim(),
+              species_code: mapSpeciesViToCode(created.species),
+              breed: created.breed?.trim() || null,
+              gender: created.gender === 'Cái' ? 'FEMALE' : 'MALE',
+              birth_date: created.birthDate || null,
+              coat_color: created.coatColor || null,
+              avatar_url: created.photo || null,
+              weight_kg: Number.isFinite(weightNum) && weightNum > 0 ? weightNum : null,
+              allergies:
+                created.allergies && created.allergies !== 'Không có'
+                  ? created.allergies
+                  : null,
+              special_behaviors: created.specialBehavior || null,
+              neutered_status: created.neutered ? 'NEUTERED' : 'INTACT',
+              notes: created.note || null,
+            });
+            const resolvedPet = mapBackendPetToProfileEntity(
+              savedDto,
+              currentUser.fullName || 'Khách hàng Animora'
+            ).profile;
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(new Event(PET_SYNC_EVENT));
+            }
+            onAddPet?.(resolvedPet, []);
+            wizard.handleSelectSavedPet(resolvedPet);
+            setIsAddPetModalOpen(false);
+          } catch (err) {
+            const message =
+              err instanceof Error && err.message
+                ? err.message
+                : isVi
+                  ? 'Không thể lưu hồ sơ thú cưng lên máy chủ. Vui lòng thử lại.'
+                  : 'Could not save the pet profile to the server. Please try again.';
+            onShowToast?.(message);
+            throw new Error(message);
+          }
         }}
       />
     </div>

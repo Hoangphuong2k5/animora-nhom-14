@@ -22,10 +22,6 @@ const nextConfig: NextConfig = {
     remotePatterns: [
       {
         protocol: "https",
-        hostname: "cdn.dummyjson.com",
-      },
-      {
-        protocol: "https",
         hostname: "images.unsplash.com",
       },
     ],
@@ -38,6 +34,24 @@ const nextConfig: NextConfig = {
       {
         source: "/api/v1/:path*",
         destination: `${backendOrigin}/api/v1/:path*`,
+      },
+      {
+        source: "/uploads/:path*",
+        destination: `${backendOrigin}/uploads/:path*`,
+      },
+    ];
+  },
+  async redirects() {
+    return [
+      {
+        source: "/dang-nhap",
+        destination: "/login",
+        permanent: false,
+      },
+      {
+        source: "/dang-ky",
+        destination: "/register",
+        permanent: false,
       },
     ];
   },

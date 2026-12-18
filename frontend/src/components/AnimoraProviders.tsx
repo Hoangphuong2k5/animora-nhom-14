@@ -9,6 +9,7 @@ import { CartProvider } from '@/contexts/CartContext';
 import { AuthProvider } from '@/contexts/AuthContext';
 import { I18nProvider } from '@/components/providers/I18nProvider';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { useLiveClinicSettings } from '@/hooks/portal/useLiveClinicSettings';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -38,12 +39,18 @@ function PortalThemeSync() {
   return null;
 }
 
+function LiveSystemSettingsSync() {
+  useLiveClinicSettings();
+  return null;
+}
+
 export const AppProviders = ({ children }: { children: React.ReactNode }) => {
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeProvider>
         <Suspense fallback={null}>
           <PortalThemeSync />
+          <LiveSystemSettingsSync />
         </Suspense>
         <LanguageProvider>
           <I18nProvider defaultLocale="vi">

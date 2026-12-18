@@ -39,7 +39,7 @@ export function AuditLogPanel({ logs, hasGlobalFilter }: AuditLogPanelProps) {
   }, [logs, category]);
 
   const { currentPage, setCurrentPage, totalPages, paginatedItems } =
-    usePagination(filtered, 8);
+    usePagination(filtered, 5);
 
   return (
     <div className="space-y-4">
@@ -243,11 +243,11 @@ export function AuditLogPanel({ logs, hasGlobalFilter }: AuditLogPanelProps) {
                 )}
 
                 <div className="grid grid-cols-1 gap-2.5">
-                  <div className="p-3 rounded-xl bg-zinc-50 dark:bg-muted/40 border border-zinc-200/80 dark:border-border">
+                  <div className="p-3 rounded-xl bg-zinc-50 dark:bg-muted/40 border border-zinc-200/80 dark:border-border min-w-0">
                     <div className="text-[10px] uppercase font-bold text-zinc-400 mb-1">
                       Trước thay đổi
                     </div>
-                    <div className="text-zinc-700 dark:text-zinc-200 font-medium leading-relaxed">
+                    <div className="text-zinc-700 dark:text-zinc-200 font-medium leading-relaxed break-words">
                       {selectedLog.beforeState}
                     </div>
                   </div>
@@ -256,11 +256,11 @@ export function AuditLogPanel({ logs, hasGlobalFilter }: AuditLogPanelProps) {
                     <ArrowRight className="w-4 h-4 text-zinc-400 rotate-90" />
                   </div>
 
-                  <div className="p-3 rounded-xl bg-emerald-500/5 border border-emerald-500/25">
+                  <div className="p-3 rounded-xl bg-emerald-500/5 border border-emerald-500/25 min-w-0">
                     <div className="text-[10px] uppercase font-bold text-emerald-600 dark:text-emerald-400 mb-1">
                       Sau thay đổi
                     </div>
-                    <div className="text-zinc-900 dark:text-foreground font-bold leading-relaxed">
+                    <div className="text-zinc-900 dark:text-foreground font-bold leading-relaxed break-words">
                       {selectedLog.afterState}
                     </div>
                   </div>

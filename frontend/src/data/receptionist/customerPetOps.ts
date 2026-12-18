@@ -1,4 +1,5 @@
 import type { Pet, UserAccount } from "@/types";
+import { resolvePetSpeciesFallback } from "@/utils/mediaFallbacks";
 import {
   cleanBookingPhoneDigits,
   formatBookingPhoneOnBlur,
@@ -17,13 +18,66 @@ import { validatePetWeightForSpecies } from "./petWeightConstraints";
 // 1. CHUẨN HÓA SĐT & QUẢN LÝ KHÁCH VÃNG LAI / TÀI KHOẢN WEB (MỤC 6.1 & 6.5)
 // ============================================================================
 
+export function extractExactVietnamPhoneDigits(raw: string): string | null {
+  const trimmed = (raw || "").trim();
+  if (!trimmed || /[^\d+\s.\-()]/.test(trimmed)) return null;
+  let digits = trimmed.replace(/\D/g, "");
+  if (
+    trimmed.startsWith("+84") ||
+    (digits.startsWith("84") && digits.length >= 11)
+  ) {
+    const rest = digits.slice(2);
+    digits = rest.startsWith("0") ? rest : `0${rest}`;
+  }
+  return digits;
+}
+
 export function normalizeVietnamPhone(raw: string): string {
+  const exact = extractExactVietnamPhoneDigits(raw);
+  if (exact && exact.length <= 10) return exact;
+  if (exact) return exact;
   return cleanBookingPhoneDigits(raw || "");
 }
 
 export function isValidVietnamPhone(raw: string): boolean {
-  const digits = normalizeVietnamPhone(raw);
-  return /^(03|05|07|08|09)\d{8}$/.test(digits);
+  const digits = extractExactVietnamPhoneDigits(raw);
+  return Boolean(digits && /^(03|05|07|08|09)\d{8}$/.test(digits));
+}
+
+export function validateWalkInCustomerPhone(raw: string): string | null {
+  const trimmed = (raw || "").trim();
+  if (!trimmed) {
+    return "Vui lòng nhập số điện thoại 10 số.";
+  }
+  const digits = extractExactVietnamPhoneDigits(trimmed);
+  if (digits === null) {
+    return "Số điện thoại chỉ được chứa chữ số.";
+  }
+  if (digits.length !== 10) {
+    return `Số điện thoại phải gồm đúng 10 chữ số (hiện tại ${digits.length} số).`;
+  }
+  if (!/^(03|05|07|08|09)\d{8}$/.test(digits)) {
+    return "Số điện thoại phải bắt đầu bằng 03, 05, 07, 08 hoặc 09.";
+  }
+  return null;
+}
+
+export function validateWalkInCustomerName(raw: string): string | null {
+  const trimmed = (raw || "").trim().replace(/\s+/g, " ");
+  if (!trimmed) {
+    return "Vui lòng nhập họ và tên khách hàng.";
+  }
+  if (/\d/.test(trimmed)) {
+    return "Họ và tên không được chứa chữ số.";
+  }
+  if (!/^[\p{L}\s'.-]+$/u.test(trimmed)) {
+    return "Họ và tên chỉ được chứa chữ cái và khoảng trắng.";
+  }
+  const letterCount = trimmed.replace(/[^\p{L}]/gu, "").length;
+  if (letterCount < 2 || trimmed.length > 80) {
+    return "Họ và tên cần từ 2 đến 80 ký tự chữ.";
+  }
+  return null;
 }
 
 export function findCustomerByPhone(
@@ -64,9 +118,10 @@ export function findOrCreateWalkInCustomer(params: {
     };
   }
 
-  const trimmedName = (params.fullName || "").trim();
-  if (trimmedName.length < 2) {
-    throw new Error("Vui lòng nhập họ và tên khách hàng (tối thiểu 2 ký tự).");
+  const trimmedName = (params.fullName || "").trim().replace(/\s+/g, " ");
+  const nameErr = validateWalkInCustomerName(trimmedName);
+  if (nameErr) {
+    throw new Error(nameErr);
   }
 
   const newCustomer: WalkInCustomerRecord = {
@@ -252,14 +307,7 @@ export function mapWalkInPetToUiPet(pet: WalkInPetRecord): Pet {
     weight: `${pet.weightKg} kg`,
     allergies: pet.allergies,
     note: pet.behaviorNote,
-    photo:
-      pet.species === "Mèo"
-        ? "/assets/images/about_fluffy_cat_1793177483392.jpg"
-        : pet.species === "Thỏ"
-        ? "/assets/adoption/tuyet-nhung-1.jpg"
-        : pet.species === "Chuột"
-        ? "/assets/adoption/banh-quy-1.jpg"
-        : "/assets/images/hero_golden_retriever_1793177482877.jpg",
+    photo: resolvePetSpeciesFallback(pet.species, pet.id || pet.name),
     nextCheckupDate: "",
     owner: pet.ownerName,
   };

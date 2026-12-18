@@ -3,7 +3,7 @@
 import { useState, useMemo } from "react";
 import { ExpertAppointment, ExpertServiceDef } from "@/types/expert.type";
 import { getTodayLocalIso } from "@/utils/dateFormat";
-import { getCurrentWeekMondayIso } from "@/utils/expertPolicy";
+import { getCurrentWeekMondayIso } from "@/policies/expertPolicy";
 
 function parseTimeToMinutes(hhmm: string): number | null {
   const [h, m] = hhmm.split(":").map(Number);

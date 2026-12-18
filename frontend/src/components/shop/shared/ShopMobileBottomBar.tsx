@@ -1,6 +1,6 @@
 import React from 'react';
 import type { Language } from '@/types';
-import { formatVnd } from '@/utils/cartLogic';
+import { formatVnd } from '@/policies/cartLogic';
 
 interface ShopMobileBottomBarProps {
   lang: Language;
@@ -32,7 +32,7 @@ export const ShopMobileBottomBar = ({
   return (
     <div
       data-testid={testIds?.bar}
-      className="lg:hidden fixed bottom-0 left-0 right-0 z-40 border-t px-4 py-3 shadow-2xl"
+      className="lg:hidden fixed bottom-0 left-0 right-0 z-40 border-t px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] shadow-2xl"
       style={{
         backgroundColor: 'var(--surface)',
         borderColor: 'var(--border)',

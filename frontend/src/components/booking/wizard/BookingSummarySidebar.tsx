@@ -10,11 +10,12 @@ import {
   Sparkles,
   Stethoscope,
 } from 'lucide-react';
-import { Language } from '@/types';
+import { Language, Pet } from '@/types';
 import { useLiveClinicSettings } from '@/hooks/portal/useLiveClinicSettings';
-import { ServiceEntity } from '@/data/servicesData';
+import { formatServicePrice, ServiceEntity } from '@/data/servicesData';
 import {
   calculateServiceEndTime,
+  estimateServicePrice,
   formatIsoDateForDisplay,
   getPetTypeLabel,
 } from '@/data/serviceBookingData';
@@ -25,6 +26,9 @@ import { ServiceIcon } from '../shared/ServiceIcon';
 interface BookingSummarySidebarProps {
   lang: Language;
   selectedService: ServiceEntity;
+  selectedSavedPet?: Pet | null;
+  resolvedPetSpecies?: string;
+  petWeightKg?: number;
   multiServicePlan?: WizardMultiServicePlan;
   formState: ServiceBookingDraft;
   estimatedPriceDisplay: string;
@@ -35,6 +39,9 @@ interface BookingSummarySidebarProps {
 export const BookingSummarySidebar = ({
   lang,
   selectedService,
+  selectedSavedPet,
+  resolvedPetSpecies,
+  petWeightKg,
   multiServicePlan,
   formState,
   estimatedPriceDisplay,
@@ -56,7 +63,7 @@ export const BookingSummarySidebar = ({
   return (
     <aside
       data-testid="booking-summary-sidebar"
-      className="w-full min-[960px]:w-[38%] min-[960px]:sticky space-y-4"
+      className="hidden min-[960px]:block w-full min-[960px]:w-[38%] min-[960px]:sticky space-y-4"
       style={{ top: 'calc(var(--nav-h) + 20px)' }}
     >
       <div
@@ -110,42 +117,65 @@ export const BookingSummarySidebar = ({
             </span>
 
             <div className="space-y-2">
-              {serviceList.map((srv, idx) => (
-                <div
-                  key={srv.slug}
-                  className="flex items-center gap-3 p-2.5 rounded-2xl border"
-                  style={{
-                    backgroundColor: 'var(--bg)',
-                    borderColor: 'var(--border)',
-                  }}
-                >
+              {serviceList.map((srv, idx) => {
+                const matchedItem = multiServicePlan?.items.find(
+                  (it) => it.serviceSlug === srv.slug
+                );
+                const linePrice =
+                  matchedItem?.basePrice ??
+                  estimateServicePrice(
+                    srv,
+                    formState.weightRange,
+                    resolvedPetSpecies ||
+                      selectedSavedPet?.species ||
+                      formState.petType,
+                    petWeightKg
+                  );
+                return (
                   <div
-                    className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
+                    key={srv.slug}
+                    className="flex items-center gap-3 p-2.5 rounded-2xl border"
                     style={{
-                      backgroundColor:
-                        idx === 0 ? 'var(--primary)' : 'var(--surface-2)',
-                      color: idx === 0 ? 'var(--on-primary)' : 'var(--primary)',
+                      backgroundColor: 'var(--bg)',
+                      borderColor: 'var(--border)',
                     }}
                   >
-                    <ServiceIcon type={srv.icon} className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <h3
-                      data-testid={idx === 0 ? 'summary-service-name' : undefined}
-                      className="font-heading text-sm font-bold leading-snug truncate"
-                      style={{ color: 'var(--text)' }}
+                    <div
+                      className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
+                      style={{
+                        backgroundColor:
+                          idx === 0 ? 'var(--primary)' : 'var(--surface-2)',
+                        color: idx === 0 ? 'var(--on-primary)' : 'var(--primary)',
+                      }}
                     >
-                      {srv.name[lang]}
-                    </h3>
-                    <span
-                      className="text-[11px] font-medium"
-                      style={{ color: 'var(--text-muted)' }}
-                    >
-                      {srv.duration[lang]}
-                    </span>
+                      <ServiceIcon type={srv.icon} className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <h3
+                        data-testid={idx === 0 ? 'summary-service-name' : undefined}
+                        className="font-heading text-sm font-bold leading-snug truncate"
+                        style={{ color: 'var(--text)' }}
+                      >
+                        {srv.name[lang]}
+                      </h3>
+                      <span
+                        className="text-[11px] font-medium"
+                        style={{ color: 'var(--text-muted)' }}
+                      >
+                        {srv.duration[lang]}
+                      </span>
+                    </div>
+                    {linePrice > 0 && (
+                      <span
+                        className="text-xs font-extrabold tabular-nums shrink-0"
+                        style={{ color: 'var(--primary)' }}
+                      >
+                        {formatServicePrice(linePrice)}
+                      </span>
+                    )}
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
 
@@ -167,7 +197,17 @@ export const BookingSummarySidebar = ({
                 className="font-bold text-right"
                 style={{ color: 'var(--text)' }}
               >
-                {formState.petName || getPetTypeLabel(formState.petType, lang)}
+                {(() => {
+                  const displaySpecies =
+                    selectedSavedPet?.species ||
+                    resolvedPetSpecies ||
+                    getPetTypeLabel(formState.petType, lang);
+                  const weightSuffix = petWeightKg ? ` · ${petWeightKg}kg` : '';
+                  if (formState.petName) {
+                    return `${formState.petName} · ${displaySpecies}${weightSuffix}`;
+                  }
+                  return `${displaySpecies}${weightSuffix}`;
+                })()}
               </span>
             </div>
 
@@ -226,7 +266,7 @@ export const BookingSummarySidebar = ({
                 ) : (
                   <span className="inline-flex items-center gap-1">
                     <Sparkles className="w-3 h-3" style={{ color: 'var(--primary)' }} />
-                    <span>{isVi ? 'Tự phân công (0₫)' : 'Auto-assign (0₫)'}</span>
+                    <span>{isVi ? 'Tự phân công (0đ)' : 'Auto-assign (0đ)'}</span>
                   </span>
                 )}
               </span>

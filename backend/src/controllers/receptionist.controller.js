@@ -7,6 +7,74 @@ class ReceptionistController {
     this.service = service;
   }
 
+  // 0. Danh sách vận hành quầy
+  listAppointments = async (req, res, next) => {
+    try {
+      const data = await this.service.listCounterAppointments(req.query);
+      return res.status(StatusCodes.OK).json({ success: true, data });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  listCustomers = async (req, res, next) => {
+    try {
+      const data = await this.service.listCustomers(req.query);
+      return res.status(StatusCodes.OK).json({ success: true, data });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  listMyLeaves = async (req, res, next) => {
+    try {
+      const data = await this.service.listMyLeaves(req.user);
+      return res.status(StatusCodes.OK).json({ success: true, data });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  listInvoices = async (req, res, next) => {
+    try {
+      const data = await this.service.listInvoices(req.query);
+      return res.status(StatusCodes.OK).json({ success: true, data });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  listManualLedgers = async (req, res, next) => {
+    try {
+      const data = await this.service.listManualLedgers(req.query);
+      return res.status(StatusCodes.OK).json({ success: true, data });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  createManualLedger = async (req, res, next) => {
+    try {
+      const data = await this.service.createManualLedger(req.user, req.body);
+      return res.status(StatusCodes.CREATED).json({
+        success: true,
+        message: 'Ghi nhận giao dịch thu bù / hoàn tiền thủ công thành công',
+        data,
+      });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  listAuditLogs = async (req, res, next) => {
+    try {
+      const data = await this.service.listAuditLogs(req.query);
+      return res.status(StatusCodes.OK).json({ success: true, data });
+    } catch (error) {
+      next(error);
+    }
+  };
+
   // 1. Tra cứu khách hàng theo SĐT
   lookupCustomer = async (req, res, next) => {
     try {
@@ -49,13 +117,13 @@ class ReceptionistController {
     }
   };
 
-  // 4. Tạo Lịch hẹn tại quầy POS
+  // 4. Tạo Lịch hẹn tại quầy
   createCounterBooking = async (req, res, next) => {
     try {
       const result = await this.service.createCounterBooking(req.user, req.body);
       return res.status(StatusCodes.CREATED).json({
         success: true,
-        message: 'Tạo lịch hẹn tại quầy POS thành công',
+        message: 'Tạo lịch hẹn tại quầy thành công',
         data: result,
       });
     } catch (error) {

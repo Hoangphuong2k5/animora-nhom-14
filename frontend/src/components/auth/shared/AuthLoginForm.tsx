@@ -60,7 +60,7 @@ export const AuthLoginForm = ({
             data-testid="login-identifier-input"
             value={loginIdentifier}
             onChange={(e) => setLoginIdentifier(e.target.value)}
-            placeholder="phanthidinhthuy6@gmail.com / 0901234567"
+            placeholder="ban@example.com / 0901 234 567"
             className="w-full bg-transparent text-[14px] font-semibold text-[var(--text)] outline-none"
           />
         </div>
@@ -91,7 +91,15 @@ export const AuthLoginForm = ({
         <button
           type="button"
           onClick={() => setShowLoginPass((prev) => !prev)}
-          aria-label="Toggle password visibility"
+          aria-label={
+            lang === 'vi'
+              ? showLoginPass
+                ? 'Ẩn mật khẩu'
+                : 'Hiện mật khẩu'
+              : showLoginPass
+                ? 'Hide password'
+                : 'Show password'
+          }
           className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--text)] transition-colors cursor-pointer"
         >
           {showLoginPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}

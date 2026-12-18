@@ -7,6 +7,7 @@ import {
   Scale,
   ShieldCheck,
 } from "lucide-react";
+import { POLICY_PARAMETER_SPECS } from "@/policies/systemSettingsPolicy";
 
 export type SettingsTabId = "services" | "policies" | "payment" | "clinic";
 
@@ -57,7 +58,7 @@ export function SettingsKpiStrip({
     {
       id: "kpi-policies",
       label: "THAM SỐ CHÍNH SÁCH",
-      value: "19",
+      value: String(POLICY_PARAMETER_SPECS.length),
       unit: "quy chuẩn",
       pill:
         customizedPolicyCount > 0

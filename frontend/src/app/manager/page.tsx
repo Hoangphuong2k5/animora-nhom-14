@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import { ROUTES } from "@/constants/config.constant";
 import { useLiveDashboardSnapshot } from "@/hooks/portal/useLiveDashboardSnapshot";
-import type { DashboardPeriodKey } from "@/utils/dashboardPolicy";
+import type { DashboardPeriodKey } from "@/policies/dashboardPolicy";
 import {
   ManagerActionCenterSection,
   ManagerPerformanceSection,
@@ -31,7 +31,7 @@ const PERIOD_TABS: ReadonlyArray<{ id: DashboardPeriodKey; label: string }> = [
 export default function ManagerDashboardPage() {
   const [period, setPeriod] = useState<DashboardPeriodKey>("30d");
   const [isLowStockModalOpen, setIsLowStockModalOpen] = useState(false);
-  const { snapshot } = useLiveDashboardSnapshot(period);
+  const { snapshot, error, reload } = useLiveDashboardSnapshot(period);
 
   const summary = snapshot?.managerSummary;
 
@@ -85,9 +85,9 @@ export default function ManagerDashboardPage() {
       title: "Nhân sự trực & Nghỉ phép",
       value: snapshot?.isSunday
         ? "Nghỉ CN"
-        : `${summary?.onDutyStaffTodayCount ?? 0}/${summary?.totalCoreStaffCount ?? 6}`,
+        : `${summary?.onDutyStaffTodayCount ?? 0}/${summary?.totalCoreStaffCount ?? 0}`,
       unit: snapshot?.isSunday ? "" : "trực hôm nay",
-      badgeText: `${summary?.pendingLeaveRequestsCount ?? 0} đơn nghỉ chờ duyệt (BS·NVCS·LT)`,
+      badgeText: `${summary?.pendingLeaveRequestsCount ?? 0} đơn nghỉ chờ duyệt`,
       Icon: Users,
       accentBar: "from-emerald-500 to-teal-400",
       iconBg: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
@@ -98,10 +98,10 @@ export default function ManagerDashboardPage() {
     },
     {
       onClick: () => setIsLowStockModalOpen(true),
-      title: "Shop & Kho cần nhập (SSOT)",
+      title: "Shop & Kho cần nhập",
       value: summary?.reorderSkuCount ?? 0,
-      unit: "SKU",
-      badgeText: `${summary?.pendingOrdersCount ?? 0} đơn Shop · ${summary?.openPoCount ?? 0} PO đang mở`,
+      unit: "sản phẩm",
+      badgeText: `${summary?.pendingOrdersCount ?? 0} đơn Shop · ${summary?.openPoCount ?? 0} đơn nhập đang mở`,
       Icon: AlertTriangle,
       accentBar: "from-rose-600 to-amber-500",
       iconBg: "bg-rose-500/10 text-rose-600 dark:text-rose-400",
@@ -117,6 +117,24 @@ export default function ManagerDashboardPage() {
 
   return (
     <div className="space-y-8 animate-fade-in pb-12">
+      {error && (
+        <div
+          role="alert"
+          className="rounded-2xl border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-950/30 px-4 py-3 text-xs text-amber-800 dark:text-amber-300 flex items-center justify-between gap-3"
+        >
+          <span className="flex items-center gap-2 font-medium">
+            <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+            <span>{error}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => void reload()}
+            className="px-3 py-1 rounded-lg bg-amber-600 text-white font-bold hover:bg-amber-700 transition-colors shrink-0 cursor-pointer"
+          >
+            Thử lại
+          </button>
+        </div>
+      )}
       <PortalWelcomeHero
         badgeText="Quản Lý · Trung Tâm Điều Hành Vận Hành"
         title="Xin chào, Animora Manager!"
@@ -179,7 +197,7 @@ export default function ManagerDashboardPage() {
               className="px-4 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white font-bold text-xs transition-all border border-white/20 flex items-center gap-2 cursor-pointer backdrop-blur-sm"
             >
               <ShoppingBag className="w-4 h-4 text-[#FFD166]" />
-              <span>Cửa hàng &amp; Kho NCC</span>
+              <span>Đơn hàng &amp; Kho hàng</span>
             </Link>
           </>
         }

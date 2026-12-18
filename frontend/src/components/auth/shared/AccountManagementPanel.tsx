@@ -1,5 +1,5 @@
 import React from 'react';
-import { KeyRound, LogOut, MapPin, User } from 'lucide-react';
+import { KeyRound, Loader2, LogOut, MapPin, User } from 'lucide-react';
 import { Language, UserAccount } from '@/types';
 import { translations } from '@/data/translations';
 import { AccountAddressesTab } from './AccountAddressesTab';
@@ -25,12 +25,24 @@ interface AccountManagementPanelProps {
   setAddrPhone: (val: string) => void;
   addrLine: string;
   setAddrLine: (val: string) => void;
+  addrWard?: string;
+  setAddrWard?: (val: string) => void;
+  addrDistrict?: string;
+  setAddrDistrict?: (val: string) => void;
+  addrCity?: string;
+  setAddrCity?: (val: string) => void;
   currentPassInput: string;
   setCurrentPassInput: (val: string) => void;
   newPassInput: string;
   setNewPassInput: (val: string) => void;
   confirmNewPassInput: string;
   setConfirmNewPassInput: (val: string) => void;
+  isSavingProfile?: boolean;
+  isLoadingAddresses?: boolean;
+  isMutatingAddress?: boolean;
+  isChangingPassword?: boolean;
+  addressesError?: string | null;
+  onRetryAddresses?: () => void;
   onSaveProfile: (e: React.FormEvent) => void;
   onAddAddress: (e: React.FormEvent) => void;
   onSetDefaultAddress: (addrId: string) => void;
@@ -49,7 +61,6 @@ export const AccountManagementPanel = ({
   editName,
   setEditName,
   editEmail,
-  setEditEmail,
   editPhone,
   setEditPhone,
   showAddAddress,
@@ -62,12 +73,24 @@ export const AccountManagementPanel = ({
   setAddrPhone,
   addrLine,
   setAddrLine,
+  addrWard,
+  setAddrWard,
+  addrDistrict,
+  setAddrDistrict,
+  addrCity,
+  setAddrCity,
   currentPassInput,
   setCurrentPassInput,
   newPassInput,
   setNewPassInput,
   confirmNewPassInput,
   setConfirmNewPassInput,
+  isSavingProfile = false,
+  isLoadingAddresses = false,
+  isMutatingAddress = false,
+  isChangingPassword = false,
+  addressesError = null,
+  onRetryAddresses,
   onSaveProfile,
   onAddAddress,
   onSetDefaultAddress,
@@ -77,7 +100,9 @@ export const AccountManagementPanel = ({
   onLogout,
 }: AccountManagementPanelProps) => {
   const t = translations[lang].loginModal;
-  const isOAuthAccount = currentUser.passwordHash === 'gmail-oauth-verified';
+  const isOAuthAccount = Boolean(
+    currentUser.isOAuth && currentUser.hasPassword === false
+  );
 
   const tabs = [
     { id: 'profile' as const, label: lang === 'vi' ? 'Hồ sơ' : 'Profile', icon: User },
@@ -110,7 +135,7 @@ export const AccountManagementPanel = ({
                 {currentUser.fullName}
               </h3>
               <p className="text-xs truncate" style={{ color: 'var(--text-muted)' }}>
-                {currentUser.email} · {currentUser.phone}
+                {currentUser.email} {currentUser.phone ? `· ${currentUser.phone}` : ''}
               </p>
             </div>
           </div>
@@ -170,15 +195,15 @@ export const AccountManagementPanel = ({
               className="w-full bg-transparent text-[14px] font-semibold text-[var(--text)] outline-none"
             />
           </div>
-          <div className="w-full rounded-xl px-4 py-2 border border-[var(--border)] bg-[var(--bg)]">
+          <div className="w-full rounded-xl px-4 py-2 border border-[var(--border)] bg-[var(--bg)] opacity-75">
             <label className="block text-[11px] font-semibold text-[var(--text-muted)] mb-0.5">
-              {t.emailOnlyLabel}
+              {t.emailOnlyLabel} ({lang === 'vi' ? 'cố định' : 'read-only'})
             </label>
             <input
               type="email"
               value={editEmail}
-              onChange={(e) => setEditEmail(e.target.value)}
-              className="w-full bg-transparent text-[14px] font-semibold text-[var(--text)] outline-none"
+              readOnly
+              className="w-full bg-transparent text-[14px] font-semibold text-[var(--text-muted)] outline-none cursor-not-allowed"
             />
           </div>
           <div className="w-full rounded-xl px-4 py-2 border border-[var(--border)] bg-[var(--bg)]">
@@ -194,9 +219,11 @@ export const AccountManagementPanel = ({
           </div>
           <button
             type="submit"
-            className="btn-primary w-full h-[46px] !rounded-xl font-bold text-sm cursor-pointer"
+            disabled={isSavingProfile}
+            className="btn-primary w-full h-[46px] !rounded-xl font-bold text-sm cursor-pointer disabled:opacity-60 inline-flex items-center justify-center gap-2"
           >
-            {lang === 'vi' ? 'Lưu thay đổi' : 'Save Changes'}
+            {isSavingProfile && <Loader2 className="w-4 h-4 animate-spin" />}
+            <span>{lang === 'vi' ? 'Lưu thay đổi' : 'Save Changes'}</span>
           </button>
         </form>
       )}
@@ -215,6 +242,16 @@ export const AccountManagementPanel = ({
           setAddrPhone={setAddrPhone}
           addrLine={addrLine}
           setAddrLine={setAddrLine}
+          addrWard={addrWard}
+          setAddrWard={setAddrWard}
+          addrDistrict={addrDistrict}
+          setAddrDistrict={setAddrDistrict}
+          addrCity={addrCity}
+          setAddrCity={setAddrCity}
+          isLoadingAddresses={isLoadingAddresses}
+          isMutatingAddress={isMutatingAddress}
+          addressesError={addressesError}
+          onRetryAddresses={onRetryAddresses}
           onAddAddress={onAddAddress}
           onSetDefaultAddress={onSetDefaultAddress}
           onDeleteAddress={onDeleteAddress}
@@ -263,9 +300,14 @@ export const AccountManagementPanel = ({
           </div>
           <button
             type="submit"
-            className="btn-primary w-full h-[46px] !rounded-xl font-bold text-sm flex items-center justify-center gap-2 cursor-pointer"
+            disabled={isChangingPassword}
+            className="btn-primary w-full h-[46px] !rounded-xl font-bold text-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
           >
-            <KeyRound className="w-4 h-4" />
+            {isChangingPassword ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <KeyRound className="w-4 h-4" />
+            )}
             <span>{lang === 'vi' ? 'Cập nhật mật khẩu' : 'Update Password'}</span>
           </button>
         </form>

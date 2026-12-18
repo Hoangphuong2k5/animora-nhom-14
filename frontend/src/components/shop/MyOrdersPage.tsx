@@ -1,6 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
+  Loader2,
   Package,
+  RotateCcw,
   Search,
   ShoppingBag,
   Star,
@@ -15,27 +18,28 @@ import type {
 } from '@/types/order.type';
 import {
   ORDERS_SYNC_EVENT,
-  cancelCustomerOrderInStorage,
-  createReturnRefundRequest,
-  doesOrderBelongToUser,
-  readOrdersFromStorage,
-  readReturnsFromStorage,
-  updateOrderStatusInStorage,
-} from '@/utils/orderSync';
+} from '@/sync/orderSync';
 import {
-  PRODUCT_REVIEWS_SYNC_EVENT,
-  createCustomerProductReviewInStorage,
+  cancelOrderApi,
+  confirmReceiveOrderApi,
+  createProductReviewApi,
+  createReturnRequestApi,
+  fetchMyOrdersApi,
+  fetchMyReturnsApi,
+} from '@/services/animora/orderApi';
+import { createPayosPaymentLinkApi } from '@/services/animora/paymentApi';
+import {
   getOrderItemReviewKey,
   isOrderEligibleForReview,
-  readCustomerProductReviewsFromStorage,
   resolveOrderItemProduct,
   type CustomerProductReview,
   type OrderReviewableItemTarget,
-} from '@/utils/productReviewSync';
+} from '@/sync/productReviewSync';
 import { cleanBookingPhoneDigits } from '@/data/serviceBookingData';
-import { evaluateOrderReturnEligibility } from '@/utils/orderReturnPolicy';
+import { evaluateOrderReturnEligibility } from '@/policies/orderReturnPolicy';
 import { OrderReturnPageView } from './OrderReturnPageView';
 import { OrderCard } from './orders/OrderCard';
+import { OrderDetailDrawer } from './orders/OrderDetailDrawer';
 import { OrderReviewsSection } from './orders/OrderReviewsSection';
 import { ProductReviewDialog } from './orders/ProductReviewDialog';
 import { CancelOrderDialog } from './orders/CancelOrderDialog';
@@ -57,7 +61,6 @@ type OrderStatusFilter =
   | 'all'
   | 'pending'
   | 'in_progress'
-  | 'delivered'
   | 'received'
   | 'reviews'
   | 'returned'
@@ -103,6 +106,8 @@ export const MyOrdersPage = ({
   const [orders, setOrders] = useState<CustomerOrder[]>([]);
   const [returns, setReturns] = useState<ReturnRefundRequest[]>([]);
   const [productReviews, setProductReviews] = useState<CustomerProductReview[]>([]);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [lookupCode, setLookupCode] = useState('');
   const [lookupPhone, setLookupPhone] = useState('');
@@ -118,29 +123,93 @@ export const MyOrdersPage = ({
   const [isReturnRoute, setIsReturnRoute] = useState<boolean>(initialRoute.isReturnRoute);
   const [returningOrder, setReturningOrder] = useState<CustomerOrder | null>(null);
   const [cancellingOrder, setCancellingOrder] = useState<CustomerOrder | null>(null);
+  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
+  const lastOpenedOrderParamRef = useRef<string | null>(null);
+  const [isMutatingOrder, setIsMutatingOrder] = useState<boolean>(false);
+  const [payingOrderId, setPayingOrderId] = useState<string | null>(null);
   const [reviewingTarget, setReviewingTarget] =
     useState<OrderReviewableItemTarget | null>(null);
 
+  const loadOrdersAndReturns = useCallback(async () => {
+    if (!currentUser) {
+      setOrders([]);
+      setReturns([]);
+      setLoadError(null);
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const [apiOrders, apiReturns] = await Promise.all([
+        fetchMyOrdersApi(),
+        fetchMyReturnsApi(),
+      ]);
+      setOrders(apiOrders);
+      setReturns(apiReturns);
+
+      // Hydrate đánh giá sản phẩm thật từ DB gắn theo từng dòng đơn hàng để không mất khi reload
+      const hydratedReviews: CustomerProductReview[] = [];
+      for (const order of apiOrders) {
+        for (const item of order.items) {
+          if (!item.review) continue;
+          const reviewKey = getOrderItemReviewKey(
+            order.orderCode,
+            item.productId,
+            item.productName,
+            item.selectedSpec
+          );
+          hydratedReviews.push({
+            id: String(item.review.reviewId),
+            reviewKey,
+            orderCode: order.orderCode,
+            userId: currentUser.id ?? null,
+            productId: item.productId || '',
+            productName: item.productName,
+            selectedSpec: item.selectedSpec,
+            productImage: item.image,
+            author: currentUser.fullName || order.customerName || 'Khách hàng Animora',
+            petInfoVi: 'Khách hàng đã mua tại Animora',
+            petInfoEn: 'Verified Animora buyer',
+            stars: item.review.rating,
+            textVi: item.review.comment || '',
+            textEn: item.review.comment || '',
+            date: item.review.createdAt ? String(item.review.createdAt).slice(0, 10) : '',
+          });
+        }
+      }
+      setProductReviews(hydratedReviews);
+    } catch (err) {
+      setLoadError(
+        err instanceof Error
+          ? err.message
+          : isVi
+            ? 'Không thể tải danh sách đơn hàng từ máy chủ.'
+            : 'Failed to load your orders from server.'
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [currentUser, isVi]);
+
   useEffect(() => {
-    const syncData = () => {
-      setOrders(readOrdersFromStorage());
-      setReturns(readReturnsFromStorage());
-      setProductReviews(readCustomerProductReviewsFromStorage());
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) void loadOrdersAndReturns();
+    });
+    const handleSync = () => {
+      void loadOrdersAndReturns();
     };
-    syncData();
-    window.addEventListener(ORDERS_SYNC_EVENT, syncData);
-    window.addEventListener(PRODUCT_REVIEWS_SYNC_EVENT, syncData);
-    window.addEventListener('storage', syncData);
+    window.addEventListener(ORDERS_SYNC_EVENT, handleSync);
     return () => {
-      window.removeEventListener(ORDERS_SYNC_EVENT, syncData);
-      window.removeEventListener(PRODUCT_REVIEWS_SYNC_EVENT, syncData);
-      window.removeEventListener('storage', syncData);
+      cancelled = true;
+      window.removeEventListener(ORDERS_SYNC_EVENT, handleSync);
     };
-  }, []);
+  }, [loadOrdersAndReturns]);
 
   const visibleOrders = useMemo(() => {
     if (currentUser) {
-      return orders.filter((o) => doesOrderBelongToUser(o, currentUser));
+      return orders;
     }
     if (verifiedGuestOrderCode) {
       return orders.filter(
@@ -168,6 +237,18 @@ export const MyOrdersPage = ({
         setReturningOrder(matched || visibleOrders[0] || null);
       } else {
         setReturningOrder(null);
+        if (parsed.orderCodeParam) {
+          const targetCode = parsed.orderCodeParam.toUpperCase();
+          const matchedOrder = visibleOrders.find(
+            (o) => o.orderCode.toUpperCase() === targetCode
+          );
+          if (matchedOrder && lastOpenedOrderParamRef.current !== targetCode) {
+            lastOpenedOrderParamRef.current = targetCode;
+            setSelectedOrderId(matchedOrder.id);
+          }
+        } else {
+          lastOpenedOrderParamRef.current = null;
+        }
       }
     };
 
@@ -276,7 +357,10 @@ export const MyOrdersPage = ({
         ? visibleOrders
         : statusFilter === 'in_progress'
           ? visibleOrders.filter(
-              (o) => o.status === 'packing' || o.status === 'shipping'
+              (o) =>
+                o.status === 'pending' ||
+                o.status === 'packing' ||
+                o.status === 'shipping'
             )
           : statusFilter === 'returned'
             ? visibleOrders.filter(
@@ -284,7 +368,11 @@ export const MyOrdersPage = ({
                   o.status === 'returned' ||
                   returnsByOrderCode.has(o.orderCode.toUpperCase())
               )
-            : visibleOrders.filter((o) => o.status === statusFilter);
+            : statusFilter === 'received'
+              ? visibleOrders.filter(
+                  (o) => o.status === 'received' || o.status === 'delivered'
+                )
+              : visibleOrders.filter((o) => o.status === statusFilter);
 
     const q = searchQuery.trim().toLowerCase();
     if (!q) return byStatus;
@@ -345,64 +433,194 @@ export const MyOrdersPage = ({
     setVerifiedGuestOrderCode(found.orderCode);
   };
 
-  const handleSubmitReturn = (payload: {
+  const handleSubmitReturn = async (payload: {
     order: CustomerOrder;
     productName: string;
+    selectedItems?: Array<{ shopOrderItemId: number; quantity: number }>;
     requestType: ReturnRequestType;
     reason: string;
     refundAmount: number;
   }) => {
-    createReturnRefundRequest({
-      orderCode: payload.order.orderCode,
-      userId: currentUser?.id ?? null,
-      customerName: payload.order.customerName,
-      phone: payload.order.phone,
-      productName: payload.productName,
-      requestType: payload.requestType,
-      reason: payload.reason,
-      refundAmount: payload.refundAmount,
-    });
-    setReturns(readReturnsFromStorage());
-    closeReturnPage('returned');
-    onShowToast(
-      isVi
-        ? `Đã gửi yêu cầu đổi trả/hoàn hàng cho đơn ${payload.order.orderCode}!`
-        : `Submitted return/refund request for ${payload.order.orderCode}!`
-    );
-  };
-
-  const handleConfirmReceived = (order: CustomerOrder) => {
-    const nextOrders = updateOrderStatusInStorage(order.id, 'received');
-    setOrders(nextOrders);
-    onShowToast(
-      isVi
-        ? `Đã xác nhận nhận hàng thành công cho đơn ${order.orderCode}! Bạn có thể đánh giá sản phẩm ngay.`
-        : `Confirmed receipt for order ${order.orderCode}! You can review your items now.`
-    );
-  };
-
-  const handleConfirmCancelOrder = (order: CustomerOrder, finalReason: string) => {
-    const result = cancelCustomerOrderInStorage(order.id, finalReason);
-    if (!result.ok) {
-      onShowToast(
-        result.reason ||
-          (isVi ? 'Không thể hủy đơn hàng này.' : 'Cannot cancel this order.')
-      );
-      setCancellingOrder(null);
+    if (isMutatingOrder) return;
+    const numericOrderId = Number(payload.order.id);
+    if (!Number.isInteger(numericOrderId) || numericOrderId <= 0) {
+      onShowToast(isVi ? 'Mã đơn hàng không hợp lệ.' : 'Invalid order ID.');
       return;
     }
 
-    setOrders(result.orders);
-    const hadVoucher = Boolean(order.couponCode);
-    setCancellingOrder(null);
-    onShowToast(
-      isVi
-        ? `Đã hủy đơn ${order.orderCode}${hadVoucher ? ' và hoàn lại lượt dùng voucher' : ''}.`
-        : `Cancelled order ${order.orderCode}${hadVoucher ? ' and restored your voucher' : ''}.`
-    );
+    let resolvedItems =
+      payload.selectedItems && payload.selectedItems.length > 0
+        ? payload.selectedItems
+        : [];
+
+    if (resolvedItems.length === 0) {
+      const cleanName = payload.productName
+        .replace(/\s*\(x\d+\)\s*$/i, '')
+        .trim()
+        .toLowerCase();
+      const matchedItem =
+        payload.order.items.find(
+          (it) => it.productName.trim().toLowerCase() === cleanName
+        ) || payload.order.items[0];
+      if (matchedItem?.shopOrderItemId) {
+        resolvedItems = [
+          {
+            shopOrderItemId: matchedItem.shopOrderItemId,
+            quantity: Math.max(1, matchedItem.quantity),
+          },
+        ];
+      }
+    }
+
+    if (resolvedItems.length === 0) {
+      onShowToast(
+        isVi
+          ? 'Không xác định được sản phẩm trong đơn để gửi yêu cầu đổi trả.'
+          : 'Could not identify order item for return request.'
+      );
+      return;
+    }
+
+    setIsMutatingOrder(true);
+    try {
+      const reasonType =
+        payload.requestType === 'exchange'
+          ? 'WRONG_ITEM'
+          : payload.requestType === 'cancel'
+            ? 'CUSTOMER_CHANGE'
+            : 'DEFECTIVE';
+      await createReturnRequestApi({
+        shopOrderId: numericOrderId,
+        reasonType,
+        reasonDetail: payload.reason.trim(),
+        items: resolvedItems.map((it) => ({
+          shopOrderItemId: it.shopOrderItemId,
+          returnQuantity: Math.max(1, it.quantity),
+          itemCondition: reasonType === 'DEFECTIVE' ? 'DEFECTIVE' : 'INTACT',
+        })),
+      });
+      await loadOrdersAndReturns();
+      closeReturnPage('returned');
+      onShowToast(
+        isVi
+          ? `Đã gửi yêu cầu đổi trả/hoàn hàng cho đơn ${payload.order.orderCode}!`
+          : `Submitted return/refund request for ${payload.order.orderCode}!`
+      );
+    } catch (err) {
+      onShowToast(
+        err instanceof Error
+          ? err.message
+          : isVi
+            ? 'Không thể gửi yêu cầu đổi trả lúc này.'
+            : 'Could not submit return request right now.'
+      );
+    } finally {
+      setIsMutatingOrder(false);
+    }
   };
 
-  const handleSubmitProductReview = (payload: {
+  const handleConfirmReceived = async (order: CustomerOrder) => {
+    if (isMutatingOrder) return;
+    setIsMutatingOrder(true);
+    try {
+      await confirmReceiveOrderApi(order.id);
+      await loadOrdersAndReturns();
+      onShowToast(
+        isVi
+          ? `Đã xác nhận nhận hàng thành công cho đơn ${order.orderCode}! Bạn có thể đánh giá sản phẩm ngay.`
+          : `Confirmed receipt for order ${order.orderCode}! You can review your items now.`
+      );
+    } catch (err) {
+      onShowToast(
+        err instanceof Error
+          ? err.message
+          : isVi
+            ? 'Không thể xác nhận đã nhận hàng lúc này.'
+            : 'Could not confirm receipt right now.'
+      );
+    } finally {
+      setIsMutatingOrder(false);
+    }
+  };
+
+  const handlePayOrderViaPayos = async (order: CustomerOrder) => {
+    if (payingOrderId) return;
+    const numericOrderId = Number(order.id);
+    if (!Number.isInteger(numericOrderId) || numericOrderId <= 0) {
+      onShowToast(isVi ? 'Mã đơn hàng không hợp lệ.' : 'Invalid order ID.');
+      return;
+    }
+    setPayingOrderId(order.id);
+    try {
+      const origin =
+        typeof window !== 'undefined'
+          ? window.location.origin
+          : 'http://localhost:3000';
+      const encodedCode = encodeURIComponent(order.orderCode || '');
+      const payRes = await createPayosPaymentLinkApi({
+        shop_order_id: numericOrderId,
+        return_url: `${origin}/payment-result?provider=payos&type=shop&orderId=${numericOrderId}&shopCode=${encodedCode}`,
+        cancel_url: `${origin}/payment-result?provider=payos&type=shop&cancel=true&orderId=${numericOrderId}&shopCode=${encodedCode}`,
+      });
+      const checkoutUrl = payRes?.checkoutUrl || payRes?.checkout_url;
+      if (checkoutUrl && typeof window !== 'undefined') {
+        onShowToast(
+          isVi
+            ? `Đang chuyển sang cổng thanh toán PayOS cho đơn ${order.orderCode}...`
+            : `Redirecting to PayOS for order ${order.orderCode}...`
+        );
+        window.location.assign(checkoutUrl);
+        return;
+      }
+      onShowToast(
+        isVi
+          ? 'Không nhận được đường dẫn thanh toán PayOS.'
+          : 'Missing PayOS checkout URL.'
+      );
+      setPayingOrderId(null);
+    } catch (err) {
+      onShowToast(
+        err instanceof Error
+          ? err.message
+          : isVi
+            ? 'Không thể mở cổng thanh toán PayOS lúc này.'
+            : 'Unable to start PayOS payment right now.'
+      );
+      setPayingOrderId(null);
+    }
+  };
+
+  const handleConfirmCancelOrder = async (order: CustomerOrder, finalReason: string) => {
+    if (isMutatingOrder) return;
+    setIsMutatingOrder(true);
+    try {
+      await cancelOrderApi(order.id, finalReason);
+      await loadOrdersAndReturns();
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event(ORDERS_SYNC_EVENT));
+      }
+      const hadVoucher = Boolean(order.couponCode);
+      setCancellingOrder(null);
+      onShowToast(
+        isVi
+          ? `Đã hủy đơn ${order.orderCode}${hadVoucher ? ' và hoàn lại lượt dùng voucher' : ''}.`
+          : `Cancelled order ${order.orderCode}${hadVoucher ? ' and restored your voucher' : ''}.`
+      );
+    } catch (err) {
+      setCancellingOrder(null);
+      onShowToast(
+        err instanceof Error
+          ? err.message
+          : isVi
+            ? 'Không thể hủy đơn hàng này.'
+            : 'Cannot cancel this order.'
+      );
+    } finally {
+      setIsMutatingOrder(false);
+    }
+  };
+
+  const handleSubmitProductReview = async (payload: {
     target: OrderReviewableItemTarget;
     stars: 1 | 2 | 3 | 4 | 5;
     tags: string[];
@@ -411,40 +629,65 @@ export const MyOrdersPage = ({
     comment: string;
   }) => {
     const { target, stars, tags, petInfoVi, petInfoEn, comment } = payload;
-    const res = createCustomerProductReviewInStorage({
-      reviewKey: target.reviewKey,
-      orderCode: target.order.orderCode,
-      userId: currentUser?.id ?? null,
-      productId: target.productId,
-      productName: target.item.productName,
-      selectedSpec: target.item.selectedSpec,
-      productImage: target.productImage,
-      author: currentUser?.fullName || target.order.customerName || 'Khách hàng Animora',
-      petInfoVi,
-      petInfoEn,
-      stars,
-      textVi: comment,
-      textEn: comment,
-      tags,
-    });
-
-    setReviewingTarget(null);
-    if (!res.ok) {
+    const numericOrderId = Number(target.order.id);
+    const numericProductId = Number(target.productId);
+    if (
+      !Number.isInteger(numericOrderId) ||
+      numericOrderId <= 0 ||
+      !Number.isInteger(numericProductId) ||
+      numericProductId <= 0
+    ) {
+      setReviewingTarget(null);
       onShowToast(
-        res.reason ||
-          (isVi
-            ? 'Sản phẩm này đã được đánh giá trước đó.'
-            : 'This product has already been reviewed.')
+        isVi ? 'Thông tin đơn hàng hoặc sản phẩm không hợp lệ.' : 'Invalid order or product ID.'
       );
       return;
     }
 
-    setProductReviews(res.reviews);
-    onShowToast(
-      isVi
-        ? `Cảm ơn bạn đã đánh giá ${stars}★ cho "${target.item.productName}"!`
-        : `Thank you for rating "${target.item.productName}" ${stars}★!`
-    );
+    try {
+      const res = await createProductReviewApi({
+        shopOrderId: numericOrderId,
+        ...(target.item.shopOrderItemId ? { shopOrderItemId: target.item.shopOrderItemId } : {}),
+        productId: numericProductId,
+        rating: stars,
+        comment: comment.trim() || undefined,
+      });
+
+      const createdReview: CustomerProductReview = {
+        id: String(res.review_id),
+        reviewKey: target.reviewKey,
+        orderCode: target.order.orderCode,
+        userId: currentUser?.id ?? null,
+        productId: target.productId,
+        productName: target.item.productName,
+        selectedSpec: target.item.selectedSpec,
+        productImage: target.productImage,
+        author: currentUser?.fullName || target.order.customerName || 'Khách hàng Animora',
+        petInfoVi,
+        petInfoEn,
+        stars,
+        textVi: comment,
+        textEn: comment,
+        tags,
+        date: new Date().toISOString().slice(0, 10),
+      };
+      setProductReviews((prev) => [createdReview, ...prev]);
+      setReviewingTarget(null);
+      onShowToast(
+        isVi
+          ? `Cảm ơn bạn đã đánh giá ${stars}★ cho "${target.item.productName}"!`
+          : `Thank you for rating "${target.item.productName}" ${stars}★!`
+      );
+    } catch (err) {
+      setReviewingTarget(null);
+      onShowToast(
+        err instanceof Error
+          ? err.message
+          : isVi
+            ? 'Không thể gửi đánh giá sản phẩm lúc này.'
+            : 'Could not submit product review right now.'
+      );
+    }
   };
 
   const handleReorderOrder = (order: CustomerOrder) => {
@@ -488,6 +731,7 @@ export const MyOrdersPage = ({
         order={returningOrder}
         eligibleOrders={eligibleOrdersForReturn}
         lang={lang}
+        isSubmitting={isMutatingOrder}
         onSelectOrder={(nextOrd) => openReturnPageForOrder(nextOrd)}
         onBack={() => closeReturnPage('all')}
         onSubmitReturn={handleSubmitReturn}
@@ -560,6 +804,45 @@ export const MyOrdersPage = ({
           <span>{isVi ? 'Tiếp tục mua sắm' : 'Continue shopping'}</span>
         </button>
       </header>
+
+      {loading && (
+        <div
+          data-testid="my-orders-loading"
+          className="rounded-3xl border p-10 text-center space-y-3"
+          style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
+        >
+          <Loader2 className="w-8 h-8 mx-auto animate-spin" style={{ color: 'var(--primary)' }} />
+          <p className="text-sm font-semibold" style={{ color: 'var(--text-muted)' }}>
+            {isVi ? 'Đang tải danh sách đơn hàng...' : 'Loading your orders...'}
+          </p>
+        </div>
+      )}
+
+      {!loading && loadError && (
+        <div
+          data-testid="my-orders-error"
+          className="rounded-3xl border p-10 text-center space-y-4"
+          style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}
+        >
+          <AlertCircle className="w-9 h-9 mx-auto text-rose-500" />
+          <div className="space-y-1">
+            <h2 className="font-heading text-lg font-bold" style={{ color: 'var(--text)' }}>
+              {isVi ? 'Không thể tải danh sách đơn hàng' : 'Could not load orders'}
+            </h2>
+            <p className="text-sm" style={{ color: 'var(--text-muted)' }}>
+              {loadError}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void loadOrdersAndReturns()}
+            className="btn-primary px-6 py-2.5 text-sm font-bold inline-flex items-center gap-2 cursor-pointer"
+          >
+            <RotateCcw className="w-4 h-4" />
+            <span>{isVi ? 'Thử lại' : 'Retry'}</span>
+          </button>
+        </div>
+      )}
 
       {/* Quick KPI Summary Strip */}
       {visibleOrders.length > 0 && (
@@ -827,16 +1110,12 @@ export const MyOrdersPage = ({
                       ).length,
                     },
                     {
-                      id: 'delivered',
-                      vi: 'Đã giao',
-                      en: 'Delivered',
-                      count: visibleOrders.filter((o) => o.status === 'delivered').length,
-                    },
-                    {
                       id: 'received',
                       vi: 'Đã nhận',
                       en: 'Received',
-                      count: visibleOrders.filter((o) => o.status === 'received').length,
+                      count: visibleOrders.filter(
+                        (o) => o.status === 'received' || o.status === 'delivered'
+                      ).length,
                     },
                     {
                       id: 'returned',
@@ -1034,15 +1313,53 @@ export const MyOrdersPage = ({
                 onOpenReturnPage={openReturnPageForOrder}
                 onConfirmReceived={handleConfirmReceived}
                 onOpenReviewDialog={setReviewingTarget}
+                onPayOrderViaPayos={handlePayOrderViaPayos}
+                isPayingOrder={payingOrderId === order.id}
                 onReorderOrder={handleReorderOrder}
                 onNavigateUrl={onNavigateUrl}
+                onOpenDetail={(ord) => setSelectedOrderId(ord.id)}
               />
             );
           })}
         </div>
       )}
 
-      {/* Dialogs */}
+      {/* Drawers & Dialogs */}
+      <OrderDetailDrawer
+        order={
+          selectedOrderId
+            ? orders.find((o) => o.id === selectedOrderId) ?? null
+            : null
+        }
+        lang={lang}
+        products={products}
+        linkedReturn={(() => {
+          const target = selectedOrderId
+            ? orders.find((o) => o.id === selectedOrderId)
+            : null;
+          if (!target) return undefined;
+          return returns.find(
+            (r) => r.orderCode.toUpperCase() === target.orderCode.toUpperCase()
+          );
+        })()}
+        reviewsByKey={reviewsByKey}
+        isPayingOrder={Boolean(selectedOrderId && payingOrderId === selectedOrderId)}
+        onClose={() => {
+          setSelectedOrderId(null);
+          lastOpenedOrderParamRef.current = null;
+          if (typeof window !== 'undefined' && window.location.search.includes('order=')) {
+            window.history.replaceState({}, '', '/don-hang');
+          }
+        }}
+        onOpenCancelModal={setCancellingOrder}
+        onOpenReturnPage={openReturnPageForOrder}
+        onConfirmReceived={handleConfirmReceived}
+        onOpenReviewDialog={setReviewingTarget}
+        onPayOrderViaPayos={handlePayOrderViaPayos}
+        onReorderOrder={handleReorderOrder}
+        onNavigateUrl={onNavigateUrl}
+      />
+
       <CancelOrderDialog
         order={cancellingOrder}
         lang={lang}

@@ -1,4 +1,5 @@
 import { jest, describe, test, expect, beforeEach } from '@jest/globals';
+import crypto from 'node:crypto';
 import { StatusCodes } from 'http-status-codes';
 import { JwtProvider } from '../../src/providers/jwt.provider.js';
 import { env } from '../../src/config/environment.js';
@@ -8,6 +9,12 @@ import authMiddleware from '../../src/middlewares/auth.middleware.js';
 import authRepository from '../../src/repositories/auth.repository.js';
 import bcrypt from 'bcryptjs';
 import { ROLES, USER_STATUS } from '../../src/utils/constants.js';
+
+const sampleLoginInput = process.env.TEST_SAMPLE_LOGIN_INPUT || crypto.randomUUID();
+const sampleAccessValue = process.env.TEST_SAMPLE_ACCESS_VALUE || crypto.randomUUID();
+const sampleRefreshValue = process.env.TEST_SAMPLE_REFRESH_VALUE || crypto.randomUUID();
+const sampleCookieValue = process.env.TEST_SAMPLE_COOKIE_VALUE || crypto.randomUUID();
+const rotatedAccessValue = process.env.TEST_ROTATED_ACCESS_VALUE || crypto.randomUUID();
 
 describe('[ACC-01, ACC-02, ACC-09] Unit Tests - 100% Thuần HttpOnly Cookie Authentication', () => {
   beforeEach(() => {
@@ -40,7 +47,7 @@ describe('[ACC-01, ACC-02, ACC-09] Unit Tests - 100% Thuần HttpOnly Cookie Aut
       const mockUser = {
         id: 1,
         email: 'customer@animora.vn',
-        password_hash: await bcrypt.hash('password123', 10),
+        password_hash: await bcrypt.hash(sampleLoginInput, 10),
         full_name: 'Ngô Phước Toàn',
         role: ROLES.CUSTOMER,
         status: USER_STATUS.ACTIVE,
@@ -50,7 +57,7 @@ describe('[ACC-01, ACC-02, ACC-09] Unit Tests - 100% Thuần HttpOnly Cookie Aut
 
       const result = await authService.login({
         email: 'customer@animora.vn',
-        password: 'password123',
+        password: sampleLoginInput,
       });
 
       expect(result.user.id).toBe(1);
@@ -151,7 +158,7 @@ describe('[ACC-01, ACC-02, ACC-09] Unit Tests - 100% Thuần HttpOnly Cookie Aut
   describe('authController 100% Thuần HttpOnly Cookie', () => {
     test('TC-10: Controller login() gán accessToken và refreshToken vào Cookie, body KHÔNG chứa tokens', async () => {
       const mockReq = {
-        body: { email: 'toan@animora.vn', password: 'password123' },
+        body: { email: 'toan@animora.vn', password: sampleLoginInput },
       };
       let capturedResponse;
       const mockRes = {
@@ -165,16 +172,16 @@ describe('[ACC-01, ACC-02, ACC-09] Unit Tests - 100% Thuần HttpOnly Cookie Aut
 
       jest.spyOn(authService, 'login').mockResolvedValue({
         user: { id: 1, email: 'toan@animora.vn', full_name: 'Ngô Phước Toàn' },
-        tokens: { accessToken: 'mock-access-token', refreshToken: 'mock-refresh-token' },
+        tokens: { accessToken: sampleAccessValue, refreshToken: sampleRefreshValue },
       });
 
       await authController.login(mockReq, mockRes);
 
       // Kiểm tra 2 token phải được set vào cookie với httpOnly: true
-      expect(mockRes.cookie).toHaveBeenCalledWith('accessToken', 'mock-access-token', expect.objectContaining({
+      expect(mockRes.cookie).toHaveBeenCalledWith('accessToken', sampleAccessValue, expect.objectContaining({
         httpOnly: true,
       }));
-      expect(mockRes.cookie).toHaveBeenCalledWith('refreshToken', 'mock-refresh-token', expect.objectContaining({
+      expect(mockRes.cookie).toHaveBeenCalledWith('refreshToken', sampleRefreshValue, expect.objectContaining({
         httpOnly: true,
       }));
 
@@ -197,14 +204,14 @@ describe('[ACC-01, ACC-02, ACC-09] Unit Tests - 100% Thuần HttpOnly Cookie Aut
 
       await authController.logout(mockReq, mockRes);
 
-      expect(mockRes.clearCookie).toHaveBeenCalledWith('accessToken');
-      expect(mockRes.clearCookie).toHaveBeenCalledWith('refreshToken');
+      expect(mockRes.clearCookie).toHaveBeenCalledWith('accessToken', { path: '/' });
+      expect(mockRes.clearCookie).toHaveBeenCalledWith('refreshToken', { path: '/' });
       expect(mockRes.status).toHaveBeenCalledWith(StatusCodes.OK);
     });
 
     test('TC-12: Controller refreshToken() đọc từ Cookie, gán đè cookie mới và KHÔNG để lộ token ở body', async () => {
       const mockReq = {
-        cookies: { refreshToken: 'valid-refresh-cookie-123' },
+        cookies: { refreshToken: sampleCookieValue },
       };
       let capturedResponse;
       const mockRes = {
@@ -217,13 +224,13 @@ describe('[ACC-01, ACC-02, ACC-09] Unit Tests - 100% Thuần HttpOnly Cookie Aut
       };
 
       jest.spyOn(authService, 'refreshToken').mockResolvedValue({
-        accessToken: 'brand-new-access-token-456',
+        accessToken: rotatedAccessValue,
       });
 
       await authController.refreshToken(mockReq, mockRes);
 
       // Cookie accessToken phải được cập nhật lại
-      expect(mockRes.cookie).toHaveBeenCalledWith('accessToken', 'brand-new-access-token-456', expect.objectContaining({
+      expect(mockRes.cookie).toHaveBeenCalledWith('accessToken', rotatedAccessValue, expect.objectContaining({
         httpOnly: true,
       }));
       expect(mockRes.status).toHaveBeenCalledWith(StatusCodes.OK);

@@ -43,13 +43,12 @@ import { TabsContent } from "@/components/ui/tabs";
 import { TablePagination } from "@/components/ui/table-pagination";
 import { RejectReasonDialog } from "@/components/manager/staff/RejectReasonDialog";
 import type { MedicineBoxItem, MedicineBoxRequest } from "@/types/expert.type";
-import {
-  type DoctorShelfOverviewRow,
-  checkProductDeletionConstraints,
-  reviewMedicineBoxRequest,
-} from "@/utils/medicineBoxSync";
-import type { StockMovementRecord } from "@/utils/stockLedger";
-import type { ProductReorderSuggestion } from "@/utils/shopInventoryPolicy";
+import type { DoctorShelfOverviewRow } from "@/sync/medicineBoxSync";
+import type { PurchaseOrder } from "@/data/managerOpsData";
+import type { ShopOrder } from "@/components/manager/shop/shopTypesAndData";
+import { reviewManagerProposalApi } from "@/services/animora/managerApi";
+import type { StockMovementRecord } from "@/sync/stockLedger";
+import type { ProductReorderSuggestion } from "@/policies/shopInventoryPolicy";
 import { formatDateTimeDdMmYyyy } from "@/utils/dateFormat";
 
 type RequestTypeFilter = "all" | "restock" | "new_medicine" | "discontinue" | "remove";
@@ -68,6 +67,8 @@ interface MedicineBoxRequestsTabProps {
   items: MedicineBoxItem[];
   overviewRows?: DoctorShelfOverviewRow[];
   movements: StockMovementRecord[];
+  orders?: ShopOrder[];
+  purchaseOrders?: PurchaseOrder[];
   suggestionsByProductId: Record<string, ProductReorderSuggestion>;
   bookingRoutePrefix: "/manager/bookings" | "/admin/bookings";
   onRefresh: () => void;
@@ -81,6 +82,8 @@ export function MedicineBoxRequestsTab({
   items,
   overviewRows = [],
   movements,
+  orders = [],
+  purchaseOrders = [],
   suggestionsByProductId,
   bookingRoutePrefix,
   onRefresh,
@@ -186,43 +189,51 @@ export function MedicineBoxRequestsTab({
     });
   }, [traceRow, movements, selectedDoctorId]);
 
-  const handleApprove = (reqId: string) => {
+  const handleApprove = async (reqId: string) => {
     if (readOnly) return;
-    const res = reviewMedicineBoxRequest(reqId, "approved");
-    if (!res.ok) {
-      toast.error(res.error || "Không thể phê duyệt đề xuất.");
-      return;
+    const req = requests.find((r) => r.id === reqId);
+    try {
+      const res = (await reviewManagerProposalApi(reqId, {
+        proposalStatus: "APPROVED",
+        reviewNote: "Quản lý đã phê duyệt đề xuất kho thuốc",
+      })) as { createdProductId?: number | null };
+      if (res?.createdProductId || req?.isNewMedicineProposal) {
+        toast.success(
+          "Đã duyệt tạo SKU thuốc mới! Bấm 'Tạo đơn nhập NCC' hoặc vào tab Kho hàng để gom PO."
+        );
+      } else if (req?.type === "add") {
+        toast.success(
+          "Đã duyệt đề xuất bổ sung kho! Nhu cầu đã tự đồng bộ vào Gợi ý nhập kho & có thể gom tạo PO ngay."
+        );
+      } else {
+        toast.success(
+          "Đã phê duyệt đề xuất và cập nhật trạng thái Kho thuốc chung!"
+        );
+      }
+      onRefresh();
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Không thể phê duyệt đề xuất."
+      );
     }
-    if (res.createdProductId) {
-      toast.success(
-        "Đã duyệt tạo SKU thuốc mới! Bấm 'Tạo đơn nhập NCC' ngay bên cạnh để đặt nhập vào Kho thuốc chung."
-      );
-    } else if (res.request?.type === "add") {
-      toast.success(
-        "Đã duyệt đề xuất bổ sung kho! Bấm 'Tạo đơn nhập NCC' để đặt hàng nhập vào Kho thuốc chung."
-      );
-    } else if (res.request?.type === "remove") {
-      toast.success(
-        "Đã duyệt xuất hủy thuốc & tự động ghi nhận giao dịch Điều chỉnh (−) vào Lịch sử kho!"
-      );
-    } else {
-      toast.success(
-        "Đã phê duyệt đề xuất và cập nhật trạng thái Kho thuốc chung!"
-      );
-    }
-    onRefresh();
   };
 
-  const handleConfirmReject = (reason: string) => {
+  const handleConfirmReject = async (reason: string) => {
     if (readOnly || !rejectTarget) return;
-    const res = reviewMedicineBoxRequest(rejectTarget, "rejected", reason);
-    if (!res.ok) {
-      toast.error(res.error || "Không thể từ chối đề xuất.");
-    } else {
-      toast.info("Đã từ chối đề xuất và gửi phản hồi cho Bác sĩ.");
+    try {
+      await reviewManagerProposalApi(rejectTarget, {
+        proposalStatus: "REJECTED",
+        reviewNote: reason,
+      });
+      toast.info("Đã từ chối đề xuất và lưu phản hồi.");
       onRefresh();
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Không thể từ chối đề xuất."
+      );
+    } finally {
+      setRejectTarget(null);
     }
-    setRejectTarget(null);
   };
 
   const selectedDoctorLabel =
@@ -414,12 +425,34 @@ export function MedicineBoxRequestsTab({
                     req.status !== "rejected" &&
                     (!req.isNewMedicineProposal || req.status === "approved");
 
-                  const discontinueConstraints =
-                    req.type === "discontinue" &&
-                    req.status === "pending" &&
-                    matched
-                      ? checkProductDeletionConstraints(matched.shopProductId)
-                      : null;
+                  const discontinueConstraints = (() => {
+                    if (req.type !== "discontinue" || req.status !== "pending" || !matched) {
+                      return null;
+                    }
+                    const pid = String(matched.shopProductId || "");
+                    const reasons: string[] = [];
+                    const openOrderCount = orders.filter(
+                      (o) =>
+                        (o.status === "pending" ||
+                          o.status === "packing" ||
+                          o.status === "shipping") &&
+                        o.items.some((it) => String(it.productId || "") === pid)
+                    ).length;
+                    if (openOrderCount > 0) {
+                      reasons.push(`Còn ${openOrderCount} đơn Shop đang xử lý`);
+                    }
+                    const openPoCount = purchaseOrders.filter(
+                      (po) =>
+                        po.status !== "received" &&
+                        po.status !== "closed_short" &&
+                        po.status !== "supplier_rejected" &&
+                        po.lines.some((l) => String(l.productId || "") === pid)
+                    ).length;
+                    if (openPoCount > 0) {
+                      reasons.push(`Còn ${openPoCount} đơn nhập PO đang mở`);
+                    }
+                    return { canDelete: reasons.length === 0, reasons };
+                  })();
 
                   return (
                     <TableRow

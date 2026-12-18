@@ -224,6 +224,7 @@ describe('[SVC-01] Unit Tests - Quản lý danh mục dịch vụ (Service Manag
 
     test('TC-12: Bật / Tắt trạng thái hoạt động dịch vụ thành công (active <-> inactive)', async () => {
       jest.spyOn(serviceRepository, 'findById').mockResolvedValue({ id: 2, is_active: true });
+      jest.spyOn(serviceRepository, 'countActiveServices').mockResolvedValue(2);
       jest.spyOn(serviceRepository, 'updateService').mockResolvedValue({ id: 2, is_active: false });
 
       const result = await serviceService.updateServiceStatus(2, false);
@@ -246,6 +247,8 @@ describe('[SVC-01] Unit Tests - Quản lý danh mục dịch vụ (Service Manag
 
     test('TC-14: Xóa mềm dịch vụ thành công (chuyển is_active = false)', async () => {
       jest.spyOn(serviceRepository, 'findById').mockResolvedValue({ id: 3, is_active: true });
+      jest.spyOn(serviceRepository, 'countActiveServices').mockResolvedValue(2);
+      jest.spyOn(serviceRepository, 'countAppointmentReferences').mockResolvedValue(0);
       const spyDelete = jest.spyOn(serviceRepository, 'deleteService').mockResolvedValue(true);
 
       const result = await serviceService.deleteService(3);

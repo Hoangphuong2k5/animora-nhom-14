@@ -1,3 +1,5 @@
+import { STAFF_PORTRAITS } from "@/utils/mediaFallbacks";
+
 export interface TopService {
   name: string;
   category: string;
@@ -43,10 +45,9 @@ export const TOP_SERVICES_DATA: TopService[] = [
 
 export const TOP_STAFFS_DATA: TopStaff[] = [
   {
-    name: "BS. Lê Huy Hoàng",
+    name: "BS. Nguyễn Văn Tuấn Anh",
     role: "Bác sĩ Ngoại khoa",
-    avatar:
-      "https://images.unsplash.com/photo-1622253692010-333f2da6031d?w=150&auto=format&fit=crop&q=80",
+    avatar: STAFF_PORTRAITS.bs01,
     rating: 4.95,
     reviewCount: 86,
     casesCount: 142,
@@ -54,8 +55,7 @@ export const TOP_STAFFS_DATA: TopStaff[] = [
   {
     name: "Phan Thị Đình Thùy",
     role: "Master Groomer",
-    avatar:
-      "https://images.unsplash.com/photo-1594744803329-e58b31de8bf5?w=150&auto=format&fit=crop&q=80",
+    avatar: STAFF_PORTRAITS.nvcs01,
     rating: 4.92,
     reviewCount: 94,
     casesCount: 168,
@@ -63,8 +63,7 @@ export const TOP_STAFFS_DATA: TopStaff[] = [
   {
     name: "Nguyễn Văn Tuấn Anh",
     role: "Chuyên viên Spa Cấp cao",
-    avatar:
-      "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80",
+    avatar: STAFF_PORTRAITS.nvcs02,
     rating: 4.88,
     reviewCount: 62,
     casesCount: 115,

@@ -14,6 +14,11 @@ import {
 
 const router = express.Router();
 
+const petAvatarRawParser = express.raw({
+  type: (req) => !req.is('application/json'),
+  limit: '5mb',
+});
+
 /**
  * 📌 [Public / Customer] Danh mục 4 loài và giống thú cưng
  */
@@ -21,6 +26,11 @@ router.get('/species', petController.listSpecies);
 
 // Tất cả các route bên dưới yêu cầu đăng nhập
 router.use(verifyToken);
+
+/**
+ * 📌 [PET-01] Tải ảnh đại diện thú cưng từ máy lên máy chủ
+ */
+router.post('/upload-avatar', petAvatarRawParser, petController.uploadAvatar);
 
 /**
  * 📌 [PET-01] Danh sách thú cưng đang hoạt động của khách hàng

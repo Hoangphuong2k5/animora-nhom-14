@@ -1,11 +1,12 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Award,
   Calendar,
   MessageSquareText,
+  RefreshCw,
   RotateCcw,
   Search,
   Sparkles,
@@ -15,10 +16,11 @@ import {
 } from 'lucide-react';
 import type { Booking, Language, ReviewStaffRole } from '@/types';
 import type { ServiceCategoryId } from '@/data/servicesData';
+import type { DoctorDirectoryItem } from '@/data/doctorsDirectory';
 import {
-  DoctorDirectoryItem,
-  getDoctorsWithLiveRatings,
-} from '@/data/doctorsDirectory';
+  fetchPublicDoctors,
+  type LiveDoctorDirectoryItem,
+} from '@/services/animora/doctorApi';
 import { StaffReviewsModal } from '../shared/StaffReviewsModal';
 
 interface ServiceSpecialistStripProps {
@@ -26,7 +28,7 @@ interface ServiceSpecialistStripProps {
   bookings: Booking[];
   variant: 'directory' | 'service-team';
   categoryFilter?: ServiceCategoryId;
-  onBookService: (serviceSlug?: string) => void;
+  onBookService: (serviceSlug?: string, doctorId?: string) => void;
   bookServiceSlugOverride?: string;
 }
 
@@ -62,21 +64,53 @@ export const ServiceSpecialistStrip = ({
   const [doctorQuery, setDoctorQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState<'all' | ReviewStaffRole>('all');
   const [minRating, setMinRating] = useState<0 | 4.8 | 4.9>(0);
-  const [viewingStaff, setViewingStaff] = useState<DoctorDirectoryItem | null>(
+  const [viewingStaff, setViewingStaff] = useState<LiveDoctorDirectoryItem | null>(
     null
   );
+  const [liveDoctors, setLiveDoctors] = useState<LiveDoctorDirectoryItem[]>([]);
+  const [isLoadingDoctors, setIsLoadingDoctors] = useState<boolean>(true);
+  const [doctorsError, setDoctorsError] = useState<string | null>(null);
 
   const isDirectory = variant === 'directory';
   const isSpaTeam = !isDirectory && categoryFilter === 'spa';
 
-  const baseSpecialists = useMemo(
-    () =>
-      getDoctorsWithLiveRatings(
-        bookings,
-        categoryFilter === 'all' ? undefined : categoryFilter
-      ),
-    [bookings, categoryFilter]
-  );
+  const loadDoctors = useCallback(async () => {
+    setIsLoadingDoctors(true);
+    setDoctorsError(null);
+    try {
+      const rows = await fetchPublicDoctors();
+      setLiveDoctors(rows);
+    } catch (err) {
+      setDoctorsError(
+        err instanceof Error
+          ? err.message
+          : isVi
+            ? 'Không thể tải danh sách bác sĩ & nhân viên chăm sóc từ máy chủ.'
+            : 'Unable to load specialists from server.'
+      );
+    } finally {
+      setIsLoadingDoctors(false);
+    }
+  }, [isVi]);
+
+  useEffect(() => {
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) {
+        void loadDoctors();
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [loadDoctors]);
+
+  const baseSpecialists = useMemo(() => {
+    if (categoryFilter === 'all') return liveDoctors;
+    return liveDoctors.filter((d) =>
+      d.serviceCategories.includes(categoryFilter)
+    );
+  }, [liveDoctors, categoryFilter]);
 
   const roleCounts = useMemo(() => {
     const vet = baseSpecialists.filter((d) => d.staffRole === 'vet').length;
@@ -130,7 +164,7 @@ export const ServiceSpecialistStrip = ({
     return 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3';
   };
 
-  const renderSpecialistCard = (doc: DoctorDirectoryItem) => {
+  const renderSpecialistCard = (doc: LiveDoctorDirectoryItem) => {
     const targetSlug =
       bookServiceSlugOverride ||
       (doc.serviceCategories.includes('vet') ? 'kham-tong-quat' : 'spa-tam');
@@ -260,7 +294,7 @@ export const ServiceSpecialistStrip = ({
 
           <button
             type="button"
-            onClick={() => onBookService(targetSlug)}
+            onClick={() => onBookService(targetSlug, doc.id)}
             className="btn-primary min-h-[40px] px-4 py-2 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shadow-xs shrink-0 cursor-pointer"
           >
             <Calendar className="w-3.5 h-3.5" />
@@ -277,7 +311,7 @@ export const ServiceSpecialistStrip = ({
       data-testid={
         isDirectory ? 'services-doctor-directory' : 'service-detail-specialists'
       }
-      className="rounded-[26px] border p-6 sm:p-8 space-y-6 scroll-mt-28"
+      className="rounded-[26px] border p-6 sm:p-8 space-y-6 scroll-mt-36"
       style={{
         backgroundColor: 'var(--surface)',
         borderColor: 'var(--border)',
@@ -332,25 +366,28 @@ export const ServiceSpecialistStrip = ({
               : 'All ratings and reviews are verified directly from completed Animora visits.'
             : isVi
             ? 'Bạn có thể để hệ thống tự phân công (0đ) hoặc chọn đích danh (+10%) khi đặt lịch.'
-            : 'Choose auto-assign (0₫) or pick a preferred specialist (+10%) during booking.'}
+            : 'Choose auto-assign (0đ) or pick a preferred specialist (+10%) during booking.'}
         </p>
       </div>
 
       {/* 2. Unified Single-Row Control Bar (Directory only) */}
       {isDirectory && (
         <div
-          className="p-2 rounded-2xl border flex flex-col xl:flex-row xl:items-center justify-between gap-2.5"
+          className="p-2.5 rounded-2xl border flex flex-col lg:flex-row lg:items-center justify-between gap-2.5"
           style={{
             backgroundColor: 'var(--bg)',
             borderColor: 'var(--border)',
           }}
         >
-          {/* Segmented Role Tabs */}
+          {/* Segmented Role Tabs — w-fit prevents awkward full-width stretching */}
           <div
             role="tablist"
             aria-label={isVi ? 'Lọc theo vai trò chuyên môn' : 'Filter by role'}
-            className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl"
-            style={{ backgroundColor: 'var(--surface)' }}
+            className="w-fit max-w-full inline-flex items-center gap-1 p-1 h-[44px] rounded-xl border shrink-0 overflow-x-auto scrollbar-none"
+            style={{
+              backgroundColor: 'var(--surface)',
+              borderColor: 'var(--border)',
+            }}
           >
             {(
               [
@@ -377,7 +414,11 @@ export const ServiceSpecialistStrip = ({
                   role="tab"
                   aria-selected={active}
                   onClick={() => setRoleFilter(tab.id)}
-                  className="min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 transition-all cursor-pointer"
+                  className={`h-full px-3 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap transition-all cursor-pointer ${
+                    active
+                      ? 'shadow-xs'
+                      : 'hover:bg-black/5 dark:hover:bg-white/5'
+                  }`}
                   style={{
                     backgroundColor: active ? 'var(--primary)' : 'transparent',
                     color: active ? 'var(--on-primary)' : 'var(--text)',
@@ -385,10 +426,10 @@ export const ServiceSpecialistStrip = ({
                 >
                   <span>{isVi ? tab.vi : tab.en}</span>
                   <span
-                    className="px-1.5 py-0.5 rounded-full text-[10.5px] font-extrabold tabular-nums"
+                    className="min-w-[20px] h-5 px-1.5 rounded-full text-[10.5px] font-extrabold tabular-nums inline-flex items-center justify-center"
                     style={{
                       backgroundColor: active
-                        ? 'rgba(255,255,255,0.2)'
+                        ? 'rgba(0,0,0,0.14)'
                         : 'var(--bg)',
                       color: active ? 'var(--on-primary)' : 'var(--text-muted)',
                     }}
@@ -400,10 +441,10 @@ export const ServiceSpecialistStrip = ({
             })}
           </div>
 
-          {/* Search + Compact Rating Filter */}
-          <div className="flex flex-col sm:flex-row sm:items-center gap-2 flex-1 xl:justify-end">
+          {/* Search + Rating Filter + Optional Reset */}
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 flex-1 lg:justify-end min-w-0">
             <div
-              className="flex-1 sm:max-w-xs flex items-center gap-2.5 h-[42px] px-3.5 rounded-xl border transition-shadow focus-within:ring-2 focus-within:ring-[var(--coral)]"
+              className="flex-1 lg:max-w-[280px] min-w-[180px] flex items-center gap-2 h-[44px] px-3.5 rounded-xl border transition-all focus-within:ring-2 focus-within:ring-[var(--coral)]"
               style={{
                 backgroundColor: 'var(--surface)',
                 borderColor: 'var(--border)',
@@ -427,7 +468,7 @@ export const ServiceSpecialistStrip = ({
                     ? 'Tìm tên, chuyên khoa...'
                     : 'Search name, skill...'
                 }
-                className="w-full min-w-0 bg-transparent text-xs sm:text-sm outline-none placeholder:text-[var(--text-muted)]"
+                className="w-full min-w-0 bg-transparent text-xs sm:text-[13px] outline-none placeholder:text-[var(--text-muted)]"
                 style={{ color: 'var(--text)' }}
               />
               {doctorQuery && (
@@ -435,7 +476,7 @@ export const ServiceSpecialistStrip = ({
                   type="button"
                   onClick={() => setDoctorQuery('')}
                   aria-label={isVi ? 'Xóa từ khóa' : 'Clear search'}
-                  className="w-6 h-6 rounded-full flex items-center justify-center hover:bg-black/5 shrink-0 cursor-pointer"
+                  className="w-6 h-6 rounded-full flex items-center justify-center hover:bg-black/10 dark:hover:bg-white/10 shrink-0 cursor-pointer transition-colors"
                   style={{ color: 'var(--text-muted)' }}
                 >
                   <X className="w-3.5 h-3.5" />
@@ -444,7 +485,9 @@ export const ServiceSpecialistStrip = ({
             </div>
 
             <div
-              className="inline-flex items-center gap-1 p-1 rounded-xl border self-start sm:self-auto"
+              role="group"
+              aria-label={isVi ? 'Lọc theo số sao đánh giá' : 'Filter by rating'}
+              className="w-fit inline-flex items-center gap-1 p-1 h-[44px] rounded-xl border shrink-0"
               style={{
                 backgroundColor: 'var(--surface)',
                 borderColor: 'var(--border)',
@@ -452,9 +495,9 @@ export const ServiceSpecialistStrip = ({
             >
               {(
                 [
-                  { val: 0, vi: 'Mọi sao', en: 'All' },
-                  { val: 4.8, vi: '4.8★+', en: '4.8★+' },
-                  { val: 4.9, vi: '4.9★+', en: '4.9★+' },
+                  { val: 0, vi: 'Mọi sao', en: 'All', showStar: false },
+                  { val: 4.8, vi: '4.8+', en: '4.8+', showStar: true },
+                  { val: 4.9, vi: '4.9+', en: '4.9+', showStar: true },
                 ] as const
               ).map((f) => {
                 const active = minRating === f.val;
@@ -462,24 +505,112 @@ export const ServiceSpecialistStrip = ({
                   <button
                     key={f.val}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => setMinRating(f.val)}
-                    className="min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-extrabold transition-colors cursor-pointer"
+                    className={`h-full px-3 rounded-lg text-xs font-extrabold inline-flex items-center gap-1 whitespace-nowrap transition-all cursor-pointer ${
+                      active
+                        ? 'shadow-xs'
+                        : 'hover:bg-black/5 dark:hover:bg-white/5'
+                    }`}
                     style={{
                       backgroundColor: active ? 'var(--primary)' : 'transparent',
                       color: active ? 'var(--on-primary)' : 'var(--text-muted)',
                     }}
                   >
-                    {isVi ? f.vi : f.en}
+                    {f.showStar && (
+                      <Star
+                        className="w-3.5 h-3.5 shrink-0 fill-current"
+                        style={{
+                          color: active ? 'var(--on-primary)' : '#F59E0B',
+                        }}
+                      />
+                    )}
+                    <span className="tabular-nums">{isVi ? f.vi : f.en}</span>
                   </button>
                 );
               })}
             </div>
+
+            {(roleFilter !== 'all' ||
+              doctorQuery.trim().length > 0 ||
+              minRating > 0) && (
+              <button
+                type="button"
+                onClick={resetFilters}
+                title={isVi ? 'Đặt lại tất cả bộ lọc' : 'Reset all filters'}
+                className="h-[44px] px-3 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors hover:bg-black/5 dark:hover:bg-white/5"
+                style={{
+                  backgroundColor: 'var(--surface)',
+                  borderColor: 'var(--border)',
+                  color: 'var(--text-muted)',
+                }}
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span className="hidden xl:inline">
+                  {isVi ? 'Đặt lại' : 'Reset'}
+                </span>
+              </button>
+            )}
           </div>
         </div>
       )}
 
-      {/* 3. Balanced Showcase Grids (3 Vets + 2 Care Staff = Zero Orphan Empty Slots) */}
-      {specialists.length === 0 ? (
+      {/* 3. Balanced Showcase Grids (Loading / Error / Empty / Success) */}
+      {isLoadingDoctors && liveDoctors.length === 0 ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {[0, 1, 2].map((idx) => (
+            <div
+              key={idx}
+              className="rounded-[22px] border p-5 space-y-4 animate-pulse"
+              style={{
+                backgroundColor: 'var(--bg)',
+                borderColor: 'var(--border)',
+              }}
+            >
+              <div className="flex items-center gap-4">
+                <div
+                  className="w-[68px] h-[68px] rounded-2xl"
+                  style={{ backgroundColor: 'var(--surface-2)' }}
+                />
+                <div className="flex-1 space-y-2">
+                  <div
+                    className="h-4 w-3/4 rounded-full"
+                    style={{ backgroundColor: 'var(--surface-2)' }}
+                  />
+                  <div
+                    className="h-3 w-1/2 rounded-full"
+                    style={{ backgroundColor: 'var(--surface-2)' }}
+                  />
+                </div>
+              </div>
+              <div
+                className="h-10 w-full rounded-xl"
+                style={{ backgroundColor: 'var(--surface-2)' }}
+              />
+            </div>
+          ))}
+        </div>
+      ) : doctorsError && liveDoctors.length === 0 ? (
+        <div
+          className="rounded-2xl border p-8 text-center space-y-3"
+          style={{
+            backgroundColor: 'var(--bg)',
+            borderColor: 'var(--border)',
+          }}
+        >
+          <p className="text-sm font-bold text-red-600 dark:text-red-400">
+            {doctorsError}
+          </p>
+          <button
+            type="button"
+            onClick={() => void loadDoctors()}
+            className="btn-primary min-h-[40px] px-4 py-2 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>{isVi ? 'Thử tải lại' : 'Retry'}</span>
+          </button>
+        </div>
+      ) : specialists.length === 0 ? (
         <div
           className="rounded-2xl border p-8 text-center space-y-3"
           style={{
@@ -586,7 +717,8 @@ export const ServiceSpecialistStrip = ({
             bookServiceSlugOverride ||
               (doc.serviceCategories.includes('vet')
                 ? 'kham-tong-quat'
-                : 'spa-tam')
+                : 'spa-tam'),
+            doc.id
           )
         }
       />

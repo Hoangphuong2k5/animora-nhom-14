@@ -1,14 +1,14 @@
 import React, { useState } from 'react';
 import { Check, Copy, Gift, Scale, ShieldAlert } from 'lucide-react';
 import type { Booking, Language } from '@/types';
-import { normalizePa1BookingPricing } from '@/utils/bookingPolicy';
+import { normalizePa1BookingPricing } from '@/policies/bookingPolicy';
 
 interface BookingAdjustmentBannerProps {
   booking: Booking;
   lang: Language;
 }
 
-const fmtVnd = (n: number) => `${Math.max(0, Math.round(n)).toLocaleString('vi-VN')}₫`;
+const fmtVnd = (n: number) => `${Math.max(0, Math.round(n)).toLocaleString('vi-VN')}đ`;
 
 /**
  * Hiển thị minh bạch 3 nhóm thông tin điều phối / điều chỉnh v1.5 cho Khách hàng:
@@ -40,9 +40,11 @@ export const BookingAdjustmentBanner = ({
   const hasVoucher = Boolean(normalized.voucherCodeIssued);
   const hasWeightAdjust =
     typeof normalized.actualWeightKg === 'number' &&
-    typeof normalized.adjustedPrice === 'number' &&
-    normalized.weightAdjustmentStatus &&
-    normalized.weightAdjustmentStatus !== 'none';
+    ((typeof normalized.adjustedPrice === 'number' &&
+      normalized.weightAdjustmentStatus &&
+      normalized.weightAdjustmentStatus !== 'none') ||
+      (typeof normalized.differenceAmount === 'number' &&
+        normalized.differenceAmount !== 0));
 
   if (!hasPa1 && !hasVoucher && !hasWeightAdjust) return null;
 
@@ -146,43 +148,63 @@ export const BookingAdjustmentBanner = ({
         </div>
       )}
 
-      {hasWeightAdjust && (
-        <div
-          className="rounded-2xl border p-4 text-xs sm:text-sm space-y-1.5"
-          style={{
-            backgroundColor: '#FFF4E5',
-            borderColor: '#FDBA74',
-            color: '#9A4A06',
-          }}
-        >
-          <div className="flex items-center gap-2 font-extrabold">
-            <Scale className="w-4 h-4 shrink-0" />
-            <span>
+      {hasWeightAdjust && (() => {
+        const refundDue = Math.max(0, Number(normalized.serviceRefundDue ?? 0));
+        const balanceDue = Math.max(0, Number(normalized.serviceBalanceDue ?? 0));
+        const refundedAmt = Math.max(0, Number(normalized.refundAmount ?? 0));
+        const displayNewPrice = normalized.adjustedPrice ?? normalized.estimatedPrice ?? 0;
+        const isRefundPending = refundDue > 0;
+        const isRefundDone = !isRefundPending && refundedAmt > 0 && (normalized.differenceAmount ?? 0) < 0;
+        const bannerPalette = isRefundPending
+          ? { backgroundColor: '#EFF6FF', borderColor: '#93C5FD', color: '#1E40AF' }
+          : isRefundDone
+            ? { backgroundColor: '#ECFDF5', borderColor: '#6EE7B7', color: '#065F46' }
+            : { backgroundColor: '#FFF4E5', borderColor: '#FDBA74', color: '#9A4A06' };
+
+        return (
+          <div
+            className="rounded-2xl border p-4 text-xs sm:text-sm space-y-1.5"
+            style={bannerPalette}
+          >
+            <div className="flex items-center gap-2 font-extrabold">
+              <Scale className="w-4 h-4 shrink-0" />
+              <span>
+                {isVi
+                  ? isRefundPending
+                    ? `Điều chỉnh giảm cân · Chờ hoàn ${fmtVnd(refundDue)} tại quầy`
+                    : isRefundDone
+                      ? `Điều chỉnh giảm cân · Đã hoàn ${fmtVnd(refundedAmt)}`
+                      : 'Điều chỉnh giá theo cân nặng đo thực tế tại quầy'
+                  : 'Price adjustment based on actual clinic weigh-in'}
+              </span>
+            </div>
+            <p className="text-xs leading-relaxed">
               {isVi
-                ? 'Điều chỉnh giá theo cân nặng đo thực tế tại quầy'
-                : 'Price adjustment based on actual clinic weigh-in'}
-            </span>
+                ? `Cân nặng thực tế: ${normalized.actualWeightKg} kg${
+                    normalized.declaredWeightKg
+                      ? ` (khai ban đầu: ${normalized.declaredWeightKg} kg)`
+                      : ''
+                  } · Giá sau điều chỉnh: ${fmtVnd(displayNewPrice)}${
+                    typeof normalized.differenceAmount === 'number' &&
+                    normalized.differenceAmount !== 0
+                      ? ` (${normalized.differenceAmount > 0 ? 'Phụ thu' : 'Chênh lệch giảm'} ${fmtVnd(
+                          Math.abs(normalized.differenceAmount)
+                        )})`
+                      : ''
+                  }${
+                    isRefundPending
+                      ? ` — Lễ tân sẽ hoàn lại ${fmtVnd(refundDue)} cho bạn tại quầy.`
+                      : balanceDue > 0 && normalized.paymentTiming === 'prepaid'
+                        ? ` — Cần thanh toán bổ sung ${fmtVnd(balanceDue)}.`
+                        : ''
+                  }`
+                : `Actual weight: ${normalized.actualWeightKg} kg · Adjusted price: ${fmtVnd(
+                    displayNewPrice
+                  )}.`}
+            </p>
           </div>
-          <p className="text-xs leading-relaxed">
-            {isVi
-              ? `Cân nặng thực tế: ${normalized.actualWeightKg} kg${
-                  normalized.declaredWeightKg
-                    ? ` (khai ban đầu: ${normalized.declaredWeightKg} kg)`
-                    : ''
-                } · Giá sau điều chỉnh: ${fmtVnd(normalized.adjustedPrice || 0)}${
-                  typeof normalized.differenceAmount === 'number' &&
-                  normalized.differenceAmount !== 0
-                    ? ` (${normalized.differenceAmount > 0 ? 'Phụ thu' : 'Hoàn lại'} ${fmtVnd(
-                        Math.abs(normalized.differenceAmount)
-                      )})`
-                    : ''
-                }.`
-              : `Actual weight: ${normalized.actualWeightKg} kg · Adjusted price: ${fmtVnd(
-                  normalized.adjustedPrice || 0
-                )}.`}
-          </p>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 };

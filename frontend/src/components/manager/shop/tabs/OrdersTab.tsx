@@ -4,7 +4,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Ban,
-  CheckCircle2,
+  CalendarClock,
   Clock,
   Package,
   PackageCheck,
@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { formatDateTimeDdMmYyyy } from "@/utils/dateFormat";
+import { resolveOrderDeliveryEstimate } from "@/policies/orderDeliveryEstimate";
 import {
   Sheet,
   SheetContent,
@@ -58,7 +59,8 @@ import type {
 import {
   evaluateOrderPackingEligibility,
   inferOrderFulfillmentMethod,
-} from "@/utils/shopInventoryPolicy";
+  isOrderAwaitingPrepayment,
+} from "@/policies/shopInventoryPolicy";
 
 type OrderStatusFilter = "all" | ShopOrder["status"];
 type FulfillmentFilter = "all" | "delivery" | "pickup";
@@ -79,6 +81,43 @@ const FULFILLMENT_LABELS: Record<FulfillmentFilter, string> = {
   delivery: "Giao hàng tận nơi",
   pickup: "Nhận tại quầy",
 };
+
+function getPaymentMethodLabel(
+  method: ShopOrder["paymentMethod"],
+  detailed = false
+): string {
+  if (method === "COD") {
+    return detailed ? "Trả sau (COD)" : "Trả sau";
+  }
+  return detailed ? "Trả trước (PayOS / CK)" : "Trả trước";
+}
+
+function getPaymentStatusBadge(order: ShopOrder): {
+  label: string;
+  className: string;
+} {
+  if (order.paymentStatus === "PAID") {
+    return {
+      label: order.paymentMethod === "COD" ? "Đã thu COD" : "Đã thanh toán",
+      className: "text-emerald-600 dark:text-emerald-400",
+    };
+  }
+  if (order.paymentStatus === "REFUNDED") {
+    return {
+      label: "Đã hoàn tiền",
+      className: "text-rose-600 dark:text-rose-400",
+    };
+  }
+  return order.paymentMethod === "COD"
+    ? {
+        label: "COD · Thu khi giao",
+        className: "text-zinc-400 dark:text-muted-foreground",
+      }
+    : {
+        label: "Chờ chuyển khoản",
+        className: "text-amber-600 dark:text-amber-400",
+      };
+}
 
 interface OrdersTabProps {
   readOnly?: boolean;
@@ -309,7 +348,7 @@ export function OrdersTab({
                   Khách hàng
                 </TableHead>
                 <TableHead className="py-3 px-3 text-zinc-500 dark:text-muted-foreground uppercase tracking-wider font-semibold text-[11px]">
-                  Món hàng
+                  Sản phẩm
                 </TableHead>
                 <TableHead className="py-3 px-3 text-right text-zinc-500 dark:text-muted-foreground uppercase tracking-wider font-semibold text-[11px]">
                   Tổng tiền
@@ -386,9 +425,25 @@ export function OrdersTab({
                         {o.totalAmount.toLocaleString("vi-VN")}₫
                       </TableCell>
                       <TableCell className="py-3.5 px-3 text-center whitespace-nowrap">
-                        <span className="font-semibold text-zinc-600 dark:text-muted-foreground">
-                          {o.paymentMethod}
-                        </span>
+                        {(() => {
+                          const payBadge = getPaymentStatusBadge(o);
+                          return (
+                            <div className="inline-flex flex-col items-center gap-0.5">
+                              <span
+                                className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold ${
+                                  o.paymentMethod === "Banking"
+                                    ? "bg-sky-500/10 text-sky-700 dark:text-sky-300"
+                                    : "bg-zinc-100 dark:bg-muted text-zinc-700 dark:text-zinc-300"
+                                }`}
+                              >
+                                {getPaymentMethodLabel(o.paymentMethod)}
+                              </span>
+                              <span className={`text-[10px] font-semibold ${payBadge.className}`}>
+                                {payBadge.label}
+                              </span>
+                            </div>
+                          );
+                        })()}
                       </TableCell>
                       <TableCell className="py-3.5 px-3 text-center whitespace-nowrap">
                         <span
@@ -413,15 +468,24 @@ export function OrdersTab({
                       </TableCell>
                       <TableCell className="py-3.5 px-3 text-center whitespace-nowrap">
                         <div className="inline-flex items-center gap-1.5">
-                          {!readOnly && o.status === "pending" && (
-                            <button
-                              type="button"
-                              onClick={() => setPackPreviewOrder(o)}
-                              className="px-2.5 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-[11px] cursor-pointer transition-colors"
-                            >
-                              Đóng gói
-                            </button>
-                          )}
+                          {!readOnly &&
+                            o.status === "pending" &&
+                            (isOrderAwaitingPrepayment(o) ? (
+                              <span
+                                title="Đơn trả trước (PayOS / chuyển khoản) phải được khách thanh toán xong mới có thể đóng gói"
+                                className="px-2.5 py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/25 text-amber-700 dark:text-amber-300 font-bold text-[11px]"
+                              >
+                                Chờ thanh toán
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setPackPreviewOrder(o)}
+                                className="px-2.5 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-[11px] cursor-pointer transition-colors"
+                              >
+                                Đóng gói
+                              </button>
+                            ))}
                           <button
                             type="button"
                             onClick={() => setSelectedOrderId(o.id)}
@@ -513,13 +577,16 @@ export function OrdersTab({
                         "pending",
                         "packing",
                         "shipping",
-                        "delivered",
                         "received",
                       ] as const;
                       const isReturned = selectedOrder.status === "returned";
                       const isCancelled = selectedOrder.status === "cancelled";
+                      const normalizedStatus =
+                        selectedOrder.status === "delivered"
+                          ? "shipping"
+                          : selectedOrder.status;
                       const currentIdx = orderFlow.indexOf(
-                        selectedOrder.status as (typeof orderFlow)[number]
+                        normalizedStatus as (typeof orderFlow)[number]
                       );
                       const isPickup =
                         inferOrderFulfillmentMethod(selectedOrder) === "pickup";
@@ -529,7 +596,7 @@ export function OrdersTab({
                           key: "pending",
                           title: "Đặt hàng thành công",
                           time: formatDateTimeDdMmYyyy(selectedOrder.createdAt),
-                          subtitle: `Người nhận: ${selectedOrder.customerName} · ${selectedOrder.paymentMethod} (Chưa trừ kho)`,
+                          subtitle: `Người nhận: ${selectedOrder.customerName} · ${getPaymentMethodLabel(selectedOrder.paymentMethod, true)} (Chưa trừ kho)`,
                           tone: "emerald",
                           icon: <ShoppingBag className="w-3.5 h-3.5" />,
                         },
@@ -619,34 +686,13 @@ export function OrdersTab({
                             ),
                           },
                           {
-                            key: "delivered",
-                            title:
-                              currentIdx >= 3
-                                ? "Đã giao hàng"
-                                : "Giao hàng thành công",
-                            time:
-                              currentIdx >= 3
-                                ? formatDateTimeDdMmYyyy(
-                                    selectedOrder.deliveredAt ||
-                                      selectedOrder.shippingAt ||
-                                      selectedOrder.createdAt
-                                  )
-                                : undefined,
-                            subtitle:
-                              currentIdx >= 3
-                                ? "Đơn hàng đã giao tới tay khách hàng"
-                                : "Chưa hoàn tất giao hàng",
-                            tone: currentIdx >= 3 ? "emerald" : "pending",
-                            icon: <CheckCircle2 className="w-3.5 h-3.5" />,
-                          },
-                          {
                             key: "received",
                             title:
-                              currentIdx >= 4
+                              currentIdx >= 3
                                 ? "Khách đã xác nhận nhận hàng"
                                 : "Chờ khách xác nhận Đã nhận",
                             time:
-                              currentIdx >= 4
+                              currentIdx >= 3
                                 ? formatDateTimeDdMmYyyy(
                                     selectedOrder.receivedAt ||
                                       selectedOrder.deliveredAt ||
@@ -654,12 +700,12 @@ export function OrdersTab({
                                   )
                                 : undefined,
                             subtitle:
-                              currentIdx >= 4
+                              currentIdx >= 3
                                 ? "Hoàn tất vòng đời đơn hàng"
-                                : currentIdx === 3
-                                ? "Đang chờ khách xác nhận (hỗ trợ đổi trả trong 7 ngày)"
+                                : currentIdx === 2
+                                ? "Đang chờ khách hàng xác nhận Đã nhận (hỗ trợ đổi trả trong 7 ngày)"
                                 : "Chưa thực hiện",
-                            tone: currentIdx >= 4 ? "emerald" : "pending",
+                            tone: currentIdx >= 3 ? "emerald" : "pending",
                             icon: <PackageCheck className="w-3.5 h-3.5" />,
                           }
                         );
@@ -757,6 +803,23 @@ export function OrdersTab({
                     <div className="text-zinc-500">
                       Địa chỉ: {selectedOrder.shippingAddress}
                     </div>
+                    {(() => {
+                      const est = resolveOrderDeliveryEstimate(
+                        {
+                          ...selectedOrder,
+                          fulfillmentMethod:
+                            inferOrderFulfillmentMethod(selectedOrder),
+                        },
+                        "vi"
+                      );
+                      if (!est) return null;
+                      return (
+                        <div className="text-teal-700 dark:text-teal-300 font-semibold flex items-center gap-1.5 pt-0.5">
+                          <CalendarClock className="w-3.5 h-3.5 shrink-0" />
+                          <span>{est.headline}</span>
+                        </div>
+                      );
+                    })()}
                     {selectedOrder.couponCode && (
                       <div className="text-emerald-600 dark:text-emerald-400 font-semibold">
                         Voucher: {selectedOrder.couponCode} (Giảm{" "}
@@ -795,8 +858,17 @@ export function OrdersTab({
                     </div>
                   </div>
 
-                  <div className="p-3.5 rounded-2xl bg-zinc-50 dark:bg-muted/60 border border-zinc-100 dark:border-border flex items-center justify-between font-bold">
-                    <span>Tổng thanh toán ({selectedOrder.paymentMethod}):</span>
+                  <div className="p-3.5 rounded-2xl bg-zinc-50 dark:bg-muted/60 border border-zinc-100 dark:border-border flex items-center justify-between gap-2 font-bold">
+                    <div className="flex flex-col">
+                      <span>
+                        Tổng thanh toán ({getPaymentMethodLabel(selectedOrder.paymentMethod, true)}):
+                      </span>
+                      <span
+                        className={`text-[11px] font-semibold ${getPaymentStatusBadge(selectedOrder).className}`}
+                      >
+                        {getPaymentStatusBadge(selectedOrder).label}
+                      </span>
+                    </div>
                     <span className="text-lg text-[#6B1F2E] dark:text-[#FF7F6B]">
                       {selectedOrder.totalAmount.toLocaleString("vi-VN")}₫
                     </span>
@@ -820,16 +892,27 @@ export function OrdersTab({
                   </div>
                 ) : (
                   <>
-                    {selectedOrder.status === "pending" && (
-                      <button
-                        type="button"
-                        onClick={() => setPackPreviewOrder(selectedOrder)}
-                        className="flex-1 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs cursor-pointer flex items-center justify-center gap-1.5"
-                      >
-                        <Package className="w-4 h-4" />
-                        <span>Kiểm tra kho &amp; Đóng gói</span>
-                      </button>
-                    )}
+                    {selectedOrder.status === "pending" &&
+                      (isOrderAwaitingPrepayment(selectedOrder) ? (
+                        <button
+                          type="button"
+                          disabled
+                          title="Đơn trả trước (PayOS / chuyển khoản) phải được khách thanh toán xong mới có thể đóng gói"
+                          className="flex-1 py-2.5 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-700 dark:text-amber-300 font-bold text-xs cursor-not-allowed flex items-center justify-center gap-1.5"
+                        >
+                          <Package className="w-4 h-4" />
+                          <span>Chờ khách thanh toán xong</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setPackPreviewOrder(selectedOrder)}
+                          className="flex-1 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs cursor-pointer flex items-center justify-center gap-1.5"
+                        >
+                          <Package className="w-4 h-4" />
+                          <span>Kiểm tra kho &amp; Đóng gói</span>
+                        </button>
+                      ))}
                     {selectedOrder.status === "packing" && (
                       <button
                         type="button"
@@ -847,16 +930,11 @@ export function OrdersTab({
                       </button>
                     )}
                     {selectedOrder.status === "shipping" && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onUpdateOrderStatus(selectedOrder.id, "delivered")
-                        }
-                        className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs cursor-pointer flex items-center justify-center gap-1.5"
-                      >
-                        <CheckCircle2 className="w-4 h-4" />
-                        <span>Xác nhận Đã Giao</span>
-                      </button>
+                      <div className="w-full text-center text-xs font-semibold text-sky-700 dark:text-sky-300 py-1">
+                        {inferOrderFulfillmentMethod(selectedOrder) === "pickup"
+                          ? "Đơn đã sẵn sàng tại quầy — chờ khách hàng xác nhận Đã nhận."
+                          : "Đơn đang giao hàng — chờ khách hàng xác nhận Đã nhận."}
+                      </div>
                     )}
                     {(selectedOrder.status === "pending" ||
                       selectedOrder.status === "packing") && (
@@ -981,7 +1059,16 @@ export function OrdersTab({
                   </div>
                 ))}
 
-                {!packEligibility.canPack && (
+                {packEligibility.awaitingPrepayment && (
+                  <div className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-300 flex items-start gap-2 text-[11px]">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>
+                      Đơn hàng trả trước (PayOS / chuyển khoản) chưa hoàn tất thanh toán nên chưa thể đóng gói và trừ kho.
+                    </span>
+                  </div>
+                )}
+
+                {packEligibility.shortages.length > 0 && (
                   <div className="p-3 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-700 dark:text-rose-300 flex items-start gap-2 text-[11px]">
                     <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                     <span>

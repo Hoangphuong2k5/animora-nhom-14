@@ -10,7 +10,8 @@ describe('Doctor Service Unit Tests (Animora v1.5 Specification)', () => {
     mockRepo = {
       findDoctorAppointments: jest.fn(),
       findAppointmentById: jest.fn(),
-      updateAppointmentStatus: jest.fn(),
+      updateExecutionItem: jest.fn(),
+      findAppointmentStockUsage: jest.fn(),
       findMedicalRecordByAppointmentId: jest.fn(),
       findMedicalRecordsByPetId: jest.fn(),
       findMedicalRecordById: jest.fn(),
@@ -20,17 +21,24 @@ describe('Doctor Service Unit Tests (Animora v1.5 Specification)', () => {
       insertPrescription: jest.fn(),
       insertPrescriptionItem: jest.fn(),
       findPrescriptionById: jest.fn(),
+      findPrescriptionsByDoctor: jest.fn(),
+      findPetBasicById: jest.fn(),
+      insertDoctorPetWeightLog: jest.fn(),
+      confirmPetCustomerNote: jest.fn(),
+      updateDoctorPetMedical: jest.fn(),
       decrementProductStock: jest.fn(),
       recordStockMovement: jest.fn(),
       insertHealthSchedule: jest.fn(),
-      findHealthSchedulesByPetId: jest.fn(),
+      syncHealthSchedulesFromMedicalRecord: jest.fn().mockResolvedValue([]),
+      findHealthSchedulesByPetId: jest.fn().mockResolvedValue([]),
+      findPetAuditLogs: jest.fn().mockResolvedValue([]),
       insertWarehouseProposal: jest.fn(),
       findWarehouseProposalsByDoctor: jest.fn(),
       findPreferredAppointmentsOnDate: jest.fn(),
       countDoctorApprovedLeavesInMonth: jest.fn(),
       insertDoctorLeaveRequest: jest.fn(),
       findDoctorLeaveRequests: jest.fn(),
-      runTransaction: jest.fn(async (cb) => await cb({ query: jest.fn() })),
+      runTransaction: jest.fn(async (cb) => await cb({ query: jest.fn().mockResolvedValue([]) })),
     };
     service = new DoctorService(mockRepo);
   });
@@ -90,8 +98,8 @@ describe('Doctor Service Unit Tests (Animora v1.5 Specification)', () => {
       mockRepo.findAppointmentById
         .mockResolvedValueOnce({
           appointment_id: 1,
-          appointment_status: 'CONFIRMED',
-          items: [{ assigned_staff_user_id: 10 }],
+          appointment_status: 'CHECKED_IN',
+          items: [{ appointment_item_id: 7, assigned_staff_user_id: 10, service_kind: 'MEDICAL', item_status: 'WAITING', sequence_order: 1 }],
         })
         .mockResolvedValueOnce({
           appointment_id: 1,
@@ -101,7 +109,7 @@ describe('Doctor Service Unit Tests (Animora v1.5 Specification)', () => {
 
       const res = await service.startAppointment(1, 10);
       expect(res.appointment_status).toBe('IN_PROGRESS');
-      expect(mockRepo.updateAppointmentStatus).toHaveBeenCalledWith(1, 'IN_PROGRESS');
+      expect(mockRepo.updateExecutionItem).toHaveBeenCalledWith(7, 'IN_PROGRESS', expect.anything());
     });
   });
 
@@ -307,7 +315,8 @@ describe('Doctor Service Unit Tests (Animora v1.5 Specification)', () => {
     test('TC-14: consumeSupplies() ném 400 khi vật tư không đủ tồn kho', async () => {
       mockRepo.findAppointmentById.mockResolvedValue({
         appointment_id: 1,
-        items: [{ assigned_staff_user_id: 10 }],
+        appointment_status: 'IN_PROGRESS',
+        items: [{ assigned_staff_user_id: 10, service_kind: 'MEDICAL', item_status: 'IN_PROGRESS' }],
       });
       mockRepo.findProductById.mockResolvedValue({
         product_id: 20,
@@ -326,7 +335,8 @@ describe('Doctor Service Unit Tests (Animora v1.5 Specification)', () => {
     test('TC-15: consumeSupplies() xuất kho vật tư thành công và ghi nhận CLINICAL_USAGE', async () => {
       mockRepo.findAppointmentById.mockResolvedValue({
         appointment_id: 1,
-        items: [{ assigned_staff_user_id: 10 }],
+        appointment_status: 'IN_PROGRESS',
+        items: [{ assigned_staff_user_id: 10, service_kind: 'MEDICAL', item_status: 'IN_PROGRESS' }],
       });
       mockRepo.findProductById.mockResolvedValue({
         product_id: 20,
@@ -492,7 +502,7 @@ describe('Doctor Service Unit Tests (Animora v1.5 Specification)', () => {
       });
     });
 
-    test('TC-23: createLeaveRequest() tạo đơn thành công và tự gán is_over_quota_unpaid = 1 khi quá 4 ngày', async () => {
+    test('TC-23: createLeaveRequest() chặn đơn nghỉ phép có kế hoạch vượt hạn mức 4 ngày/tháng theo v1.5', async () => {
       const futureDate = new Date();
       futureDate.setDate(futureDate.getDate() + 5);
       if (futureDate.getUTCDay() === 0) futureDate.setDate(futureDate.getDate() + 1);
@@ -500,27 +510,230 @@ describe('Doctor Service Unit Tests (Animora v1.5 Specification)', () => {
 
       mockRepo.findPreferredAppointmentsOnDate.mockResolvedValue([]);
       mockRepo.countDoctorApprovedLeavesInMonth.mockResolvedValue(4); // Đã dùng 4 ngày
-      mockRepo.insertDoctorLeaveRequest.mockResolvedValue(66);
-      mockRepo.findDoctorLeaveRequests.mockResolvedValue([
-        {
-          leave_request_id: 66,
-          leave_date: leaveDate,
-          is_over_quota_unpaid: 1,
-        },
+
+      await expect(
+        service.createLeaveRequest(
+          { leaveDate, reason: 'Nghỉ thêm việc gia đình' },
+          10
+        )
+      ).rejects.toThrow('hạn mức');
+    });
+  });
+
+  // ==========================================
+  // PHASE 1 SYNC: PRESCRIPTION LIST, WEIGHT LOG & NOTE CONFIRM
+  // ==========================================
+  describe('Phase 1 Sync Extensions', () => {
+    test('TC-24: getPrescriptions() gọi findPrescriptionsByDoctor kèm bộ lọc petId', async () => {
+      mockRepo.findPrescriptionsByDoctor.mockResolvedValue([
+        { prescription_id: 77, prescription_code: 'RX-2026-0077', items: [] },
       ]);
 
-      const res = await service.createLeaveRequest(
-        { leaveDate, reason: 'Nghỉ thêm việc gia đình' },
+      const res = await service.getPrescriptions(10, { petId: 5 });
+      expect(res).toHaveLength(1);
+      expect(mockRepo.findPrescriptionsByDoctor).toHaveBeenCalledWith(10, { petId: 5 });
+    });
+
+    test('TC-25: addPetWeightLog() ném 404 khi không tìm thấy thú cưng và lưu cân nặng khi hợp lệ', async () => {
+      mockRepo.findPetBasicById.mockResolvedValueOnce(null);
+      await expect(
+        service.addPetWeightLog(999, { weightKg: 6.4 }, 10)
+      ).rejects.toMatchObject({ statusCode: 404 });
+
+      mockRepo.findPetBasicById.mockResolvedValueOnce({ pet_id: 5, pet_name: 'Mochi' });
+      mockRepo.insertDoctorPetWeightLog.mockResolvedValueOnce({
+        weight_log_id: 12,
+        pet_id: 5,
+        weight_kg: 6.4,
+        measurement_source: 'DOCTOR_UPDATE',
+      });
+
+      const saved = await service.addPetWeightLog(5, { weightKg: 6.4, note: 'Cân tại phòng khám' }, 10);
+      expect(saved.weight_log_id).toBe(12);
+      expect(mockRepo.insertDoctorPetWeightLog).toHaveBeenCalledWith({
+        petId: 5,
+        appointmentId: null,
+        weightKg: 6.4,
+        doctorUserId: 10,
+        note: 'Cân tại phòng khám',
+      });
+    });
+
+    test('TC-26: confirmPetCustomerNote() chuẩn hóa allergies/behaviors sang ALLERGY/BEHAVIOR đúng CHECK SQL', async () => {
+      mockRepo.confirmPetCustomerNote.mockResolvedValueOnce({
+        customer_note_id: 31,
+        is_confirmed_by_doctor: true,
+        merged_target_field: 'ALLERGY',
+      });
+      const r1 = await service.confirmPetCustomerNote(31, 'allergies', 10);
+      expect(r1.merged_target_field).toBe('ALLERGY');
+      expect(mockRepo.confirmPetCustomerNote).toHaveBeenCalledWith(31, 'ALLERGY', 10);
+
+      mockRepo.confirmPetCustomerNote.mockResolvedValueOnce({
+        customer_note_id: 32,
+        is_confirmed_by_doctor: true,
+        merged_target_field: 'BEHAVIOR',
+      });
+      const r2 = await service.confirmPetCustomerNote(32, 'behaviors', 10);
+      expect(r2.merged_target_field).toBe('BEHAVIOR');
+      expect(mockRepo.confirmPetCustomerNote).toHaveBeenCalledWith(32, 'BEHAVIOR', 10);
+
+      mockRepo.confirmPetCustomerNote.mockResolvedValueOnce(null);
+      await expect(service.confirmPetCustomerNote(999, 'ALLERGY', 10)).rejects.toMatchObject({
+        statusCode: 404,
+      });
+    });
+
+    test('TC-27: updatePetMedical() cập nhật 4 trường y tế thú cưng', async () => {
+      mockRepo.findPetBasicById.mockResolvedValueOnce({ pet_id: 5 });
+      mockRepo.updateDoctorPetMedical.mockResolvedValueOnce({
+        pet_id: 5,
+        weight_kg: 7.2,
+        allergies: 'Dị ứng thịt gà',
+        medical_locked: true,
+      });
+      const updated = await service.updatePetMedical(
+        5,
+        { weightKg: 7.2, allergies: 'Dị ứng thịt gà' },
+        10
+      );
+      expect(updated.medical_locked).toBe(true);
+      expect(mockRepo.updateDoctorPetMedical).toHaveBeenCalledWith(
+        5,
+        { weightKg: 7.2, allergies: 'Dị ứng thịt gà' },
+        10
+      );
+    });
+
+    test('TC-28: createMedicalRecord() tự động đồng bộ lịch Tái khám, Tiêm phòng & Tẩy giun vào pet_health_schedules', async () => {
+      mockRepo.findAppointmentById.mockResolvedValue({
+        appointment_id: 12,
+        pet_id: 5,
+        items: [{ assigned_staff_user_id: 10 }],
+      });
+      mockRepo.findMedicalRecordByAppointmentId.mockResolvedValue(null);
+      mockRepo.insertMedicalRecord.mockResolvedValue(91);
+      mockRepo.findMedicalRecordById.mockResolvedValue({
+        medical_record_id: 91,
+        record_code: 'EMR-20261208-9100',
+        pet_id: 5,
+        appointment_id: 12,
+      });
+
+      await service.createMedicalRecord(
+        {
+          appointmentId: 12,
+          actualWeightKg: 5.5,
+          temperatureC: 38.6,
+          assessmentDiagnosis: 'Viêm da nhẹ',
+          severityLevel: 'MILD',
+          followUpDate: '2026-12-15',
+          nextVaccineDate: '2027-01-10',
+          nextDewormDate: '2027-03-08',
+        },
         10
       );
 
-      expect(res.leave_request_id).toBe(66);
-      expect(res.is_over_quota_unpaid).toBe(1);
-      expect(mockRepo.insertDoctorLeaveRequest).toHaveBeenCalledWith(
+      expect(mockRepo.syncHealthSchedulesFromMedicalRecord).toHaveBeenCalledWith(
         expect.objectContaining({
-          isOverQuotaUnpaid: 1,
+          petId: 5,
+          medicalRecordId: 91,
+          followUpDate: '2026-12-15',
+          nextVaccineDate: '2027-01-10',
+          nextDewormDate: '2027-03-08',
+        }),
+        expect.anything()
+      );
+    });
+
+    test('TC-29: createPrescription() chặn trùng sản phẩm thuốc trên cùng 1 đơn thuốc (uq_rx_items_rx_product)', async () => {
+      mockRepo.findMedicalRecordById.mockResolvedValue({
+        medical_record_id: 100,
+        appointment_id: 1,
+        doctor_user_id: 10,
+        pet_id: 5,
+        severity_level: 'MILD',
+      });
+      mockRepo.findAppointmentById.mockResolvedValue({ customer_id: 3 });
+
+      await expect(
+        service.createPrescription(
+          {
+            medicalRecordId: 100,
+            maxRefills: 1,
+            items: [
+              { productId: 15, quantity: 1, dosage: '1 viên' },
+              { productId: 15, quantity: 2, dosage: '1 viên' },
+            ],
+          },
+          10
+        )
+      ).rejects.toMatchObject({
+        statusCode: 400,
+        message: expect.stringContaining('chỉ xuất hiện 1 dòng'),
+      });
+    });
+
+    test('TC-30: createHealthSchedule() hỗ trợ ghi nhận performedDate mà không bắt buộc nextDueDate', async () => {
+      mockRepo.insertHealthSchedule.mockResolvedValue(60);
+      mockRepo.findHealthSchedulesByPetId.mockResolvedValue([
+        {
+          health_schedule_id: 60,
+          schedule_type: 'DEWORMING',
+          performed_date: '2026-12-08',
+          title: 'Đã tẩy giun Drontal',
+        },
+      ]);
+
+      const res = await service.createHealthSchedule(
+        {
+          petId: 5,
+          scheduleType: 'DEWORMING',
+          performedDate: '2026-12-08',
+          title: 'Đã tẩy giun Drontal',
+        },
+        10
+      );
+
+      expect(res.health_schedule_id).toBe(60);
+      expect(mockRepo.insertHealthSchedule).toHaveBeenCalledWith(
+        expect.objectContaining({
+          performedDate: '2026-12-08',
+          nextDueDate: null,
         })
       );
+    });
+
+    test('TC-31: completeAppointment() chặn hoàn tất (409 ADDITIONAL_PAYMENT_REQUIRED) nếu đơn PREPAID cân tăng còn thiếu phụ thu', async () => {
+      mockRepo.findAppointmentById.mockResolvedValue({
+        appointment_id: 67,
+        appointment_status: 'IN_PROGRESS',
+        payment_timing: 'PREPAID',
+        payment_status: 'UNPAID',
+        final_total_amount: 272000,
+        paid_amount: 242000,
+        weight_adjustment_delta: 30000,
+        booked_weight_kg: 3.8,
+        counter_actual_weight_kg: 5.1,
+        items: [
+          {
+            appointment_item_id: 72,
+            service_kind: 'MEDICAL',
+            assigned_staff_user_id: 10,
+            item_status: 'IN_PROGRESS',
+          },
+        ],
+      });
+      mockRepo.findMedicalRecordByAppointmentId.mockResolvedValue({
+        medical_record_id: 99,
+        doctor_user_id: 10,
+      });
+
+      await expect(service.completeAppointment(67, 10)).rejects.toMatchObject({
+        statusCode: 409,
+        errorCode: 'ADDITIONAL_PAYMENT_REQUIRED',
+      });
+      expect(mockRepo.updateExecutionItem).not.toHaveBeenCalled();
     });
   });
 });

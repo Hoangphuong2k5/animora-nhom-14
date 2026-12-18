@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Clock, CreditCard } from 'lucide-react';
 import type { Booking, Language } from '@/types';
-import { evaluateOnlineHoldCountdown } from '@/utils/bookingPolicy';
+import { evaluateOnlineHoldCountdown } from '@/policies/bookingPolicy';
 
 interface BookingHoldCountdownBannerProps {
   booking: Booking;

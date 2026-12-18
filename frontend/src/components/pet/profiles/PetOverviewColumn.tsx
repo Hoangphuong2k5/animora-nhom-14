@@ -1,5 +1,14 @@
-import React from 'react';
-import { AlertTriangle, Calendar, EyeOff, Lock, Pencil, TrendingUp } from 'lucide-react';
+import React, { useRef } from 'react';
+import {
+  AlertTriangle,
+  Calendar,
+  Camera,
+  EyeOff,
+  Loader2,
+  Lock,
+  Pencil,
+  TrendingUp,
+} from 'lucide-react';
 import { Language } from '@/types';
 import {
   PetProfileEntity,
@@ -10,6 +19,7 @@ import {
   translateSpecies,
 } from '@/data/petProfilesData';
 import { PetCustomerNotesCard } from './PetCustomerNotesCard';
+import { DEFAULT_SPECIES_PHOTOS } from './petFormShared';
 
 interface PetOverviewColumnProps {
   lang: Language;
@@ -17,9 +27,11 @@ interface PetOverviewColumnProps {
   weightTrend: ReturnType<typeof computeWeightTrend>;
   nextCheckupDays: number | null;
   hasVaccinationHistory?: boolean;
+  isUploadingPhoto?: boolean;
   onOpenWeightModal: () => void;
   onEditPet?: () => void;
   onDeletePet?: () => void;
+  onUpdatePetPhoto?: (file: File) => void | Promise<void>;
   onAppendCustomerNote?: (content: string) => void;
 }
 
@@ -29,11 +41,14 @@ export const PetOverviewColumn = ({
   weightTrend,
   nextCheckupDays,
   hasVaccinationHistory = false,
+  isUploadingPhoto = false,
   onOpenWeightModal,
   onEditPet,
   onDeletePet,
+  onUpdatePetPhoto,
   onAppendCustomerNote,
 }: PetOverviewColumnProps) => {
+  const quickPhotoInputRef = useRef<HTMLInputElement | null>(null);
   const { ageLabel, dobLabel } = formatAgeWithDob(
     activePet.age,
     activePet.ageEn,
@@ -60,22 +75,69 @@ export const PetOverviewColumn = ({
     >
       {/* Top row: Photo + Name + Fact Chips */}
       <div className="flex flex-col sm:flex-row items-center sm:items-start text-center sm:text-left gap-5 w-full">
-        <div
-          className="relative w-[160px] h-[160px] rounded-full overflow-hidden border-4 shadow-md shrink-0"
-          style={{ borderColor: '#FF7F6B' }}
-        >
-          <img
-            loading="lazy"
-            decoding="async"
-            src={activePet.photo}
-            alt={activePet.name}
-            className="w-full h-full object-cover"
-            referrerPolicy="no-referrer"
-            onError={(e) => {
-              e.currentTarget.src =
-                '/assets/images/about_fluffy_cat_1793177483392.jpg';
-            }}
-          />
+        <div className="relative shrink-0">
+          {onUpdatePetPhoto && !activePet.isHidden && (
+            <input
+              ref={quickPhotoInputRef}
+              type="file"
+              data-testid="pet-quick-photo-input"
+              accept="image/jpeg,image/png,image/webp,image/gif"
+              disabled={isUploadingPhoto}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) void onUpdatePetPhoto(file);
+                e.target.value = '';
+              }}
+              className="hidden"
+            />
+          )}
+
+          <div
+            className="relative w-[160px] h-[160px] rounded-full overflow-hidden border-4 shadow-md"
+            style={{ borderColor: '#FF7F6B' }}
+          >
+            <img
+              loading="lazy"
+              decoding="async"
+              src={activePet.photo}
+              alt={activePet.name}
+              className="w-full h-full object-cover"
+              referrerPolicy="no-referrer"
+              onError={(e) => {
+                e.currentTarget.src =
+                  DEFAULT_SPECIES_PHOTOS[activePet.species] ||
+                  '/assets/images/about_fluffy_cat_1793177483392.jpg';
+              }}
+            />
+            {isUploadingPhoto && (
+              <div className="absolute inset-0 bg-black/45 flex items-center justify-center">
+                <Loader2 className="w-7 h-7 text-white animate-spin" />
+              </div>
+            )}
+          </div>
+
+          {onUpdatePetPhoto && !activePet.isHidden && (
+            <button
+              type="button"
+              data-testid="pet-quick-photo-btn"
+              disabled={isUploadingPhoto}
+              onClick={() => quickPhotoInputRef.current?.click()}
+              title={lang === 'vi' ? 'Đổi ảnh từ máy' : 'Update photo from device'}
+              aria-label={lang === 'vi' ? 'Đổi ảnh thú cưng từ máy' : 'Update pet photo from device'}
+              className="absolute bottom-1.5 right-1.5 w-10 h-10 rounded-full flex items-center justify-center shadow-lg border-2 transition-transform hover:scale-105 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FF7F6B]"
+              style={{
+                backgroundColor: 'var(--primary)',
+                color: 'var(--on-primary)',
+                borderColor: 'var(--surface)',
+              }}
+            >
+              {isUploadingPhoto ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Camera className="w-4 h-4" />
+              )}
+            </button>
+          )}
         </div>
 
         <div className="flex-1 min-w-0 space-y-2.5 w-full">
@@ -199,6 +261,17 @@ export const PetOverviewColumn = ({
               ? activePet.breedEn
               : activePet.breed}
           </span>
+          {(lang === 'en' ? activePet.coatColorEn || activePet.coatColor : activePet.coatColor) && (
+            <span
+              className="text-[12px] font-semibold block"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              {lang === 'vi' ? 'Màu lông: ' : 'Coat: '}
+              {lang === 'en' && activePet.coatColorEn
+                ? activePet.coatColorEn
+                : activePet.coatColor}
+            </span>
+          )}
         </div>
 
         <div

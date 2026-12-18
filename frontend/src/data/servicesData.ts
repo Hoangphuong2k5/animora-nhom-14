@@ -28,8 +28,9 @@ export interface ServiceFaqItem {
 }
 
 export interface ServiceEntity {
-  id: 'checkup' | 'vaccine' | 'deworm' | 'spa' | 'dental';
+  id: string;
   slug: string;
+  image?: string;
   name: {
     vi: string;
     en: string;
@@ -87,6 +88,43 @@ export const SERVICE_CATEGORIES: {
   { id: 'vet', labelVi: 'Thú y & Nha khoa', labelEn: 'Veterinary & Dental' },
   { id: 'spa', labelVi: 'Spa & Grooming', labelEn: 'Spa & Grooming' },
 ];
+
+export const SERVICE_DEFAULT_IMAGES: Record<string, string> = {
+  'SV-KHAM-TQ': '/assets/services/kham-tong-quat.jpg',
+  'SV-TIEM': '/assets/services/tiem-phong-vaccine.jpg',
+  'SV-TAY-GIUN': '/assets/services/tay-giun-dinh-ky.jpg',
+  'SV-XN': '/assets/services/sieu-am-xet-nghiem.jpg',
+  'SV-TAM': '/assets/services/tam-ve-sinh.jpg',
+  'SV-CAT-TIA': '/assets/services/cat-tia-tao-kieu.jpg',
+  'SV-SPA': '/assets/services/spa-tam.jpg',
+  'SV-TAI-MONG': '/assets/services/ve-sinh-tai-mong.jpg',
+  'kham-tong-quat': '/assets/services/kham-tong-quat.jpg',
+  'tiem-phong-vaccine': '/assets/services/tiem-phong-vaccine.jpg',
+  'tay-giun-dinh-ky': '/assets/services/tay-giun-dinh-ky.jpg',
+  'sieu-am-xet-nghiem': '/assets/services/sieu-am-xet-nghiem.jpg',
+  'tam-ve-sinh': '/assets/services/tam-ve-sinh.jpg',
+  'cat-tia-tao-kieu': '/assets/services/cat-tia-tao-kieu.jpg',
+  'spa-tam': '/assets/services/spa-tam.jpg',
+  've-sinh-tai-mong': '/assets/services/ve-sinh-tai-mong.jpg',
+};
+
+export const resolveServiceImage = (srv: {
+  image?: string | null;
+  slug?: string;
+  serviceCode?: string;
+  category?: string;
+}): string => {
+  if (srv.image && srv.image.trim()) return srv.image.trim();
+  if (srv.serviceCode && SERVICE_DEFAULT_IMAGES[srv.serviceCode]) {
+    return SERVICE_DEFAULT_IMAGES[srv.serviceCode];
+  }
+  if (srv.slug && SERVICE_DEFAULT_IMAGES[srv.slug]) {
+    return SERVICE_DEFAULT_IMAGES[srv.slug];
+  }
+  return srv.category === 'spa'
+    ? '/assets/services/spa-tam.jpg'
+    : '/assets/services/kham-tong-quat.jpg';
+};
 
 export const formatServicePrice = (price: number): string => {
   return `${price.toLocaleString('vi-VN')}đ`;
@@ -692,26 +730,10 @@ export const SERVICES_DATA: ServiceEntity[] = [
   },
 ];
 
-export const SERVICE_PAYMENT_SETTINGS_KEY = 'animora_service_payment_settings_v1';
-
 export type ServicePaymentTiming = 'prepaid' | 'postpaid';
 
 export function resolveServicePaymentTiming(
   service: Pick<ServiceEntity, 'id' | 'slug' | 'defaultPaymentTiming'>
 ): ServicePaymentTiming {
-  if (typeof window !== 'undefined') {
-    try {
-      const raw = window.localStorage.getItem(SERVICE_PAYMENT_SETTINGS_KEY);
-      if (raw) {
-        const map = JSON.parse(raw) as Record<string, ServicePaymentTiming>;
-        const override = map[service.id] ?? map[service.slug];
-        if (override === 'prepaid' || override === 'postpaid') {
-          return override;
-        }
-      }
-    } catch {
-      // ignore storage errors
-    }
-  }
   return service.defaultPaymentTiming ?? 'postpaid';
 }

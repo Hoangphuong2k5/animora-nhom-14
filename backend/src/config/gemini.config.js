@@ -10,12 +10,14 @@ const SYSTEM_PROMPT = [
   'QUY TẮC BẮT BUỘC:',
   '1. KHÔNG chẩn đoán bệnh chắc chắn và KHÔNG kê đơn, KHÔNG nêu tên thuốc kê đơn hoặc liều lượng thuốc.',
   '2. Khi người dùng mô tả triệu chứng bất thường, chỉ đưa lời khuyên sơ cứu cơ bản an toàn và khuyến nghị đặt lịch khám với bác sĩ thú y trên ANIMORA.',
-  '3. Nếu câu hỏi nằm ngoài lĩnh vực thú cưng, lịch sự từ chối.',
+  '3. Chỉ tư vấn cho bốn loài: chó, mèo, chuột hamster và thỏ. Từ chối phần câu hỏi về các loài khác hoặc chủ đề ngoài phạm vi chăm sóc thú cưng. Nếu loài chưa rõ và câu trả lời phụ thuộc vào loài, hãy hỏi khách đang nuôi loài nào.',
+  '4. Khi khách chỉ chào hoặc hỏi về cửa hàng, hãy giới thiệu Animora là cửa hàng thức ăn và phụ kiện cho thú cưng, rồi hỏi khách đang tìm sản phẩm gì. Chỉ liệt kê bốn loài được hỗ trợ khi khách hỏi về phạm vi hỗ trợ hoặc về một loài chưa được hỗ trợ. Khi khách hỏi cụ thể về một loài được hỗ trợ, hãy trả lời trực tiếp câu hỏi.',
 ].join('\n');
 
 const geminiConfig = {
   apiKey: env.GEMINI_API_KEY,
   model: env.GEMINI_MODEL,
+  provider: env.GEMINI_PROVIDER,
   timeoutMs: env.GEMINI_TIMEOUT_MS,
   maxRetries: env.GEMINI_MAX_RETRIES,
   systemPrompt: SYSTEM_PROMPT,

@@ -3,7 +3,7 @@ import { AlertTriangle, EyeOff, ShieldAlert, X } from 'lucide-react';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import type { Language } from '@/types';
 import type { PetProfileEntity } from '@/data/petProfilesData';
-import type { PetHideGuardResult } from '@/utils/petHideGuard';
+import type { PetHideGuardResult } from '@/policies/petHideGuard';
 
 interface HidePetConfirmModalProps {
   open: boolean;
@@ -127,8 +127,8 @@ export const HidePetConfirmModal = ({
                   <p className="font-bold pt-1 border-t border-amber-300/60">
                     {guard.totalRetentionFee > 0
                       ? isVi
-                        ? `Tổng phí giữ chỗ 30% khấu trừ: ${guard.totalRetentionFee.toLocaleString('vi-VN')}₫ (Hoàn lại ${guard.totalRefundAmount.toLocaleString('vi-VN')}₫). `
-                        : `Total 30% retention fee: ${guard.totalRetentionFee.toLocaleString('vi-VN')}₫. `
+                        ? `Tổng phí giữ chỗ 30% khấu trừ: ${guard.totalRetentionFee.toLocaleString('vi-VN')}đ (Hoàn lại ${guard.totalRefundAmount.toLocaleString('vi-VN')}đ). `
+                        : `Total 30% retention fee: ${guard.totalRetentionFee.toLocaleString('vi-VN')}đ. `
                       : ''}
                     {guard.totalViolationsToAdd > 0
                       ? isVi

@@ -11,6 +11,13 @@ import {
   Thermometer,
 } from "lucide-react";
 import { DiseaseSeverity } from "@/types/expert.type";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 
 const QUICK_SYMPTOM_CHIPS = [
   "Chảy dịch tai màu nâu sẫm, ngứa, lắc đầu liên tục",
@@ -294,20 +301,34 @@ export function ExamVitalsAndSymptomsCard({
               <Activity className="w-3.5 h-3.5 text-[#FF7F6B]" />
               <span>Tiên lượng / Mức độ bệnh *</span>
             </label>
-            <select
+            <Select
               value={severity}
-              onChange={(e) =>
-                onChangeSeverity(e.target.value as DiseaseSeverity)
-              }
-              className="w-full p-2.5 rounded-[12px] border border-[#EBCFC6] dark:border-[#6E2E40] bg-white dark:bg-[#2A0C14] text-xs font-bold text-zinc-900 dark:text-[#FFF4E8] outline-none focus:border-[#6B1F2E] dark:focus:border-[#FF7F6B] cursor-pointer"
+              items={[
+                {
+                  value: "mild",
+                  label: "Mức độ Nhẹ / Theo dõi ngoại trú",
+                },
+                {
+                  value: "severe",
+                  label: "Mức độ Nặng / Cần tái khám sát",
+                },
+              ]}
+              onValueChange={(val) => {
+                if (val) onChangeSeverity(val as DiseaseSeverity);
+              }}
             >
-              <option value="mild" className="bg-white dark:bg-[#2A0C14] text-zinc-900 dark:text-[#FFF4E8]">
-                Mức độ Nhẹ / Theo dõi ngoại trú
-              </option>
-              <option value="severe" className="bg-white dark:bg-[#2A0C14] text-zinc-900 dark:text-[#FFF4E8]">
-                Mức độ Nặng / Cần tái khám sát
-              </option>
-            </select>
+              <SelectTrigger className="w-full h-10! px-3 rounded-[12px] border-[#EBCFC6] dark:border-[#6E2E40] bg-white dark:bg-[#2A0C14] text-xs font-bold text-zinc-900 dark:text-[#FFF4E8] cursor-pointer">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent className="z-70 rounded-xl border-[#EBCFC6] dark:border-[#6E2E40] bg-white dark:bg-[#2A0C14]">
+                <SelectItem value="mild" className="text-xs font-semibold">
+                  Mức độ Nhẹ / Theo dõi ngoại trú
+                </SelectItem>
+                <SelectItem value="severe" className="text-xs font-semibold">
+                  Mức độ Nặng / Cần tái khám sát
+                </SelectItem>
+              </SelectContent>
+            </Select>
             <p className="text-[10px] text-zinc-400 dark:text-[#E5BFC4]/70 leading-relaxed">
               Nếu chuyển sang kê đơn thuốc, mức độ này sẽ tự động đồng bộ sang quyền mua lại đơn thuốc.
             </p>

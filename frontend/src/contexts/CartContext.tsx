@@ -1,6 +1,5 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState } from 'react';
 import { CartItem, Product } from '@/types';
-import { safeGetStorage, safeSetStorage } from '@/utils/cartLogic';
 
 interface CartContextType {
   cart: CartItem[];
@@ -14,24 +13,6 @@ const CartContext = createContext<CartContextType | undefined>(undefined);
 
 export const CartProvider = ({ children }: { children: React.ReactNode }) => {
   const [cart, setCart] = useState<CartItem[]>([]);
-  const [isHydrated, setIsHydrated] = useState(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    queueMicrotask(() => {
-      if (cancelled) return;
-      setCart(safeGetStorage<CartItem[]>('animora_cart', []));
-      setIsHydrated(true);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!isHydrated) return;
-    safeSetStorage('animora_cart', cart);
-  }, [cart, isHydrated]);
 
   const addToCart = (product: Product, quantity = 1, selectedSpec?: string) => {
     setCart((prev) => {

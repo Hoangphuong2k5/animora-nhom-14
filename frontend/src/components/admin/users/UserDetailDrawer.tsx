@@ -21,13 +21,13 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
-import { formatDateDdMmYyyy } from "@/utils/dateFormat";
+import { formatDateDdMmYyyy, formatDateTimeDdMmYyyy } from "@/utils/dateFormat";
 import {
   ROLE_META_V15,
   type RoleRbacPermissionItem,
   type SystemUserAccount,
   type UserAccountAuditLogEntry,
-} from "@/utils/userAccountPolicy";
+} from "@/policies/userAccountPolicy";
 
 interface UserDetailDrawerProps {
   user: SystemUserAccount | null;
@@ -270,11 +270,11 @@ export function UserDetailDrawer({
                       <span className="font-bold text-foreground">
                         {log.actionLabel}
                       </span>
-                      <span className="text-[10px] font-mono text-muted-foreground">
-                        {log.createdAt}
+                      <span className="text-[10px] font-mono text-muted-foreground shrink-0">
+                        {formatDateTimeDdMmYyyy(log.createdAt)}
                       </span>
                     </div>
-                    <div className="text-[11px] text-muted-foreground">
+                    <div className="text-[11px] text-muted-foreground break-words">
                       {log.beforeState} → {log.afterState}
                     </div>
                     {log.reason && (

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Search,
   Truck,
@@ -39,14 +39,14 @@ const PET_GROUP_OPTIONS: {
   labelEn: string;
   icon: React.ReactNode;
 }[] = [
-  { id: 'all', labelVi: 'Tất cả', labelEn: 'All', icon: <PawPrint className="w-3.5 h-3.5" /> },
-  { id: 'dog', labelVi: 'Chó', labelEn: 'Dogs', icon: <Dog className="w-3.5 h-3.5" /> },
-  { id: 'cat', labelVi: 'Mèo', labelEn: 'Cats', icon: <Cat className="w-3.5 h-3.5" /> },
+  { id: 'all', labelVi: 'Tất cả loài', labelEn: 'All pets', icon: <PawPrint className="size-3.5" /> },
+  { id: 'dog', labelVi: 'Chó', labelEn: 'Dogs', icon: <Dog className="size-3.5" /> },
+  { id: 'cat', labelVi: 'Mèo', labelEn: 'Cats', icon: <Cat className="size-3.5" /> },
   {
     id: 'rabbit_rodent',
     labelVi: 'Thỏ & chuột',
     labelEn: 'Rabbits & rodents',
-    icon: <Rabbit className="w-3.5 h-3.5" />,
+    icon: <Rabbit className="size-3.5" />,
   },
 ];
 
@@ -115,6 +115,35 @@ export const ShopHeroAndToolbar = ({
   onNavigateToProductSlug,
   children,
 }: ShopHeroAndToolbarProps) => {
+  const stickySentinelRef = useRef<HTMLDivElement | null>(null);
+  const [isFilterPinned, setIsFilterPinned] = useState(false);
+
+  useEffect(() => {
+    const sentinel = stickySentinelRef.current;
+    if (!sentinel || typeof IntersectionObserver === 'undefined') return;
+
+    // Navbar cố định cao --nav-h (72px); sentinel vượt lên trên y=72px nghĩa là thanh filter đã chạm đáy Navbar
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        setIsFilterPinned(!entry.isIntersecting && entry.boundingClientRect.top <= 73);
+      },
+      {
+        root: null,
+        rootMargin: '-73px 0px 0px 0px',
+        threshold: 0,
+      },
+    );
+
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, []);
+
+  const petGroupItems = Object.fromEntries(
+    PET_GROUP_OPTIONS.map((opt) => [opt.id, lang === 'vi' ? opt.labelVi : opt.labelEn]),
+  ) as Record<ShopPetGroup | 'all', string>;
+  const selectedPetOption =
+    PET_GROUP_OPTIONS.find((opt) => opt.id === activePetGroup) ?? PET_GROUP_OPTIONS[0];
+
   return (
     <>
       {/* ================================================================= */}
@@ -233,28 +262,221 @@ export const ShopHeroAndToolbar = ({
       </div>
 
       {/* ================================================================= */}
-      {/* 5. SHORTER 2-ROW STICKY TOOLBAR & PRODUCT GRID                    */}
+      {/* 4.5 PET-PROFILE SUGGESTIONS (above sticky catalog toolbar)        */}
       {/* ================================================================= */}
-      <div ref={gridSectionRef} id="shop-products-grid" className="space-y-4">
-        {/* Sticky 2-Row Glass Toolbar */}
-        <div
-          className="sticky top-[var(--nav-h)] z-30 glass-card rounded-2xl px-4 py-2.5 border space-y-2"
-          style={{ borderColor: 'var(--border)' }}
+      {pets.length > 0 &&
+        activePetProfile &&
+        recommendedProductsForPet.length > 0 &&
+        searchInput.trim() === '' &&
+        debouncedQuery.trim() === '' && (
+        <section
+          aria-label={
+            lang === 'vi'
+              ? `Gợi ý cho ${activePetProfile.name}`
+              : `Suggested for ${activePetProfile.name}`
+          }
+          className="space-y-3"
         >
-          {/* Row 1: Title on left; Search, Sort dropdown, and "Bộ lọc" button on right */}
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span
+                className="w-7 h-7 rounded-full flex items-center justify-center shrink-0"
+                style={{
+                  backgroundColor: 'var(--surface-2)',
+                  color: 'var(--primary)',
+                }}
+              >
+                <PawPrint className="w-4 h-4" />
+              </span>
+              <h3
+                className="font-heading text-lg sm:text-xl font-extrabold"
+                style={{ color: 'var(--primary)' }}
+              >
+                {lang === 'vi'
+                  ? `Gợi ý cho ${activePetProfile.name}`
+                  : `Suggested for ${activePetProfile.name}`}
+              </h3>
+              <span
+                className="px-2.5 py-0.5 rounded-full text-xs font-bold"
+                style={{
+                  backgroundColor: 'var(--surface-2)',
+                  color: 'var(--primary)',
+                }}
+              >
+                {activePetProfile.species} • {activePetProfile.age}
+              </span>
+            </div>
+
+            {pets.length > 1 && (
+              <div className="flex items-center gap-1.5 overflow-x-auto">
+                {pets.map((petItem) => {
+                  const active = petItem.id === activePetProfile.id;
+                  return (
+                    <button
+                      key={petItem.id}
+                      type="button"
+                      onClick={() => onSelectPetId(petItem.id)}
+                      className="px-3 py-1 rounded-full text-xs font-bold border whitespace-nowrap transition-all focus-visible:outline-2 focus-visible:outline-[#FF7F6B] cursor-pointer"
+                      style={{
+                        backgroundColor: active ? 'var(--primary)' : 'var(--surface)',
+                        color: active ? 'var(--on-primary)' : 'var(--text)',
+                        borderColor: active ? 'var(--primary)' : 'var(--border)',
+                      }}
+                    >
+                      {petItem.name}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Horizontally scrollable strip on mobile, 4-column grid on desktop */}
+          <div
+            className="flex lg:grid lg:grid-cols-4 gap-4 sm:gap-6 overflow-x-auto lg:overflow-visible snap-x snap-mandatory pb-1"
+            style={{ scrollbarWidth: 'none' }}
+          >
+            {recommendedProductsForPet.map((prod) => (
+              <div
+                key={`rec-${prod.id}`}
+                className="w-[265px] sm:w-[285px] lg:w-auto shrink-0 snap-start"
+              >
+                <ProductCard
+                  product={prod}
+                  lang={lang}
+                  isAdded={Boolean(addedIds[prod.id])}
+                  isWishlisted={Boolean(wishlistedIds[prod.id])}
+                  onToggleWishlist={onToggleWishlist}
+                  onAddToCartClick={(p) => onAddProduct(p, 1)}
+                  onBuyNowClick={(p) => onBuyNowProduct(p, 1)}
+                  onOpenProductDetail={(slug) => onNavigateToProductSlug(slug)}
+                />
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* ================================================================= */}
+      {/* 5. SINGLE-ROW FLOATING STICKY TOOLBAR & PRODUCT GRID              */}
+      {/* ================================================================= */}
+      <div ref={gridSectionRef} id="shop-products-grid" className="space-y-3 sm:space-y-4">
+        {/* Non-sticky section heading consistent with Pet-Profile Suggestions */}
+        <div className="flex items-center justify-between gap-2 px-1">
+          <div className="flex items-center gap-2.5">
             <h2
-              className="font-heading text-xl sm:text-2xl font-extrabold leading-tight shrink-0"
+              className="font-heading text-xl sm:text-2xl font-extrabold leading-tight"
               style={{ color: 'var(--primary)' }}
             >
               {lang === 'vi' ? 'Sản phẩm nổi bật' : 'Featured products'}
             </h2>
+            <span
+              className="px-2.5 py-0.5 rounded-full text-xs font-bold whitespace-nowrap"
+              style={{
+                backgroundColor: 'var(--surface-2)',
+                color: 'var(--primary)',
+              }}
+            >
+              {lang === 'vi'
+                ? `${filteredCount} sản phẩm`
+                : `${filteredCount} products`}
+            </span>
+          </div>
+        </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+        {/* Sentinel phát hiện thời điểm thanh filter chạm đáy Navbar (--nav-h = 72px) */}
+        <div
+          ref={stickySentinelRef}
+          aria-hidden="true"
+          className="h-px w-full -mb-px pointer-events-none"
+        />
+
+        {/* Floating Single-Row Filter Bar: bo tròn khi đứng tự do, ghép phẳng góc trên khi chạm đáy Navbar */}
+        <div
+          className={`sticky top-[var(--nav-h)] z-30 mt-0! glass-card px-2.5 sm:px-3 py-2 border transition-[border-radius,box-shadow] duration-200 ${
+            isFilterPinned
+              ? 'rounded-t-none rounded-b-2xl border-t-0 shadow-[0_10px_28px_rgba(96,25,37,0.10)]'
+              : 'rounded-2xl lg:rounded-full shadow-[0_6px_20px_rgba(96,25,37,0.06)]'
+          }`}
+          style={{ borderColor: 'var(--border)' }}
+        >
+          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2">
+            {/* Left: Segmented Category Pill Tray */}
+            <div
+              className="flex items-center flex-nowrap overflow-x-auto gap-0.5 p-1 rounded-full no-scrollbar max-w-full"
+              style={{ backgroundColor: 'var(--surface-2)', scrollbarWidth: 'none' }}
+            >
+              {/* Không hiển thị danh mục Thuốc kê đơn trên Cửa hàng công khai */}
+              {(['all', 'food', 'toys', 'accessories', 'care'] as const).map((cat) => {
+                const active = activeCategory === cat;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => onCategoryChange(cat)}
+                    className="h-7 px-3 rounded-full text-xs font-bold whitespace-nowrap shrink-0 transition-all focus-visible:outline-2 focus-visible:outline-[#FF7F6B] cursor-pointer"
+                    style={{
+                      backgroundColor: active ? 'var(--primary)' : 'transparent',
+                      color: active ? 'var(--on-primary)' : 'var(--text)',
+                      boxShadow: active ? '0 2px 6px rgba(96,25,37,0.18)' : 'none',
+                    }}
+                  >
+                    {CATEGORY_LABELS[cat][lang === 'vi' ? 'vi' : 'en']}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Right: Pet-Type Dropdown + Search + Sort Dropdown */}
+            <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 w-full lg:w-auto">
+              {/* Pet-type Dropdown (replaces redundant "Tất cả" pill row) */}
+              <div className="order-2 lg:order-1 flex-1 sm:flex-none">
+                <Select
+                  items={petGroupItems}
+                  value={activePetGroup}
+                  onValueChange={(val) => {
+                    if (val !== null) onPetGroupChange(val as ShopPetGroup | 'all');
+                  }}
+                >
+                  <SelectTrigger
+                    aria-label={lang === 'vi' ? 'Lọc theo loài thú cưng' : 'Filter by pet type'}
+                    className="h-9! w-full sm:w-auto px-3 rounded-full text-xs font-bold border focus-visible:ring-2 focus-visible:ring-[#FF7F6B] cursor-pointer shrink-0"
+                    style={{
+                      backgroundColor:
+                        activePetGroup !== 'all' ? 'var(--surface-2)' : 'var(--surface)',
+                      borderColor:
+                        activePetGroup !== 'all' ? 'var(--primary)' : 'var(--border)',
+                      color: activePetGroup !== 'all' ? 'var(--primary)' : 'var(--text)',
+                    }}
+                  >
+                    <SelectValue>
+                      <span className="inline-flex items-center gap-1.5">
+                        {selectedPetOption.icon}
+                        <span>
+                          {lang === 'vi'
+                            ? selectedPetOption.labelVi
+                            : selectedPetOption.labelEn}
+                        </span>
+                      </span>
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {PET_GROUP_OPTIONS.map((petOpt) => (
+                      <SelectItem key={petOpt.id} value={petOpt.id}>
+                        <span className="inline-flex items-center gap-2">
+                          {petOpt.icon}
+                          <span>{lang === 'vi' ? petOpt.labelVi : petOpt.labelEn}</span>
+                        </span>
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
               {/* Search Box (300ms debounced + clear ×) */}
-              <div className="relative flex-1 sm:w-60 min-w-[190px]">
+              <div className="order-1 lg:order-2 relative basis-full sm:basis-auto sm:flex-1 lg:flex-none lg:w-44 xl:w-56 min-w-0">
                 <Search
-                  className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                  className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
                   style={{ color: 'var(--text-muted)' }}
                 />
                 <input
@@ -267,7 +489,7 @@ export const ShopHeroAndToolbar = ({
                       : 'Search name, brand...'
                   }
                   aria-label={lang === 'vi' ? 'Tìm kiếm sản phẩm' : 'Search products'}
-                  className="w-full h-9.5 pl-9 pr-8 rounded-full text-xs sm:text-sm border focus-visible:outline-2 focus-visible:outline-[#FF7F6B]"
+                  className="w-full h-9 pl-8 pr-7 rounded-full text-xs border focus-visible:outline-2 focus-visible:outline-[#FF7F6B]"
                   style={{
                     backgroundColor: 'var(--surface)',
                     borderColor: 'var(--border)',
@@ -279,116 +501,54 @@ export const ShopHeroAndToolbar = ({
                     type="button"
                     onClick={onClearSearch}
                     aria-label={lang === 'vi' ? 'Xóa từ khóa tìm kiếm' : 'Clear search'}
-                    className="w-6 h-6 rounded-full flex items-center justify-center absolute right-1.5 top-1/2 -translate-y-1/2 hover:bg-[var(--surface-2)] cursor-pointer"
+                    className="w-5 h-5 rounded-full flex items-center justify-center absolute right-1.5 top-1/2 -translate-y-1/2 hover:bg-[var(--surface-2)] cursor-pointer"
                     style={{ color: 'var(--text-muted)' }}
                   >
-                    <X className="w-3.5 h-3.5" />
+                    <X className="w-3 h-3" />
                   </button>
                 )}
               </div>
 
               {/* Sort Dropdown */}
-              <Select
-                items={sortItems}
-                value={sortBy}
-                onValueChange={(val) => {
-                  if (val !== null) onSortByChange(val as SortOption);
-                }}
-              >
-                <SelectTrigger
-                  aria-label={lang === 'vi' ? 'Sắp xếp sản phẩm' : 'Sort products'}
-                  className="h-10! px-3.5 rounded-full text-xs sm:text-sm font-bold border focus-visible:ring-2 focus-visible:ring-[#FF7F6B] cursor-pointer"
-                  style={{
-                    backgroundColor: 'var(--surface)',
-                    borderColor: 'var(--border)',
-                    color: 'var(--text)',
+              <div className="order-3 flex-1 sm:flex-none">
+                <Select
+                  items={sortItems}
+                  value={sortBy}
+                  onValueChange={(val) => {
+                    if (val !== null) onSortByChange(val as SortOption);
                   }}
                 >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="popular">
-                    {lang === 'vi' ? 'Phổ biến nhất' : 'Most popular'}
-                  </SelectItem>
-                  <SelectItem value="price-asc">
-                    {lang === 'vi' ? 'Giá thấp đến cao' : 'Price: Low to high'}
-                  </SelectItem>
-                  <SelectItem value="price-desc">
-                    {lang === 'vi' ? 'Giá cao đến thấp' : 'Price: High to low'}
-                  </SelectItem>
-                  <SelectItem value="newest">
-                    {lang === 'vi' ? 'Mới nhất' : 'Newest'}
-                  </SelectItem>
-                  <SelectItem value="discount">
-                    {lang === 'vi' ? 'Giảm giá nhiều nhất' : 'Biggest discount'}
-                  </SelectItem>
-                </SelectContent>
-              </Select>
+                  <SelectTrigger
+                    aria-label={lang === 'vi' ? 'Sắp xếp sản phẩm' : 'Sort products'}
+                    className="h-9! w-full sm:w-auto px-3 rounded-full text-xs font-bold border focus-visible:ring-2 focus-visible:ring-[#FF7F6B] cursor-pointer shrink-0"
+                    style={{
+                      backgroundColor: 'var(--surface)',
+                      borderColor: 'var(--border)',
+                      color: 'var(--text)',
+                    }}
+                  >
+                    <SelectValue>{sortItems[sortBy]}</SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="popular">
+                      {lang === 'vi' ? 'Phổ biến nhất' : 'Most popular'}
+                    </SelectItem>
+                    <SelectItem value="price-asc">
+                      {lang === 'vi' ? 'Giá thấp đến cao' : 'Price: Low to high'}
+                    </SelectItem>
+                    <SelectItem value="price-desc">
+                      {lang === 'vi' ? 'Giá cao đến thấp' : 'Price: High to low'}
+                    </SelectItem>
+                    <SelectItem value="newest">
+                      {lang === 'vi' ? 'Mới nhất' : 'Newest'}
+                    </SelectItem>
+                    <SelectItem value="discount">
+                      {lang === 'vi' ? 'Giảm giá nhiều nhất' : 'Biggest discount'}
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
-          </div>
-
-          {/* Row 2: Single horizontally scrollable row with Category Pills | Divider | Pet-type icon chips with active underline | Result count on far right */}
-          <div
-            className="flex items-center flex-nowrap overflow-x-auto gap-1.5 pt-0.5"
-            style={{ scrollbarWidth: 'none' }}
-          >
-            {/* Category Chips (filled/outlined pills) — không hiển thị danh mục Thuốc kê đơn trên Cửa hàng công khai */}
-            {(['all', 'food', 'toys', 'accessories', 'care'] as const).map((cat) => {
-              const active = activeCategory === cat;
-              return (
-                <button
-                  key={cat}
-                  type="button"
-                  onClick={() => onCategoryChange(cat)}
-                  className="h-8 px-3.5 rounded-full text-[13px] font-bold whitespace-nowrap shrink-0 border transition-all focus-visible:outline-2 focus-visible:outline-[#FF7F6B] cursor-pointer"
-                  style={{
-                    backgroundColor: active ? 'var(--primary)' : 'var(--surface)',
-                    color: active ? 'var(--on-primary)' : 'var(--text)',
-                    borderColor: active ? 'var(--primary)' : 'var(--border)',
-                  }}
-                >
-                  {CATEGORY_LABELS[cat][lang === 'vi' ? 'vi' : 'en']}
-                </button>
-              );
-            })}
-
-            {/* Thin Vertical Divider */}
-            <div
-              aria-hidden="true"
-              className="w-px h-5 shrink-0 mx-1.5"
-              style={{ backgroundColor: 'var(--border)' }}
-            />
-
-            {/* Pet-type chips (smaller, icon + subtle underline when active) */}
-            {PET_GROUP_OPTIONS.map((petOpt) => {
-              const active = activePetGroup === petOpt.id;
-              return (
-                <button
-                  key={petOpt.id}
-                  type="button"
-                  onClick={() => onPetGroupChange(petOpt.id)}
-                  className="h-8 px-2.5 text-[13px] font-bold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 border-b-2 transition-all focus-visible:outline-2 focus-visible:outline-[#FF7F6B] cursor-pointer"
-                  style={{
-                    borderColor: active ? 'var(--primary)' : 'transparent',
-                    color: active ? 'var(--primary)' : 'var(--text-muted)',
-                    backgroundColor: 'transparent',
-                  }}
-                >
-                  {petOpt.icon}
-                  <span>{lang === 'vi' ? petOpt.labelVi : petOpt.labelEn}</span>
-                </button>
-              );
-            })}
-
-            {/* Far right result count: "16 sản phẩm" (13px, --text-muted) */}
-            <span
-              className="ml-auto pl-3 text-[13px] font-semibold whitespace-nowrap shrink-0"
-              style={{ color: 'var(--text-muted)' }}
-            >
-              {lang === 'vi'
-                ? `${filteredCount} sản phẩm`
-                : `${filteredCount} products`}
-            </span>
           </div>
         </div>
 
@@ -474,98 +634,6 @@ export const ShopHeroAndToolbar = ({
               {lang === 'vi' ? 'Xóa tất cả' : 'Clear all'}
             </button>
           </div>
-        )}
-
-        {/* =============================================================== */}
-        {/* 7. PET-PROFILE SUGGESTIONS IN A DEDICATED ROW ABOVE THE GRID    */}
-        {/* =============================================================== */}
-        {pets.length > 0 && activePetProfile && recommendedProductsForPet.length > 0 && (
-          <section
-            aria-label={
-              lang === 'vi'
-                ? `Gợi ý cho ${activePetProfile.name}`
-                : `Suggested for ${activePetProfile.name}`
-            }
-            className="space-y-3 pt-1 pb-2"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <span
-                  className="w-7 h-7 rounded-full flex items-center justify-center shrink-0"
-                  style={{
-                    backgroundColor: 'var(--surface-2)',
-                    color: 'var(--primary)',
-                  }}
-                >
-                  <PawPrint className="w-4 h-4" />
-                </span>
-                <h3
-                  className="font-heading text-lg sm:text-xl font-extrabold"
-                  style={{ color: 'var(--primary)' }}
-                >
-                  {lang === 'vi'
-                    ? `Gợi ý cho ${activePetProfile.name}`
-                    : `Suggested for ${activePetProfile.name}`}
-                </h3>
-                <span
-                  className="px-2.5 py-0.5 rounded-full text-xs font-bold"
-                  style={{
-                    backgroundColor: 'var(--surface-2)',
-                    color: 'var(--primary)',
-                  }}
-                >
-                  {activePetProfile.species} • {activePetProfile.age}
-                </span>
-              </div>
-
-              {pets.length > 1 && (
-                <div className="flex items-center gap-1.5 overflow-x-auto">
-                  {pets.map((petItem) => {
-                    const active = petItem.id === activePetProfile.id;
-                    return (
-                      <button
-                        key={petItem.id}
-                        type="button"
-                        onClick={() => onSelectPetId(petItem.id)}
-                        className="px-3 py-1 rounded-full text-xs font-bold border whitespace-nowrap transition-all focus-visible:outline-2 focus-visible:outline-[#FF7F6B] cursor-pointer"
-                        style={{
-                          backgroundColor: active ? 'var(--primary)' : 'var(--surface)',
-                          color: active ? 'var(--on-primary)' : 'var(--text)',
-                          borderColor: active ? 'var(--primary)' : 'var(--border)',
-                        }}
-                      >
-                        {petItem.name}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-            {/* Horizontally scrollable strip on mobile, 4-column grid on desktop */}
-            <div
-              className="flex lg:grid lg:grid-cols-4 gap-4 sm:gap-6 overflow-x-auto lg:overflow-visible snap-x snap-mandatory pb-1"
-              style={{ scrollbarWidth: 'none' }}
-            >
-              {recommendedProductsForPet.map((prod) => (
-                <div
-                  key={`rec-${prod.id}`}
-                  className="w-[265px] sm:w-[285px] lg:w-auto shrink-0 snap-start"
-                >
-                  <ProductCard
-                    product={prod}
-                    lang={lang}
-                    isAdded={Boolean(addedIds[prod.id])}
-                    isWishlisted={Boolean(wishlistedIds[prod.id])}
-                    onToggleWishlist={onToggleWishlist}
-                    onAddToCartClick={(p) => onAddProduct(p, 1)}
-                    onBuyNowClick={(p) => onBuyNowProduct(p, 1)}
-                    onOpenProductDetail={(slug) => onNavigateToProductSlug(slug)}
-                  />
-                </div>
-              ))}
-            </div>
-          </section>
         )}
 
         {children}

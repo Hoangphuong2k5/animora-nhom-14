@@ -1,6 +1,6 @@
 import React from "react";
 import { AlertTriangle, CheckCircle2, Clock, XCircle } from "lucide-react";
-import type { AggregatedShiftRequest } from "@/utils/clinicalSync";
+import type { AggregatedShiftRequest } from "@/sync/clinicalSync";
 
 interface StaffShiftApprovalListProps {
   staffRequests: AggregatedShiftRequest[];

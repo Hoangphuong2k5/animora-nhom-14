@@ -6,10 +6,7 @@ import {
   CustomerProfileEntity,
   StaffProfileEntity,
   AddressEntity,
-  RescueStationProfileEntity,
 } from '../entities/user.entity.js';
-import { ExpertEntity } from '../entities/expert.entity.js';
-import { SupplierEntity } from '../entities/inventory.entity.js';
 import {
   hydrateUser,
   createUser as authCreateUser,
@@ -141,11 +138,18 @@ const updateProfile = async (id, updateData, manager = null) => {
     // 3. Cập nhật bảng dbo.staff_profiles nếu là Nhân sự
     const staffRepo = getRepo(StaffProfileEntity, trxManager);
     const staff = await staffRepo.findOne({ where: { user_id: userId } });
-    if (staff && updateData.specialization !== undefined) {
-      await staffRepo.update({ user_id: userId }, {
-        specialization: updateData.specialization,
-        updated_at: new Date(),
-      });
+    if (staff) {
+      const staffPatch = { updated_at: new Date() };
+      if (updateData.specialization !== undefined) {
+        staffPatch.specialization = updateData.specialization;
+      }
+      const biography = updateData.biography ?? updateData.bio;
+      if (biography !== undefined) {
+        staffPatch.biography = biography;
+      }
+      if (Object.keys(staffPatch).length > 1) {
+        await staffRepo.update({ user_id: userId }, staffPatch);
+      }
     }
 
     return await findById(userId, trxManager);
@@ -312,6 +316,25 @@ const updateAddress = async (id, addressData, manager = null) => {
   }
 
   await getRepo(AddressEntity, manager).update({ address_id: addressId }, patch);
+  const updatedRow = await getRepo(AddressEntity, manager).findOne({
+    where: { address_id: addressId, is_active: true },
+  });
+
+  if (updatedRow && patch.is_default === true) {
+    const fullText = [
+      updatedRow.address_line,
+      updatedRow.ward,
+      updatedRow.district,
+      updatedRow.province,
+    ]
+      .filter(Boolean)
+      .join(', ');
+    await getRepo(CustomerEntity, manager).update(
+      { customer_id: Number(updatedRow.customer_id) },
+      { default_address: fullText, updated_at: new Date() }
+    );
+  }
+
   return await findAddressById(addressId, manager);
 };
 

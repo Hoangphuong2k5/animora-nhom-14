@@ -4,7 +4,11 @@ import React from "react";
 import { AlertTriangle } from "lucide-react";
 import { StatusBadge } from "@/components/expert/StatusBadge";
 import { ShiftRequest } from "@/types/expert.type";
-import { canCancelShiftRequest, getLeaveRequestTitle } from "@/utils/expertPolicy";
+import {
+  canCancelShiftRequest,
+  getLeaveRequestTitle,
+  isQuotaLimitedLeaveType,
+} from "@/policies/expertPolicy";
 import { formatDateDdMmYyyy } from "@/utils/dateFormat";
 
 interface ShiftRequestHistoryCardProps {
@@ -40,6 +44,17 @@ export function ShiftRequestHistoryCard({
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="font-bold text-zinc-900 dark:text-foreground">
                       {getLeaveRequestTitle(req.leaveType)}
+                    </span>
+                    <span
+                      className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold ${
+                        isQuotaLimitedLeaveType(req.leaveType)
+                          ? "bg-zinc-100 dark:bg-muted text-zinc-600 dark:text-zinc-300"
+                          : "bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300"
+                      }`}
+                    >
+                      {isQuotaLimitedLeaveType(req.leaveType)
+                        ? "Trừ quỹ 4N/tháng"
+                        : "Không trừ quỹ tháng"}
                     </span>
                     <span className="text-zinc-400">• Ngày: {formatDateDdMmYyyy(req.date)}</span>
                     {!req.shift ? (

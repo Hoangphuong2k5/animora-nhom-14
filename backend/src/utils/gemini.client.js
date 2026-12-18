@@ -1,4 +1,4 @@
-﻿import { GoogleGenerativeAI } from '@google/generative-ai';
+import { GoogleGenerativeAI } from '@google/generative-ai';
 import CircuitBreaker from 'opossum';
 import geminiConfig from '../config/gemini.config.js';
 import logger from './logger.js';
@@ -25,11 +25,27 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const computeBackoffMs = (attempt, baseMs = 300, capMs = 3000) =>
   Math.floor(Math.random() * Math.min(capMs, baseMs * 2 ** attempt));
 
+const VERTEX_EXPRESS_BASE_URL =
+  'https://aiplatform.googleapis.com/v1/publishers/google/models';
+
+const isVertexExpressMode = (config) =>
+  String(config?.provider || '').toLowerCase() === 'vertex';
+
+const buildCombinedSystemPrompt = (basePrompt, extraSystemInstruction = null) => {
+  const cleanExtra =
+    typeof extraSystemInstruction === 'string' && extraSystemInstruction.trim()
+      ? extraSystemInstruction.trim()
+      : null;
+  return cleanExtra ? `${basePrompt}\n\n${cleanExtra}` : basePrompt;
+};
+
 class GeminiClient {
-  constructor(config = geminiConfig, sdkFactory = null) {
+  constructor(config = geminiConfig, sdkFactory = null, fetchImpl = null) {
     this.config = config;
     this.sdkFactory = sdkFactory;
+    this.fetchImpl = fetchImpl;
     this.model = null;
+    this.dynamicModelCache = { key: null, model: null };
     this.breaker = new CircuitBreaker((payload) => this.callOnce(payload), {
       timeout: config.timeoutMs,
       errorThresholdPercentage: 50,
@@ -45,21 +61,99 @@ class GeminiClient {
     return this.config.isConfigured;
   }
 
-  getModel() {
-    if (!this.model) {
-      const genAI = this.sdkFactory
-        ? this.sdkFactory(this.config.apiKey)
-        : new GoogleGenerativeAI(this.config.apiKey);
-      this.model = genAI.getGenerativeModel({
-        model: this.config.model,
-        systemInstruction: this.config.systemPrompt,
-      });
+  getModel(extraSystemInstruction = null) {
+    const cleanExtra =
+      typeof extraSystemInstruction === 'string' && extraSystemInstruction.trim()
+        ? extraSystemInstruction.trim()
+        : null;
+
+    if (!cleanExtra) {
+      if (!this.model) {
+        const genAI = this.sdkFactory
+          ? this.sdkFactory(this.config.apiKey)
+          : new GoogleGenerativeAI(this.config.apiKey);
+        this.model = genAI.getGenerativeModel({
+          model: this.config.model,
+          systemInstruction: this.config.systemPrompt,
+        });
+      }
+      return this.model;
     }
-    return this.model;
+
+    if (this.dynamicModelCache.key === cleanExtra && this.dynamicModelCache.model) {
+      return this.dynamicModelCache.model;
+    }
+
+    const genAI = this.sdkFactory
+      ? this.sdkFactory(this.config.apiKey)
+      : new GoogleGenerativeAI(this.config.apiKey);
+    const combinedPrompt = buildCombinedSystemPrompt(this.config.systemPrompt, cleanExtra);
+    const dynamicModel = genAI.getGenerativeModel({
+      model: this.config.model,
+      systemInstruction: combinedPrompt,
+    });
+    this.dynamicModelCache = { key: cleanExtra, model: dynamicModel };
+    return dynamicModel;
   }
 
-  async callOnce({ history, message }) {
-    const chat = this.getModel().startChat({ history });
+  async callVertexExpress({ history = [], message, systemInstruction = null }) {
+    const fetchFn = this.fetchImpl || globalThis.fetch;
+    if (typeof fetchFn !== 'function') {
+      throw new Error('Fetch API không khả dụng trong môi trường hiện tại');
+    }
+    const modelName = encodeURIComponent(this.config.model || 'gemini-2.5-flash');
+    const endpoint = `${VERTEX_EXPRESS_BASE_URL}/${modelName}:generateContent`;
+    const systemPrompt = buildCombinedSystemPrompt(
+      this.config.systemPrompt,
+      systemInstruction
+    );
+    const contents = [
+      ...(Array.isArray(history) ? history : []),
+      { role: 'user', parts: [{ text: String(message ?? '') }] },
+    ];
+
+    const res = await fetchFn(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': String(this.config.apiKey || '').trim(),
+      },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents,
+      }),
+      signal:
+        typeof AbortSignal?.timeout === 'function'
+          ? AbortSignal.timeout(Number(this.config.timeoutMs) || 10000)
+          : undefined,
+    });
+
+    const data = await res.json().catch(() => null);
+    if (!res.ok) {
+      const apiMsg = data?.error?.message || `Vertex AI Express HTTP ${res.status}`;
+      const error = new Error(apiMsg);
+      error.status = res.status;
+      error.code = data?.error?.status || `HTTP_${res.status}`;
+      throw error;
+    }
+
+    const parts = data?.candidates?.[0]?.content?.parts;
+    const text = Array.isArray(parts)
+      ? parts.map((p) => (typeof p?.text === 'string' ? p.text : '')).join('').trim()
+      : '';
+    if (!text) {
+      const error = new Error('Vertex AI Express trả về phản hồi rỗng');
+      error.status = 502;
+      throw error;
+    }
+    return text;
+  }
+
+  async callOnce({ history, message, systemInstruction = null }) {
+    if (!this.sdkFactory && isVertexExpressMode(this.config)) {
+      return this.callVertexExpress({ history, message, systemInstruction });
+    }
+    const chat = this.getModel(systemInstruction).startChat({ history });
     const result = await chat.sendMessage(message);
     return result.response.text();
   }

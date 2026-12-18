@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Calendar,
@@ -9,10 +9,13 @@ import {
   Check,
   Clock,
   Copy,
+  CreditCard,
   Download,
   Mail,
   PawPrint,
   Phone,
+  Pill,
+  Receipt,
   RefreshCw,
   RotateCcw,
   ShieldCheck,
@@ -22,10 +25,14 @@ import {
   XCircle,
 } from 'lucide-react';
 import { Booking, Language, Pet } from '@/types';
+import {
+  fetchBookingDetailApi,
+  type BackendBookingDTO,
+} from '@/services/animora/bookingApi';
 import { CONTACT_INFO } from '@/constants/contact.constant';
 import {
+  formatBookingDisplayPrice,
   formatBookingPhoneOnBlur,
-  formatEstimatedPriceText,
   formatIsoDateForDisplay,
   getPetTypeLabel,
   getWeightRangeLabel,
@@ -44,7 +51,10 @@ import { ServiceIcon } from '../shared/ServiceIcon';
 import { BookingStatusPill } from './BookingStatusPill';
 import { BookingAdjustmentBanner } from './BookingAdjustmentBanner';
 import { BookingHoldCountdownBanner } from './BookingHoldCountdownBanner';
-import { resolveBookingStaffInfo } from '@/data/doctorsDirectory';
+import {
+  resolveLiveBookingStaffInfo,
+  useLiveDoctorsDirectory,
+} from '@/sync/liveBookingStaff';
 import {
   StaffRoleBadge,
   StarRatingDisplay,
@@ -143,23 +153,63 @@ export const BookingDetailPageView = ({
   const isCompleted = bk.status === 'Hoàn thành';
   const canReview = isCompleted && !bk.review && Boolean(onReview);
   const hasManageActions = policy.canReschedule || policy.canCancel;
-  const staffInfo = resolveBookingStaffInfo(bk);
+  const liveDoctors = useLiveDoctorsDirectory();
+  const staffInfo = resolveLiveBookingStaffInfo(bk, liveDoctors);
   const isCareStaff = staffInfo.primary.staffRole === 'care_staff';
+
+  const numericBookingId = Number(bk.id);
+  const [detailDto, setDetailDto] = useState<BackendBookingDTO | null>(null);
+
+  useEffect(() => {
+    if (!isVerifiedOwner || !Number.isInteger(numericBookingId) || numericBookingId <= 0) {
+      return;
+    }
+    let cancelled = false;
+    void fetchBookingDetailApi(numericBookingId).then((res) => {
+      if (!cancelled && res) setDetailDto(res);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [numericBookingId, isVerifiedOwner]);
+
+  const activeDetailDto =
+    isVerifiedOwner && detailDto && Number(detailDto.appointment_id) === numericBookingId
+      ? detailDto
+      : null;
+  const clinicalMedicalRecord = activeDetailDto?.medical_record ?? null;
+  const clinicalPrescriptions = activeDetailDto?.prescriptions ?? [];
+  const clinicalInvoice = activeDetailDto?.invoice ?? null;
 
   const createdDateStr = formatIsoDateForDisplay(
     (bk.createdAt || '').slice(0, 10) || bk.date,
     lang
   );
+  const checkedInAtRaw = (bk as Booking & { checkedInAt?: string }).checkedInAt;
+  const checkedInDateStr = checkedInAtRaw
+    ? formatIsoDateForDisplay(checkedInAtRaw.slice(0, 10), lang)
+    : bk.status === 'Đã đến' || bk.status === 'Đang làm' || bk.status === 'Hoàn thành'
+      ? formatIsoDateForDisplay(bk.date, lang)
+      : null;
+  const isConfirmedOrFurther =
+    bk.status !== 'Mới' &&
+    bk.status !== 'Giữ chỗ' &&
+    bk.status !== 'Hết hạn giữ chỗ';
   const confirmedDateStr = bk.confirmedAt
     ? formatIsoDateForDisplay(bk.confirmedAt.slice(0, 10), lang)
-    : bk.status === 'Đã xác nhận' || bk.status === 'Hoàn thành'
-    ? createdDateStr
-    : null;
+    : isConfirmedOrFurther
+      ? createdDateStr
+      : null;
   const completedDateStr = bk.completedAt
     ? formatIsoDateForDisplay(bk.completedAt.slice(0, 10), lang)
     : bk.status === 'Hoàn thành'
-    ? formatIsoDateForDisplay(bk.date, lang)
-    : null;
+      ? formatIsoDateForDisplay(bk.date, lang)
+      : null;
+
+  const resolvedDurationMinutes =
+    bk.durationMinutes && bk.durationMinutes > 0
+      ? bk.durationMinutes
+      : srv.durationMinutes;
 
   // ---- Context banner ----
   let bannerTone: BannerTone = 'info';
@@ -176,6 +226,13 @@ export const BookingDetailPageView = ({
       : isVi
       ? 'Bạn có thể đặt lại dịch vụ này bất cứ lúc nào.'
       : 'You can book this service again at any time.';
+  } else if (bk.status === 'Hết hạn giữ chỗ') {
+    bannerTone = 'neutral';
+    bannerIcon = <Clock className="w-5 h-5" />;
+    bannerTitle = isVi ? 'Hết thời gian giữ chỗ thanh toán Online' : 'Hold time expired';
+    bannerText = isVi
+      ? 'Khung giờ đã được mở lại. Bạn có thể đặt lại một lịch hẹn mới bất cứ lúc nào.'
+      : 'This slot has been released. You can book a new appointment anytime.';
   } else if (bk.status === 'Không đến') {
     bannerTone = 'neutral';
     bannerIcon = <AlertTriangle className="w-5 h-5" />;
@@ -194,6 +251,20 @@ export const BookingDetailPageView = ({
       : isVi
       ? 'Hãy chia sẻ trải nghiệm để chúng tôi phục vụ bé tốt hơn.'
       : 'Share your experience so we can care for your pet even better.';
+  } else if (bk.status === 'Đang làm') {
+    bannerTone = 'info';
+    bannerIcon = <Stethoscope className="w-5 h-5" />;
+    bannerTitle = isVi ? 'Bé đang được phục vụ' : 'Service in progress';
+    bannerText = isVi
+      ? 'Bác sĩ / Nhân viên chăm sóc đang thực hiện dịch vụ cho bé.'
+      : 'Your specialist is currently caring for your pet.';
+  } else if (bk.status === 'Đã đến') {
+    bannerTone = 'success';
+    bannerIcon = <CheckCircle2 className="w-5 h-5" />;
+    bannerTitle = isVi ? 'Bé đã check-in tại quầy' : 'Checked in at reception';
+    bannerText = isVi
+      ? 'Lễ tân đã tiếp nhận bé tại quầy. Vui lòng chờ đến lượt phục vụ.'
+      : 'Your pet has checked in at the reception counter and is ready for service.';
   } else if (overdue) {
     bannerTone = 'warning';
     bannerIcon = <AlertTriangle className="w-5 h-5" />;
@@ -234,45 +305,88 @@ export const BookingDetailPageView = ({
   }
 
   // ---- Timeline ----
-  const thirdLabelVi =
+  const isCheckedInOrBeyond =
+    bk.status === 'Đã đến' ||
+    bk.status === 'Đang làm' ||
+    bk.status === 'Hoàn thành';
+  const isTerminalClosed =
+    bk.status === 'Đã hủy' ||
+    bk.status === 'Không đến' ||
+    bk.status === 'Hết hạn giữ chỗ';
+  const finalLabelVi =
     bk.status === 'Đã hủy'
       ? 'Đã hủy lịch'
       : bk.status === 'Không đến'
-      ? 'Không đến'
-      : 'Hoàn thành';
-  const thirdLabelEn =
+        ? 'Không đến'
+        : bk.status === 'Hết hạn giữ chỗ'
+          ? 'Hết hạn giữ chỗ'
+          : 'Hoàn thành';
+  const finalLabelEn =
     bk.status === 'Đã hủy'
       ? 'Cancelled'
       : bk.status === 'Không đến'
-      ? 'No-show'
-      : 'Completed';
-  const steps = [
+        ? 'No-show'
+        : bk.status === 'Hết hạn giữ chỗ'
+          ? 'Hold expired'
+          : 'Completed';
+
+  const steps: Array<{
+    key: string;
+    label: string;
+    subtext: string;
+    done: boolean;
+    active?: boolean;
+  }> = [
     {
       key: 'sent',
       label: isVi ? 'Đã gửi yêu cầu' : 'Submitted',
-      date: createdDateStr,
+      subtext: createdDateStr,
       done: true,
     },
     {
       key: 'confirmed',
       label: isVi ? 'Đã xác nhận' : 'Confirmed',
-      date: confirmedDateStr,
-      done:
-        bk.status === 'Đã xác nhận' ||
-        bk.status === 'Hoàn thành' ||
-        Boolean(bk.confirmedAt),
+      subtext:
+        confirmedDateStr ||
+        (bk.status === 'Giữ chỗ'
+          ? isVi
+            ? 'Chờ thanh toán'
+            : 'Awaiting payment'
+          : isVi
+            ? 'Chờ xác nhận'
+            : 'Pending'),
+      done: isConfirmedOrFurther && bk.status !== 'Đã hủy' && bk.status !== 'Không đến',
+      active: bk.status === 'Đã xác nhận' || bk.status === 'Giữ chỗ',
     },
+    ...(isTerminalClosed && !isCheckedInOrBeyond
+      ? []
+      : [
+          {
+            key: 'in_clinic',
+            label: isVi ? 'Check-in & Phục vụ' : 'Check-in & Care',
+            subtext:
+              bk.status === 'Đang làm'
+                ? isVi
+                  ? 'Đang thực hiện'
+                  : 'In progress'
+                : bk.status === 'Đã đến'
+                  ? isVi
+                    ? `Đã check-in (${checkedInDateStr})`
+                    : `Checked in (${checkedInDateStr})`
+                  : checkedInDateStr || (isVi ? 'Chờ đến quầy' : 'Awaiting arrival'),
+            done: isCheckedInOrBeyond,
+            active: bk.status === 'Đã đến' || bk.status === 'Đang làm',
+          },
+        ]),
     {
       key: 'completed',
-      label: isVi ? thirdLabelVi : thirdLabelEn,
-      date:
-        bk.status === 'Đã hủy' && bk.cancelledAt
+      label: isVi ? finalLabelVi : finalLabelEn,
+      subtext:
+        (bk.status === 'Đã hủy' && bk.cancelledAt
           ? formatIsoDateForDisplay(bk.cancelledAt.slice(0, 10), lang)
-          : completedDateStr,
-      done:
-        bk.status === 'Hoàn thành' ||
-        bk.status === 'Đã hủy' ||
-        bk.status === 'Không đến',
+          : completedDateStr) || (isVi ? 'Chờ hoàn tất' : 'Upcoming'),
+      done: bk.status === 'Hoàn thành' || isTerminalClosed,
+      active: false,
     },
   ];
 
@@ -347,7 +461,9 @@ export const BookingDetailPageView = ({
                 className="font-heading text-2xl sm:text-[32px] font-extrabold leading-tight"
                 style={{ color: 'var(--primary)' }}
               >
-                {srv.name[lang]}
+                {bk.items && bk.items.length > 1
+                  ? bk.items.map((it) => it.serviceName).join(' + ')
+                  : srv.name[lang]}
               </h1>
               <BookingStatusPill
                 status={bk.status}
@@ -417,14 +533,83 @@ export const BookingDetailPageView = ({
             className="block text-xs font-bold"
             style={{ color: 'var(--text-muted)' }}
           >
-            {isVi ? 'Chi phí dự kiến' : 'Estimated cost'}
+            {(bk.adjustedPrice ?? bk.estimatedPrice ?? 0) > 0
+              ? isVi
+                ? 'Tổng chi phí'
+                : 'Total cost'
+              : isVi
+                ? 'Chi phí dự kiến'
+                : 'Estimated cost'}
           </span>
           <span
-            className="font-heading text-2xl font-extrabold"
+            className="font-heading text-2xl font-extrabold tabular-nums"
             style={{ color: 'var(--primary)' }}
           >
-            {formatEstimatedPriceText(srv, bk.weightRange, lang)}
+            {formatBookingDisplayPrice(bk, srv, lang)}
           </span>
+          {((bk.subtotalBeforeVoucher ?? 0) > 0 &&
+            ((bk.preferredStaffSurcharge ?? 0) > 0 ||
+              (bk.voucherDiscountAmount ?? 0) > 0 ||
+              (bk.pa1CompensationDiscount15 ?? 0) > 0 ||
+              (bk.differenceAmount ?? 0) !== 0 ||
+              (bk.paidAmount ?? 0) > 0)) && (
+            <div
+              className="mt-1 space-y-0.5 text-[11px] font-semibold"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              <div>
+                {isVi ? 'Giá gốc:' : 'Base:'}{' '}
+                {(bk.subtotalBeforeVoucher ?? 0).toLocaleString('vi-VN')}đ
+              </div>
+              {(bk.preferredStaffSurcharge ?? 0) > 0 && (
+                <div>
+                  {isVi ? 'Chọn đích danh (+10%):' : 'Preferred (+10%):'} +
+                  {(bk.preferredStaffSurcharge ?? 0).toLocaleString('vi-VN')}đ
+                </div>
+              )}
+              {(bk.voucherDiscountAmount ?? 0) > 0 && (
+                <div>
+                  {isVi ? 'Giảm voucher:' : 'Voucher:'} -
+                  {(bk.voucherDiscountAmount ?? 0).toLocaleString('vi-VN')}đ
+                </div>
+              )}
+              {(bk.pa1CompensationDiscount15 ?? 0) > 0 && (
+                <div>
+                  {isVi ? 'Giảm bù PA1:' : 'PA1 discount:'} -
+                  {(bk.pa1CompensationDiscount15 ?? 0).toLocaleString('vi-VN')}đ
+                </div>
+              )}
+              {(bk.differenceAmount ?? 0) !== 0 && (
+                <div
+                  className={
+                    (bk.differenceAmount ?? 0) < 0 ? 'text-sky-600 dark:text-sky-400' : 'text-amber-600 dark:text-amber-400'
+                  }
+                >
+                  {isVi ? 'Điều chỉnh cân nặng:' : 'Weight adjustment:'}{' '}
+                  {(bk.differenceAmount ?? 0) > 0 ? '+' : ''}
+                  {(bk.differenceAmount ?? 0).toLocaleString('vi-VN')}đ
+                </div>
+              )}
+              {(bk.paidAmount ?? 0) > 0 && (
+                <div>
+                  {isVi ? 'Đã thanh toán:' : 'Paid:'}{' '}
+                  {(bk.paidAmount ?? 0).toLocaleString('vi-VN')}đ
+                </div>
+              )}
+              {(bk.serviceRefundDue ?? 0) > 0 && (
+                <div className="font-extrabold text-sky-600 dark:text-sky-400">
+                  {isVi ? 'Chờ hoàn tại quầy:' : 'Refund due:'}{' '}
+                  {(bk.serviceRefundDue ?? 0).toLocaleString('vi-VN')}đ
+                </div>
+              )}
+              {(bk.refundAmount ?? 0) > 0 && (bk.serviceRefundDue ?? 0) === 0 && (
+                <div className="font-extrabold text-emerald-600 dark:text-emerald-400">
+                  {isVi ? 'Đã hoàn:' : 'Refunded:'}{' '}
+                  {(bk.refundAmount ?? 0).toLocaleString('vi-VN')}đ
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </header>
 
@@ -461,16 +646,22 @@ export const BookingDetailPageView = ({
             <SectionTitle>
               {isVi ? 'Tiến trình lịch hẹn' : 'Appointment timeline'}
             </SectionTitle>
-            <ol className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <ol
+              className={`grid grid-cols-1 gap-3 ${
+                steps.length === 4 ? 'sm:grid-cols-2 lg:grid-cols-4' : 'sm:grid-cols-3'
+              }`}
+            >
               {steps.map((step) => (
                 <li
                   key={step.key}
-                  className="flex items-center gap-3 p-3.5 rounded-2xl border"
+                  className="flex items-center gap-3 p-3.5 rounded-2xl border transition-colors"
                   style={{
                     backgroundColor: step.done ? 'var(--bg)' : 'transparent',
-                    borderColor: step.done
-                      ? 'var(--primary)'
-                      : 'var(--border)',
+                    borderColor: step.active
+                      ? 'var(--coral)'
+                      : step.done
+                        ? 'var(--primary)'
+                        : 'var(--border)',
                   }}
                 >
                   <div
@@ -494,10 +685,10 @@ export const BookingDetailPageView = ({
                       {step.label}
                     </span>
                     <span
-                      className="block text-xs font-semibold tabular-nums"
-                      style={{ color: 'var(--text-muted)' }}
+                      className="block text-xs font-semibold tabular-nums truncate"
+                      style={{ color: step.active ? 'var(--primary)' : 'var(--text-muted)' }}
                     >
-                      {step.date || (isVi ? 'Đang chờ xử lý' : 'Pending')}
+                      {step.subtext}
                     </span>
                   </div>
                 </li>
@@ -529,7 +720,7 @@ export const BookingDetailPageView = ({
                   style={{ color: 'var(--text-muted)' }}
                 >
                   {isVi ? 'Thời lượng dự kiến:' : 'Duration:'}{' '}
-                  {srv.duration[lang]}
+                  {resolvedDurationMinutes} {isVi ? 'phút' : 'mins'}
                 </div>
                 {bk.rescheduledFrom && bk.rescheduledFrom.length > 0 && (
                   <div
@@ -585,12 +776,16 @@ export const BookingDetailPageView = ({
                       />
                     </div>
                     <div
-                      className="text-xs font-semibold"
+                      className="text-xs font-semibold mt-0.5"
                       style={{ color: 'var(--text-muted)' }}
                     >
-                      {isVi
-                        ? staffInfo.primary.roleTitleVi
-                        : staffInfo.primary.roleTitleEn}
+                      {bk.isPreferredStaff
+                        ? isVi
+                          ? 'Chọn đích danh (+10% phụ phí)'
+                          : 'Preferred staff (+10% fee)'
+                        : isVi
+                          ? 'Hệ thống tự phân công (0đ phụ phí)'
+                          : 'Auto-assigned (0đ fee)'}
                     </div>
                   </div>
                 </div>
@@ -619,16 +814,26 @@ export const BookingDetailPageView = ({
                     ? `${isVi ? 'Bé ' : ''}${bk.petName}`
                     : getPetTypeLabel(bk.petType, lang)}{' '}
                   · {getPetTypeLabel(bk.petType, lang)}
-                  {bk.weightRange
+                  {bk.weightRange && !bk.declaredWeightKg
                     ? ` (${getWeightRangeLabel(bk.weightRange, lang)})`
                     : ''}
                 </div>
-                {bk.petBreed && (
+                {(bk.declaredWeightKg != null || bk.actualWeightKg != null || bk.petBreed) && (
                   <div
-                    className="text-xs font-semibold"
+                    className="text-xs font-semibold flex flex-wrap items-center gap-x-2 gap-y-0.5"
                     style={{ color: 'var(--text-muted)' }}
                   >
-                    {bk.petBreed}
+                    {bk.petBreed && <span>{bk.petBreed}</span>}
+                    {bk.declaredWeightKg != null && (
+                      <span>
+                        {isVi ? 'Khai báo:' : 'Declared:'} {bk.declaredWeightKg} kg
+                      </span>
+                    )}
+                    {bk.actualWeightKg != null && bk.actualWeightKg !== bk.declaredWeightKg && (
+                      <span className="font-bold" style={{ color: 'var(--primary)' }}>
+                        → {isVi ? 'Thực tế:' : 'Actual:'} {bk.actualWeightKg} kg
+                      </span>
+                    )}
                   </div>
                 )}
               </InfoTile>
@@ -679,6 +884,266 @@ export const BookingDetailPageView = ({
                 >
                   {bk.note}
                 </p>
+              </div>
+            )}
+
+            {/* Kết quả khám & Đơn thuốc của Bác sĩ (Đồng bộ trực tiếp SQL Server) */}
+            {(clinicalMedicalRecord || clinicalPrescriptions.length > 0 || clinicalInvoice) && (
+              <div
+                data-testid="detail-clinical-summary"
+                className="p-4 sm:p-5 rounded-2xl border space-y-4"
+                style={{
+                  backgroundColor: 'var(--bg)',
+                  borderColor: 'var(--border)',
+                }}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div
+                    className="flex items-center gap-2 text-sm font-extrabold"
+                    style={{ color: 'var(--primary)' }}
+                  >
+                    <Stethoscope className="w-4 h-4" />
+                    <span>
+                      {isVi
+                        ? 'Kết quả khám & Đơn thuốc từ Bác sĩ'
+                        : 'Clinical Exam & Doctor Prescriptions'}
+                    </span>
+                  </div>
+                  {clinicalMedicalRecord?.record_code && (
+                    <span
+                      className="font-mono text-[11px] font-bold px-2.5 py-0.5 rounded-full"
+                      style={{
+                        backgroundColor: 'var(--surface-2)',
+                        color: 'var(--text-muted)',
+                      }}
+                    >
+                      {clinicalMedicalRecord.record_code}
+                    </span>
+                  )}
+                </div>
+
+                {clinicalMedicalRecord && (
+                  <div
+                    className="p-3.5 rounded-xl border space-y-2 text-xs"
+                    style={{
+                      backgroundColor: 'var(--surface)',
+                      borderColor: 'var(--border)',
+                    }}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-extrabold text-sm" style={{ color: 'var(--text)' }}>
+                        {isVi ? 'Chẩn đoán: ' : 'Diagnosis: '}
+                        {clinicalMedicalRecord.assessment_diagnosis}
+                      </span>
+                      <span
+                        className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                          String(clinicalMedicalRecord.severity_level).toUpperCase() === 'SEVERE'
+                            ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300'
+                            : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
+                        }`}
+                      >
+                        {String(clinicalMedicalRecord.severity_level).toUpperCase() === 'SEVERE'
+                          ? isVi
+                            ? 'Bệnh nặng — Cần tái khám'
+                            : 'Severe'
+                          : isVi
+                            ? 'Nhẹ / Theo dõi'
+                            : 'Mild'}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap gap-x-4 gap-y-1" style={{ color: 'var(--text-muted)' }}>
+                      {clinicalMedicalRecord.doctor_name && (
+                        <span>
+                          {isVi ? 'Bác sĩ: ' : 'Doctor: '}
+                          <strong style={{ color: 'var(--text)' }}>
+                            {clinicalMedicalRecord.doctor_name}
+                          </strong>
+                        </span>
+                      )}
+                      {clinicalMedicalRecord.actual_weight_kg != null && (
+                        <span>
+                          {isVi ? 'Cân khám: ' : 'Weight: '}
+                          <strong style={{ color: 'var(--text)' }}>
+                            {clinicalMedicalRecord.actual_weight_kg} kg
+                          </strong>
+                        </span>
+                      )}
+                      {clinicalMedicalRecord.temperature_c != null && (
+                        <span>
+                          {isVi ? 'Thân nhiệt: ' : 'Temp: '}
+                          <strong style={{ color: 'var(--text)' }}>
+                            {clinicalMedicalRecord.temperature_c}°C
+                          </strong>
+                        </span>
+                      )}
+                      {clinicalMedicalRecord.follow_up_date && (
+                        <span className="font-bold" style={{ color: 'var(--primary)' }}>
+                          {isVi ? 'Hẹn tái khám: ' : 'Follow-up: '}
+                          {formatIsoDateForDisplay(
+                            String(clinicalMedicalRecord.follow_up_date).slice(0, 10),
+                            lang
+                          )}
+                        </span>
+                      )}
+                    </div>
+
+                    {clinicalMedicalRecord.subjective_symptoms && (
+                      <p style={{ color: 'var(--text-muted)' }}>
+                        <strong style={{ color: 'var(--text)' }}>
+                          {isVi ? 'Triệu chứng: ' : 'Symptoms: '}
+                        </strong>
+                        {clinicalMedicalRecord.subjective_symptoms}
+                      </p>
+                    )}
+
+                    {(clinicalMedicalRecord.doctor_advice || clinicalMedicalRecord.plan_treatment) && (
+                      <p
+                        className="p-2.5 rounded-lg"
+                        style={{
+                          backgroundColor: 'var(--surface-2)',
+                          color: 'var(--text)',
+                        }}
+                      >
+                        <strong>{isVi ? 'Lời dặn bác sĩ: ' : 'Doctor advice: '}</strong>
+                        {clinicalMedicalRecord.doctor_advice || clinicalMedicalRecord.plan_treatment}
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {clinicalPrescriptions.length > 0 && (
+                  <div className="space-y-2.5">
+                    {clinicalPrescriptions.map((rx) => {
+                      const isRxPaid =
+                        String(rx.counter_payment_status || '').toUpperCase() === 'PAID_AT_COUNTER';
+                      return (
+                        <div
+                          key={rx.prescription_id}
+                          className="p-3.5 rounded-xl border space-y-2.5 text-xs"
+                          style={{
+                            backgroundColor: 'var(--surface)',
+                            borderColor: 'var(--border)',
+                          }}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <Pill className="w-4 h-4" style={{ color: 'var(--primary)' }} />
+                              <span
+                                className="font-mono font-extrabold text-xs"
+                                style={{ color: 'var(--primary)' }}
+                              >
+                                {rx.prescription_code}
+                              </span>
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                  isRxPaid
+                                    ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
+                                    : 'bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300'
+                                }`}
+                              >
+                                {isRxPaid
+                                  ? isVi
+                                    ? 'Tiền thuốc: Đã thanh toán tại quầy'
+                                    : 'Medicine: Paid at counter'
+                                  : isVi
+                                    ? 'Tiền thuốc: Chờ thanh toán tại quầy'
+                                    : 'Medicine: Pending payment at counter'}
+                              </span>
+                            </div>
+                            <span
+                              className="font-mono font-extrabold text-sm"
+                              style={{ color: 'var(--primary)' }}
+                            >
+                              {Number(rx.total_amount || 0).toLocaleString('vi-VN')}đ
+                            </span>
+                          </div>
+
+                          <div className="space-y-1.5">
+                            {(rx.items || []).map((item) => (
+                              <div
+                                key={item.prescription_item_id}
+                                className="p-2.5 rounded-xl border flex items-start justify-between gap-2"
+                                style={{
+                                  backgroundColor: 'var(--surface-2)',
+                                  borderColor: 'var(--border)',
+                                }}
+                              >
+                                <div>
+                                  <div className="font-bold" style={{ color: 'var(--text)' }}>
+                                    {item.product_name}{' '}
+                                    <span
+                                      className="font-extrabold"
+                                      style={{ color: 'var(--primary)' }}
+                                    >
+                                      × {item.quantity} {item.unit || (isVi ? 'đơn vị' : 'unit')}
+                                    </span>
+                                  </div>
+                                  <div style={{ color: 'var(--text-muted)' }}>
+                                    {isVi ? 'Liều dùng: ' : 'Dosage: '}
+                                    <strong>{item.dosage}</strong>
+                                    {item.duration_days
+                                      ? ` • ${item.duration_days} ${isVi ? 'ngày' : 'days'}`
+                                      : ''}
+                                  </div>
+                                  {item.instructions && (
+                                    <div
+                                      className="text-[11px] font-medium mt-0.5"
+                                      style={{ color: 'var(--primary)' }}
+                                    >
+                                      {item.instructions}
+                                    </div>
+                                  )}
+                                </div>
+                                <span
+                                  className="font-mono font-bold shrink-0"
+                                  style={{ color: 'var(--text)' }}
+                                >
+                                  {Number(item.line_total || 0).toLocaleString('vi-VN')}đ
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {clinicalInvoice && (
+                  <div
+                    className="p-3 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-xs"
+                    style={{
+                      backgroundColor: 'var(--surface-2)',
+                      borderColor: 'var(--border)',
+                    }}
+                  >
+                    <div className="flex items-center gap-2 font-bold" style={{ color: 'var(--text)' }}>
+                      <Receipt className="w-4 h-4" style={{ color: 'var(--primary)' }} />
+                      <span>
+                        {isVi ? 'Hóa đơn quầy' : 'Clinic Invoice'} {clinicalInvoice.invoice_code}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-3 font-mono">
+                      <span style={{ color: 'var(--text-muted)' }}>
+                        {isVi ? 'Dịch vụ' : 'Service'}:{' '}
+                        <strong>{clinicalInvoice.service_total.toLocaleString('vi-VN')}đ</strong>
+                      </span>
+                      {clinicalInvoice.prescription_total > 0 && (
+                        <span style={{ color: 'var(--text-muted)' }}>
+                          {isVi ? 'Thuốc' : 'Medicine'}:{' '}
+                          <strong>
+                            {clinicalInvoice.prescription_total.toLocaleString('vi-VN')}đ
+                          </strong>
+                        </span>
+                      )}
+                      <span className="font-extrabold" style={{ color: 'var(--primary)' }}>
+                        {isVi ? 'Tổng' : 'Total'}:{' '}
+                        {clinicalInvoice.grand_total.toLocaleString('vi-VN')}đ
+                      </span>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
@@ -812,6 +1277,77 @@ export const BookingDetailPageView = ({
             </SectionTitle>
 
             {/* Primary */}
+            {bk.paymentTiming === 'prepaid' &&
+              (bk.serviceRefundDue ?? 0) > 0 &&
+              bk.status !== 'Đã hủy' &&
+              bk.status !== 'Không đến' && (
+                <div
+                  className="p-3.5 rounded-2xl border space-y-1.5 text-xs"
+                  style={{
+                    backgroundColor: '#EFF6FF',
+                    borderColor: '#93C5FD',
+                    color: '#1E40AF',
+                  }}
+                >
+                  <div className="font-extrabold flex items-center gap-1.5">
+                    <CreditCard className="w-4 h-4 shrink-0" />
+                    <span>
+                      {isVi
+                        ? `Chờ hoàn chênh lệch ${(bk.serviceRefundDue ?? 0).toLocaleString('vi-VN')}đ`
+                        : `Refund due: ${(bk.serviceRefundDue ?? 0).toLocaleString('vi-VN')}đ`}
+                    </span>
+                  </div>
+                  <p className="font-semibold leading-relaxed opacity-90">
+                    {isVi
+                      ? `Bạn đã trả trước ${(bk.paidAmount ?? 0).toLocaleString('vi-VN')}đ. Sau cân thực tế tại quầy, tổng chi phí giảm còn ${(bk.adjustedPrice ?? bk.estimatedPrice ?? 0).toLocaleString('vi-VN')}đ — vui lòng nhận lại ${(bk.serviceRefundDue ?? 0).toLocaleString('vi-VN')}đ tại quầy Lễ tân.`
+                      : `Paid ${(bk.paidAmount ?? 0).toLocaleString('vi-VN')}đ upfront. Adjusted total is ${(bk.adjustedPrice ?? bk.estimatedPrice ?? 0).toLocaleString('vi-VN')}đ — please collect your ${(bk.serviceRefundDue ?? 0).toLocaleString('vi-VN')}đ refund at reception.`}
+                  </p>
+                </div>
+              )}
+
+            {bk.paymentTiming === 'prepaid' &&
+              (bk.paidAmount ?? 0) > 0 &&
+              (bk.serviceBalanceDue ?? 0) > 0 &&
+              bk.status !== 'Đã hủy' &&
+              bk.status !== 'Không đến' &&
+              onPayHoldBooking && (
+                <div
+                  className="p-3.5 rounded-2xl border space-y-2.5 text-xs"
+                  style={{
+                    backgroundColor: '#FFF7ED',
+                    borderColor: '#FDBA74',
+                    color: '#9A3412',
+                  }}
+                >
+                  <div className="font-extrabold flex items-center gap-1.5">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span>
+                      {isVi
+                        ? `Cần thanh toán bổ sung ${(bk.serviceBalanceDue ?? 0).toLocaleString('vi-VN')}đ`
+                        : `Additional payment required: ${(bk.serviceBalanceDue ?? 0).toLocaleString('vi-VN')}đ`}
+                    </span>
+                  </div>
+                  <p className="font-semibold leading-relaxed opacity-90">
+                    {isVi
+                      ? `Đã trả trước ${(bk.paidAmount ?? 0).toLocaleString('vi-VN')}đ. Sau cân thực tế tại quầy, vui lòng thanh toán bù phần chênh lệch trước khi ca hoàn thành.`
+                      : `Paid ${(bk.paidAmount ?? 0).toLocaleString('vi-VN')}đ upfront. Please pay the weight-adjustment balance before completion.`}
+                  </p>
+                  <button
+                    type="button"
+                    data-testid={`detail-pay-balance-btn-${codeStr}`}
+                    onClick={() => onPayHoldBooking(bk)}
+                    className="btn-primary w-full min-h-[44px] px-4 py-2 !rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <CreditCard className="w-4 h-4" />
+                    <span>
+                      {isVi
+                        ? `Thanh toán bù (${(bk.serviceBalanceDue ?? 0).toLocaleString('vi-VN')}đ)`
+                        : `Pay balance (${(bk.serviceBalanceDue ?? 0).toLocaleString('vi-VN')}đ)`}
+                    </span>
+                  </button>
+                </div>
+              )}
+
             {canReview && onReview ? (
               <button
                 type="button"

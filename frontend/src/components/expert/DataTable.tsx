@@ -38,6 +38,7 @@ interface DataTableProps<T> {
   loading?: boolean;
   emptyTitle?: string;
   emptyDescription?: string;
+  emptyAction?: React.ReactNode;
   extraFilters?: React.ReactNode;
   onRowClick?: (item: T) => void;
   className?: string;
@@ -49,10 +50,11 @@ export function DataTable<T>({
   keyExtractor,
   searchPlaceholder = "Tìm kiếm...",
   searchFilter,
-  pageSize = 10,
+  pageSize = 5,
   loading = false,
   emptyTitle,
   emptyDescription,
+  emptyAction,
   extraFilters,
   onRowClick,
   className = "",
@@ -134,7 +136,11 @@ export function DataTable<T>({
           <LoadingSkeleton rows={5} />
         ) : sorted.length === 0 ? (
           <div className="p-4">
-            <EmptyState title={emptyTitle} description={emptyDescription} />
+            <EmptyState
+              title={emptyTitle}
+              description={emptyDescription}
+              action={emptyAction}
+            />
           </div>
         ) : (
           <Table className="w-full text-left text-xs">
@@ -196,8 +202,8 @@ export function DataTable<T>({
 
         {/* Bottom Pagination */}
         {!loading && sorted.length > 0 && (
-          <div className="flex items-center justify-between px-4 py-3 border-t border-zinc-200/80 dark:border-border bg-zinc-50/40 dark:bg-card/40 text-xs text-zinc-500">
-            <div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 items-center gap-2.5 px-4 py-3 border-t border-zinc-200/80 dark:border-border bg-zinc-50/40 dark:bg-card/40 text-xs text-zinc-500">
+            <div className="text-center sm:text-left">
               Hiển thị{" "}
               <span className="font-bold text-zinc-900 dark:text-foreground">
                 {Math.min(sorted.length, (currentPage - 1) * pageSize + 1)}-
@@ -206,7 +212,7 @@ export function DataTable<T>({
               trên tổng số{" "}
               <span className="font-bold text-zinc-900 dark:text-foreground">{sorted.length}</span>
             </div>
-            <Pagination className="mx-0 w-auto justify-end">
+            <Pagination className="mx-auto w-auto justify-center">
               <PaginationContent className="gap-1.5">
                 <PaginationItem>
                   <Button
@@ -241,6 +247,7 @@ export function DataTable<T>({
                 </PaginationItem>
               </PaginationContent>
             </Pagination>
+            <div className="hidden sm:block" aria-hidden="true" />
           </div>
         )}
       </div>

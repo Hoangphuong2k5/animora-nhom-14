@@ -74,6 +74,21 @@ export class AdminController {
     }
   };
 
+  resetUserPassword = async (req, res, next) => {
+    try {
+      const { id } = req.params;
+      const currentUserId = req.user?.id;
+      const data = await this.service.resetUserPassword(id, req.body, currentUserId);
+      res.status(StatusCodes.OK).json({
+        success: true,
+        message: 'Đặt lại mật khẩu tài khoản và thu hồi phiên đăng nhập cũ thành công',
+        data,
+      });
+    } catch (err) {
+      next(err);
+    }
+  };
+
   // ==========================================
   // MODULE 2: SYSTEM AUDIT LOGS (APPEND-ONLY)
   // ==========================================
@@ -130,6 +145,38 @@ export class AdminController {
         message: `Cập nhật tham số cấu hình [${key}] thành công`,
         data,
       });
+    } catch (err) {
+      next(err);
+    }
+  };
+
+  batchUpdateSettings = async (req, res, next) => {
+    try {
+      const currentUserId = req.user?.id;
+      const data = await this.service.batchUpdateSettings(req.body, currentUserId);
+      res.status(StatusCodes.OK).json({
+        success: true,
+        message: `Đã cập nhật đồng bộ ${data.updatedCount} tham số cấu hình hệ thống`,
+        data,
+      });
+    } catch (err) {
+      next(err);
+    }
+  };
+
+  getScheduleConflicts = async (req, res, next) => {
+    try {
+      const data = await this.service.getScheduleConflicts(req.query);
+      res.status(StatusCodes.OK).json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  };
+
+  checkPayosHealth = async (req, res, next) => {
+    try {
+      const data = await this.service.checkPayosHealth();
+      res.status(StatusCodes.OK).json({ success: true, data });
     } catch (err) {
       next(err);
     }

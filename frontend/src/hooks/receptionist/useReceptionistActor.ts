@@ -19,7 +19,7 @@ export function useReceptionistActor(): ReceptionistActorInfo {
 
   return useMemo(() => {
     const actorId = user?.id ? String(user.id) : "rec-01";
-    const actorName = user?.fullName?.trim() || "LT. Trần Ngọc Bảo Trâm";
+    const actorName = user?.fullName?.trim() || "LT. Phan Thị Đình Thùy";
     const actorEmail = user?.email?.trim() || "receptionist@animora.vn";
     const parts = actorName.replace(/^LT\.\s*/i, "").trim().split(/\s+/);
     const initials =

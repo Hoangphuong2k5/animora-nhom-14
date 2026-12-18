@@ -14,12 +14,12 @@ export default function ReceptionistBookingHelpPage() {
 
   return (
     <div className="space-y-5 animate-fade-in pb-12">
-      {/* Compact POS Header */}
+      {/* Compact Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-xl sm:text-2xl font-heading font-extrabold text-zinc-900 dark:text-foreground flex items-center gap-2">
             <CalendarPlus className="w-6 h-6 text-[#6B1F2E] dark:text-[#FF7F6B]" />
-            <span>Đặt Lịch Nhanh Tại Quầy (POS)</span>
+            <span>Đặt Lịch Nhanh Tại Quầy</span>
           </h1>
           <p className="text-xs text-zinc-500 mt-0.5">
             Thao tác 1 màn hình: Tra cứu SĐT → Chọn bé → Chọn dịch vụ → Làm ngay
@@ -71,7 +71,7 @@ export default function ReceptionistBookingHelpPage() {
             onCreateWalkInCustomer={pos.handleCreateWalkInCustomer}
             onSelectCustomer={(c) => {
               pos.setSelectedCustomer(c);
-              pos.setPhoneSearch(c.phone);
+              pos.setPhoneSearch(c.phone || c.email || c.fullName);
             }}
             onSelectPetId={pos.setSelectedPetId}
             onToggleQuickPetForm={() =>
@@ -92,6 +92,9 @@ export default function ReceptionistBookingHelpPage() {
             weightRange={pos.weightRange}
             petType={pos.selectedPetType}
             petSpecies={pos.selectedPetSpecies}
+            petWeightKg={pos.selectedPet?.weightKg}
+            selectedPetName={pos.selectedPet?.name}
+            hasSelectedPet={Boolean(pos.selectedPet)}
             bookingMode={pos.bookingMode}
             date={pos.date}
             todayIso={pos.todayIso}
@@ -121,6 +124,7 @@ export default function ReceptionistBookingHelpPage() {
             weightRange={pos.weightRange}
             petType={pos.selectedPetType}
             petSpecies={pos.selectedPetSpecies}
+            petWeightKg={pos.selectedPet?.weightKg}
             selectedServices={pos.selectedServices}
             sequentialLines={pos.sequentialLines}
             sequentialError={pos.sequentialError}
@@ -140,6 +144,7 @@ export default function ReceptionistBookingHelpPage() {
             paymentOption={pos.paymentOption}
             note={pos.note}
             canSubmit={pos.canSubmit}
+            isSubmitting={pos.isSubmitting}
             onApplyVoucher={pos.setAppliedVoucherCode}
             onRemoveVoucher={() => pos.setAppliedVoucherCode("")}
             onChangePaymentOption={pos.setPaymentOption}

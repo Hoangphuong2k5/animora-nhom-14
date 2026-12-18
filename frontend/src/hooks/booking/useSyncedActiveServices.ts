@@ -1,174 +1,218 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import type { ServiceEntity } from '@/data/servicesData';
 import {
-  SERVICES_DATA,
-  ServiceEntity,
-  ServiceIconType,
-} from '@/data/servicesData';
-import {
-  readLiveServiceCatalog,
   SERVICE_PRICING_SYNC_EVENT,
-  type ServiceCatalogConfigItem,
-} from '@/utils/servicePricingSync';
+  syncLiveServiceCatalogFromEntities,
+} from '@/sync/servicePricingSync';
+import {
+  fetchPublicServices,
+  fetchWeightTiers,
+  type LiveServiceEntity,
+  type WeightTierDTO,
+} from '@/services/animora/serviceApi';
+import {
+  API_MUTATION_SYNC_EVENT,
+  AUTH_CACHE_CLEAR_EVENT,
+} from '@/services/animora/apiClient';
 
 const MANAGER_SYNC_EVENT = 'animora_manager_ops_sync';
+const SERVICE_CATALOG_CACHE_TTL_MS = 30_000;
 
-const CATEGORY_META: Record<
-  'vet' | 'spa',
-  { labelVi: string; labelEn: string; icon: ServiceIconType }
-> = {
-  vet: {
-    labelVi: 'Thú y & Nha khoa',
-    labelEn: 'Veterinary & Dental',
-    icon: 'checkup',
-  },
-  spa: {
-    labelVi: 'Spa & Grooming',
-    labelEn: 'Spa & Grooming',
-    icon: 'spa',
-  },
-};
+let cachedServices: LiveServiceEntity[] | null = null;
+let cachedWeightTiers: WeightTierDTO[] | null = null;
+let cachedServicesAt = 0;
+let inflightCatalogPromise: Promise<{
+  services: LiveServiceEntity[];
+  weightTiers: WeightTierDTO[];
+}> | null = null;
+let globalServiceInvalidationBound = false;
 
-function formatDurationText(minutes: number, isVi: boolean): string {
-  if (minutes >= 60 && minutes % 30 === 0) {
-    const hrs = minutes / 60;
-    return isVi ? `${hrs} giờ` : `${hrs} hrs`;
-  }
-  return isVi ? `${minutes} phút` : `${minutes} mins`;
+function isServiceMutationPath(path: string): boolean {
+  const lower = String(path || '').toLowerCase();
+  return (
+    lower.includes('/services') ||
+    lower.includes('/weight-tiers') ||
+    lower.includes('/settings')
+  );
 }
 
-function buildEntityFromCatalog(item: ServiceCatalogConfigItem): ServiceEntity {
-  const base = SERVICES_DATA.find((s) => s.id === item.id || s.slug === item.slug);
-  const meta = CATEGORY_META[item.category] || CATEGORY_META.vet;
-  const durationVi = formatDurationText(item.durationMinutes || 45, true);
-  const durationEn = formatDurationText(item.durationMinutes || 45, false);
-  const dogTiers = item.speciesWeightMatrix.Chó;
-  const dogFixed = item.speciesFixedPrices.Chó;
-  const priceFrom = item.weightBased
-    ? Math.min(...Object.values(dogTiers))
-    : dogFixed;
+function clearServiceCatalogCache(): void {
+  cachedServices = null;
+  cachedWeightTiers = null;
+  cachedServicesAt = 0;
+}
 
-  const syncedPriceTable = [
-    {
-      weightRangeVi: 'Dưới 5kg',
-      weightRangeEn: 'Under 5kg',
-      price: item.weightBased ? dogTiers.under_5 : dogFixed,
-    },
-    {
-      weightRangeVi: '5 - 10kg',
-      weightRangeEn: '5 - 10kg',
-      price: item.weightBased ? dogTiers['5_to_10'] : dogFixed,
-    },
-    {
-      weightRangeVi: '10 - 20kg',
-      weightRangeEn: '10 - 20kg',
-      price: item.weightBased ? dogTiers['10_to_20'] : dogFixed,
-    },
-    {
-      weightRangeVi: 'Trên 20kg',
-      weightRangeEn: 'Over 20kg',
-      price: item.weightBased ? dogTiers.over_20 : dogFixed,
-    },
-  ];
-
-  if (base) {
-    return {
-      ...base,
-      name: { ...base.name, vi: item.name || base.name.vi },
-      category: item.category,
-      durationMinutes: item.durationMinutes || base.durationMinutes,
-      duration: { vi: durationVi, en: durationEn },
-      priceFrom,
-      dependsOnWeight: item.weightBased,
-      defaultPaymentTiming: item.paymentPolicy,
-      minAdvanceHours: 3,
-      priceTable: syncedPriceTable,
-    };
+export function invalidateSyncedServicesCache(): void {
+  clearServiceCatalogCache();
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event(SERVICE_PRICING_SYNC_EVENT));
   }
+}
 
-  return {
-    id: item.id as ServiceEntity['id'],
-    slug: item.slug || item.id,
-    minAdvanceHours: 3,
-    name: { vi: item.name, en: item.name },
-    category: item.category,
-    categoryLabel: { vi: meta.labelVi, en: meta.labelEn },
-    icon: meta.icon,
-    shortDescription: {
-      vi: `Dịch vụ ${item.name} chuẩn tại Animora (${durationVi}).`,
-      en: `Professional ${item.name} service at Animora (${durationEn}).`,
-    },
-    description: {
-      vi: [`Dịch vụ ${item.name} áp dụng cho 4 loài (Chó, Mèo, Thỏ, Chuột).`],
-      en: [`${item.name} available for Dogs, Cats, Rabbits & Rodents.`],
-    },
-    duration: { vi: durationVi, en: durationEn },
-    durationMinutes: item.durationMinutes || 45,
-    priceFrom,
-    dependsOnWeight: item.weightBased,
-    defaultPaymentTiming: item.paymentPolicy,
-    suitablePets: {
-      vi: 'Chó, Mèo, Thỏ, Chuột',
-      en: 'Dogs, Cats, Rabbits & Rodents',
-    },
-    included: {
-      vi: ['Kiểm tra tổng thể trước khi thực hiện', 'Theo dõi chăm sóc tận tâm'],
-      en: ['Pre-service health check', 'Attentive care throughout'],
-    },
-    steps: [
-      {
-        titleVi: 'Tiếp nhận & kiểm tra',
-        titleEn: 'Check-in & Assessment',
-        textVi: 'Kiểm tra tình trạng bé cưng trước khi thực hiện.',
-        textEn: 'Assess pet condition before starting.',
-      },
-      {
-        titleVi: 'Thực hiện dịch vụ',
-        titleEn: 'Service Delivery',
-        textVi: 'Chuyên viên thực hiện đúng quy trình chuẩn Animora.',
-        textEn: 'Specialist delivers care following Animora standards.',
-      },
-    ],
-    priceTable: syncedPriceTable,
-    tips: {
-      vi: ['Đặt lịch Online trước tối thiểu 3 giờ (T2–T7, 08:00–17:00).'],
-      en: ['Book online at least 3 hours ahead (Mon–Sat, 08:00–17:00).'],
-    },
-    faq: [],
+function bindGlobalServiceCacheInvalidation(): void {
+  if (typeof window === 'undefined' || globalServiceInvalidationBound) return;
+  globalServiceInvalidationBound = true;
+  const resetCache = () => {
+    cachedServicesAt = 0;
   };
+  window.addEventListener(SERVICE_PRICING_SYNC_EVENT, resetCache);
+  window.addEventListener(MANAGER_SYNC_EVENT, resetCache);
+  window.addEventListener(AUTH_CACHE_CLEAR_EVENT, clearServiceCatalogCache);
+  window.addEventListener(API_MUTATION_SYNC_EVENT, (evt: Event) => {
+    const detail = (evt as CustomEvent<{ path?: string }>).detail;
+    if (detail?.path && isServiceMutationPath(detail.path)) {
+      cachedServicesAt = 0;
+    }
+  });
 }
 
-export function getSyncedActiveServices(): ServiceEntity[] {
-  const catalog = readLiveServiceCatalog();
-  const activeItems = catalog.filter(
-    (item) => item.active && (item.category === 'vet' || item.category === 'spa')
-  );
-  if (activeItems.length === 0) {
-    return SERVICES_DATA.filter((s) => s.category === 'vet' || s.category === 'spa');
+bindGlobalServiceCacheInvalidation();
+
+async function loadPublicServiceCatalog(forceRefresh = false): Promise<{
+  services: LiveServiceEntity[];
+  weightTiers: WeightTierDTO[];
+}> {
+  const isFresh =
+    cachedServices !== null &&
+    cachedWeightTiers !== null &&
+    Date.now() - cachedServicesAt < SERVICE_CATALOG_CACHE_TTL_MS;
+
+  if (!forceRefresh && isFresh) {
+    return { services: cachedServices!, weightTiers: cachedWeightTiers! };
   }
-  return activeItems.map(buildEntityFromCatalog);
+  if (!forceRefresh && inflightCatalogPromise) {
+    return inflightCatalogPromise;
+  }
+
+  inflightCatalogPromise = (async () => {
+    const [services, weightTiers] = await Promise.all([
+      fetchPublicServices({ is_active: true }),
+      fetchWeightTiers(),
+    ]);
+    cachedServices = services;
+    cachedWeightTiers = weightTiers;
+    cachedServicesAt = Date.now();
+    syncLiveServiceCatalogFromEntities(services);
+    return { services, weightTiers };
+  })().finally(() => {
+    inflightCatalogPromise = null;
+  });
+
+  return inflightCatalogPromise;
 }
 
-/** Hook đồng bộ realtime bảng giá dịch vụ từ Cài đặt hệ thống (Admin) sang Khách hàng (/dat-lich) & Lễ tân (/receptionist/booking). */
-export function useSyncedActiveServices(): ServiceEntity[] {
-  const [services, setServices] = useState<ServiceEntity[]>(() =>
-    SERVICES_DATA.filter((s) => s.category === 'vet' || s.category === 'spa')
+export interface PublicServicesCatalogState {
+  services: LiveServiceEntity[];
+  weightTiers: WeightTierDTO[];
+  isLoading: boolean;
+  error: string | null;
+  refetch: () => Promise<void>;
+}
+
+/**
+ * Hook tải danh mục dịch vụ công khai & 13 hạng cân sinh học từ Backend SQL Server
+ * (`/api/v1/services` & `/api/v1/weight-tiers`) với đầy đủ 4 trạng thái Loading/Empty/Error/Success.
+ */
+export function usePublicServicesCatalog(): PublicServicesCatalogState {
+  const [services, setServices] = useState<LiveServiceEntity[]>(
+    () => cachedServices ?? []
   );
+  const [weightTiers, setWeightTiers] = useState<WeightTierDTO[]>(
+    () => cachedWeightTiers ?? []
+  );
+  const [isLoading, setIsLoading] = useState<boolean>(() => !cachedServices);
+  const [error, setError] = useState<string | null>(null);
+
+  const refetch = useCallback(async () => {
+    setIsLoading(true);
+    setError(null);
+    try {
+      const data = await loadPublicServiceCatalog(true);
+      setServices(data.services);
+      setWeightTiers(data.weightTiers);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Không thể tải danh sách dịch vụ từ máy chủ.'
+      );
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    const refresh = () => setServices(getSyncedActiveServices());
-    queueMicrotask(refresh);
+    let cancelled = false;
 
-    window.addEventListener('storage', refresh);
-    window.addEventListener(MANAGER_SYNC_EVENT, refresh);
-    window.addEventListener(SERVICE_PRICING_SYNC_EVENT, refresh);
+    const load = async (force = false) => {
+      if (!cachedServices || force) {
+        setIsLoading(true);
+      }
+      setError(null);
+      try {
+        const data = await loadPublicServiceCatalog(force);
+        if (!cancelled) {
+          setServices(data.services);
+          setWeightTiers(data.weightTiers);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : 'Không thể tải danh sách dịch vụ từ máy chủ.'
+          );
+        }
+      } finally {
+        if (!cancelled) {
+          setIsLoading(false);
+        }
+      }
+    };
+
+    void load(false);
+
+    const handleSync = () => {
+      void load(true);
+    };
+    const handleApiMutation = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ path?: string }>).detail;
+      if (detail?.path && isServiceMutationPath(detail.path)) {
+        void load(true);
+      }
+    };
+    window.addEventListener(MANAGER_SYNC_EVENT, handleSync);
+    window.addEventListener(SERVICE_PRICING_SYNC_EVENT, handleSync);
+    window.addEventListener(API_MUTATION_SYNC_EVENT, handleApiMutation);
     return () => {
-      window.removeEventListener('storage', refresh);
-      window.removeEventListener(MANAGER_SYNC_EVENT, refresh);
-      window.removeEventListener(SERVICE_PRICING_SYNC_EVENT, refresh);
+      cancelled = true;
+      window.removeEventListener(MANAGER_SYNC_EVENT, handleSync);
+      window.removeEventListener(SERVICE_PRICING_SYNC_EVENT, handleSync);
+      window.removeEventListener(API_MUTATION_SYNC_EVENT, handleApiMutation);
     };
   }, []);
 
+  return {
+    services,
+    weightTiers,
+    isLoading,
+    error,
+    refetch,
+  };
+}
+
+/** Synchronous snapshot accessor returning currently cached live SQL Server services. */
+export function getSyncedActiveServices(): ServiceEntity[] {
+  return cachedServices ?? [];
+}
+
+/**
+ * Hook tương thích ngược trả danh sách ServiceEntity[] đang hoạt động từ SQL Server
+ * cho các màn hình Đặt lịch (/dat-lich) & Lễ tân (/receptionist/booking).
+ */
+export function useSyncedActiveServices(): ServiceEntity[] {
+  const { services } = usePublicServicesCatalog();
   return services;
 }

@@ -1,7 +1,7 @@
 import React from 'react';
 import { Check } from 'lucide-react';
 import { Language } from '@/types';
-import { evaluatePasswordStrength } from '@/utils/petLogic';
+import { evaluatePasswordStrength } from '@/policies/petLogic';
 
 interface PasswordStrengthMeterProps {
   lang: Language;

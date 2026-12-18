@@ -13,8 +13,8 @@ import {
   getTodayLocalIso,
 } from '@/data/serviceBookingData';
 import { CareRecord, CareRecordType, offsetDaysIso } from '@/data/petProfilesData';
-import { assessBookingCancellationPolicy } from './bookingPolicy';
-import { readLiveSystemSettings } from './systemSettingsPolicy';
+import { assessBookingCancellationPolicy } from '@/policies/bookingPolicy';
+import { readLiveSystemSettings } from '@/policies/systemSettingsPolicy';
 
 export const CANCEL_HOURS = 3;
 export const LATE_CANCEL_FEE_HOURS = 3;
@@ -583,6 +583,8 @@ export function evaluateAddBookingToPetProfile(
   } else if (
     resolvedService.id === 'checkup' ||
     resolvedService.id === 'dental' ||
+    resolvedService.icon === 'checkup' ||
+    resolvedService.icon === 'dental' ||
     textLower.includes('khám') ||
     textLower.includes('checkup')
   ) {

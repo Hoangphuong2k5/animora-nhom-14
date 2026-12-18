@@ -23,7 +23,11 @@ const updateCustomerStatusSchema = Joi.object({
       'any.required': 'Trạng thái (status) là bắt buộc',
       'any.only': 'Trạng thái phải là Active hoặc Locked',
     }),
-  reason: Joi.string().trim().max(500).allow('', null),
+  reason: Joi.string().trim().min(5).max(500).required().messages({
+    'string.empty': 'Lý do khóa/mở khóa tài khoản là bắt buộc',
+    'string.min': 'Lý do khóa/mở khóa tài khoản phải có ít nhất 5 ký tự',
+    'any.required': 'Lý do khóa/mở khóa tài khoản là bắt buộc',
+  }),
 });
 
 export {

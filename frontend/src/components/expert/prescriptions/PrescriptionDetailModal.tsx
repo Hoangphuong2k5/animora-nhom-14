@@ -18,13 +18,11 @@ import {
 
 interface PrescriptionDetailModalProps {
   rx: Prescription;
-  isPaidAtCounter?: boolean;
   onClose: () => void;
 }
 
 export function PrescriptionDetailModal({
   rx,
-  isPaidAtCounter = false,
   onClose,
 }: PrescriptionDetailModalProps) {
   const catalog = useLivePrescriptionCatalog(rx.expertId);
@@ -45,19 +43,15 @@ export function PrescriptionDetailModal({
               <div className="flex items-center gap-2">
                 <Pill className="w-5 h-5 text-[#6B1F2E] dark:text-[#FF7F6B]" />
                 <div className="space-y-0.5">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <DialogTitle className="font-heading font-extrabold text-base text-zinc-900 dark:text-foreground">
-                      Chi Tiết Đơn Thuốc {rx.code}
-                    </DialogTitle>
-                    {isPaidAtCounter && (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-                        <CheckCircle2 className="w-3 h-3 shrink-0" />
-                        <span>Đã thu tại quầy LT</span>
-                      </span>
-                    )}
-                  </div>
+                  <DialogTitle className="font-heading font-extrabold text-base text-zinc-900 dark:text-foreground">
+                    Chi Tiết Đơn Thuốc {rx.code}
+                  </DialogTitle>
                   <DialogDescription className="text-[10px] text-zinc-400">
                     Ngày kê: {rx.issuedAt}
+                    {rx.doctorName ? ` • BS ${rx.doctorName}` : ""}
+                    {rx.counterPaymentStatus === "PAID_AT_COUNTER"
+                      ? " • Đã thanh toán tại quầy"
+                      : " • Chờ thanh toán tại quầy"}
                   </DialogDescription>
                 </div>
               </div>
@@ -66,19 +60,32 @@ export function PrescriptionDetailModal({
             <div className="flex-1 min-h-0 overflow-y-auto scrollbar-thin px-6 py-4 space-y-4">
               {/* Basic Rx Info */}
               <div className="p-3.5 rounded-2xl bg-zinc-50 dark:bg-card border border-zinc-200 dark:border-border space-y-1.5">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
                   <span className="font-bold text-zinc-900 dark:text-foreground">
                     Chẩn đoán: {rx.diagnosis}
                   </span>
-                  <span
-                    className={`px-2 py-0.5 rounded-full font-bold text-[10px] ${
-                      rx.severity === "mild"
-                        ? "bg-amber-100 text-amber-700"
-                        : "bg-rose-100 text-rose-700"
-                    }`}
-                  >
-                    {rx.severity === "mild" ? "Bệnh nhẹ" : "Bệnh nặng"}
-                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      className={`px-2 py-0.5 rounded-full font-bold text-[10px] ${
+                        rx.counterPaymentStatus === "PAID_AT_COUNTER"
+                          ? "bg-emerald-100 text-emerald-700"
+                          : "bg-amber-100 text-amber-800"
+                      }`}
+                    >
+                      {rx.counterPaymentStatus === "PAID_AT_COUNTER"
+                        ? "Đã thu tiền tại quầy"
+                        : "Chưa thu tại quầy"}
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full font-bold text-[10px] ${
+                        rx.severity === "mild"
+                          ? "bg-amber-100 text-amber-700"
+                          : "bg-rose-100 text-rose-700"
+                      }`}
+                    >
+                      {rx.severity === "mild" ? "Bệnh nhẹ" : "Bệnh nặng"}
+                    </span>
+                  </div>
                 </div>
                 {rx.note && (
                   <p className="text-zinc-500 text-[11px] italic">&ldquo;{rx.note}&rdquo;</p>
@@ -92,12 +99,31 @@ export function PrescriptionDetailModal({
 
               {/* Medicines List */}
               <div className="space-y-2">
-                <span className="font-bold text-zinc-500 text-[10px] uppercase">
-                  Thuốc chỉ định ({rx.lines.length})
-                </span>
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-zinc-500 text-[10px] uppercase">
+                    Thuốc chỉ định ({rx.lines.length})
+                  </span>
+                  <span className="font-mono font-extrabold text-xs text-[#6B1F2E] dark:text-[#FF7F6B]">
+                    Tổng đơn:{" "}
+                    {(
+                      rx.totalAmount ??
+                      rx.lines.reduce((s, item) => {
+                        const m = catalog.find((c) => c.id === item.medicineId);
+                        const qty = Math.max(1, Number(item.quantity ?? 1));
+                        const unitPrice = Number(item.unitPrice ?? m?.price ?? 0);
+                        return s + Number(item.lineTotal ?? unitPrice * qty);
+                      }, 0)
+                    ).toLocaleString("vi-VN")}
+                    đ
+                  </span>
+                </div>
                 <div className="space-y-1.5">
                   {rx.lines.map((l, i) => {
                     const med = catalog.find((m) => m.id === l.medicineId);
+                    const qty = Math.max(1, Number(l.quantity ?? 1));
+                    const unit = l.unit || med?.unit || "đơn vị";
+                    const unitPrice = Number(l.unitPrice ?? med?.price ?? 0);
+                    const lineTotal = Number(l.lineTotal ?? unitPrice * qty);
                     return (
                       <div
                         key={i}
@@ -105,7 +131,10 @@ export function PrescriptionDetailModal({
                       >
                         <div>
                           <div className="font-bold text-zinc-900 dark:text-foreground">
-                            {med?.name || l.medicineId}
+                            {l.medicineName || med?.name || l.medicineId}{" "}
+                            <span className="text-[#6B1F2E] dark:text-[#FF7F6B] font-extrabold">
+                              × {qty} {unit}
+                            </span>
                           </div>
                           <div className="text-[11px] text-zinc-500">
                             Liều: <strong>{l.dosage}</strong> • Số ngày uống:{" "}
@@ -115,9 +144,16 @@ export function PrescriptionDetailModal({
                             {l.instruction}
                           </div>
                         </div>
-                        <span className="font-bold text-zinc-800 dark:text-foreground/90 shrink-0">
-                          {med ? `${med.price.toLocaleString("vi-VN")}đ / ${med.unit}` : "Theo đơn"}
-                        </span>
+                        <div className="text-right shrink-0">
+                          <div className="font-mono font-extrabold text-zinc-900 dark:text-foreground">
+                            {lineTotal > 0 ? `${lineTotal.toLocaleString("vi-VN")}đ` : "Theo đơn"}
+                          </div>
+                          {unitPrice > 0 && (
+                            <div className="text-[10px] text-zinc-400">
+                              {unitPrice.toLocaleString("vi-VN")}đ / {unit}
+                            </div>
+                          )}
+                        </div>
                       </div>
                     );
                   })}

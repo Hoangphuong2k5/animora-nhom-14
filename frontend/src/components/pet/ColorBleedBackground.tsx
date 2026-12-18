@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { usePathname } from 'next/navigation';
 import { Language } from '@/types';
 import { useTheme } from '@/contexts/ThemeContext';
+import { isInternalPortalRoute } from '@/utils/pawBubbles';
 
 export type BleedIntensity = 'natural' | 'vibrant' | 'subtle';
 
@@ -16,17 +17,12 @@ export const ColorBleedBackground = ({
   darkMode: propDarkMode,
 }: ColorBleedBackgroundProps) => {
   const pathname = usePathname();
-  const isInternalPortal =
-    pathname?.startsWith('/admin') ||
-    pathname?.startsWith('/manager') ||
-    pathname?.startsWith('/expert') ||
-    pathname?.startsWith('/staff') ||
-    pathname?.startsWith('/doctor');
+  const isInternalPortal = isInternalPortalRoute(pathname);
 
   const { darkMode: contextDarkMode } = useTheme();
   const darkMode = propDarkMode !== undefined ? propDarkMode : contextDarkMode;
   const cursorBlobRef = useRef<HTMLDivElement>(null);
-  const [enabled, setEnabled] = useState<boolean>(true);
+  const [effectsEnabled, setEffectsEnabled] = useState<boolean>(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -35,22 +31,18 @@ export const ColorBleedBackground = ({
       try {
         const savedEffects = localStorage.getItem('animora_effects_enabled');
         const savedPerf = localStorage.getItem('animora_performance_mode');
-        if (savedEffects === 'false' || savedPerf === 'true') {
-          setEnabled(false);
-        } else {
-          setEnabled(true);
-        }
+        setEffectsEnabled(savedEffects === 'true' && savedPerf !== 'true');
       } catch {
-        setEnabled(true);
+        setEffectsEnabled(false);
       }
     });
 
     const handleToggle = (e: CustomEvent<{ enabled: boolean }>) => {
-      setEnabled(e.detail.enabled);
+      setEffectsEnabled(e.detail.enabled);
     };
 
     const handlePerfToggle = (e: CustomEvent<{ enabled: boolean }>) => {
-      setEnabled(!e.detail.enabled);
+      setEffectsEnabled(!e.detail.enabled);
     };
 
     window.addEventListener('animora_effects_toggle', handleToggle as EventListener);
@@ -64,9 +56,9 @@ export const ColorBleedBackground = ({
     };
   }, []);
 
-  // Smooth mouse-follow trail using direct DOM transform (0 React re-renders)
+  // Smooth mouse-follow trail ONLY when interactive effects are explicitly enabled
   useEffect(() => {
-    if (!enabled) return;
+    if (!effectsEnabled || isInternalPortal) return;
     const blobEl = cursorBlobRef.current;
     if (!blobEl) return;
 
@@ -109,84 +101,73 @@ export const ColorBleedBackground = ({
       document.removeEventListener('mouseleave', handleMouseLeave);
       if (animationFrameId) cancelAnimationFrame(animationFrameId);
     };
-  }, [enabled]);
+  }, [effectsEnabled, isInternalPortal]);
 
-  if (!enabled || isInternalPortal) return null;
+  if (!effectsEnabled || isInternalPortal) return null;
 
   return (
     <div
       aria-hidden="true"
-      className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
+      className="pointer-events-none fixed inset-0 z-0 overflow-hidden transition-opacity duration-300"
       style={{
-        opacity: 0.65,
-        transform: 'translate3d(0, 0, 0)',
+        opacity: darkMode ? 0.36 : 0.42,
         contain: 'strict',
       }}
     >
       {/* Blob 1: Top-Left Coral Rose Aura */}
       <div
-        className="absolute -top-28 -left-28 w-112.5 h-112.5 sm:w-162.5 sm:h-162.5 rounded-full blur-[60px] sm:blur-[75px] pointer-events-none"
+        className="absolute -top-28 -left-28 w-112.5 h-112.5 sm:w-162.5 sm:h-162.5 rounded-full pointer-events-none"
         style={{
-          transform: 'translate3d(0, 0, 0)',
-          willChange: 'transform',
           background: darkMode
-            ? 'radial-gradient(circle at 40% 40%, rgba(244, 182, 194, 0.24) 0%, rgba(255, 127, 107, 0.18) 50%, transparent 75%)'
-            : 'radial-gradient(circle at 40% 40%, rgba(255, 127, 107, 0.35) 0%, rgba(244, 182, 194, 0.26) 50%, transparent 75%)',
+            ? 'radial-gradient(circle at 40% 40%, rgba(244, 182, 194, 0.24) 0%, rgba(255, 127, 107, 0.18) 45%, transparent 72%)'
+            : 'radial-gradient(circle at 40% 40%, rgba(255, 127, 107, 0.32) 0%, rgba(244, 182, 194, 0.22) 45%, transparent 72%)',
         }}
       />
 
       {/* Blob 2: Top-Right Warm Golden Amber & Apricot */}
       <div
-        className="absolute -top-20 -right-24 w-105 h-105 sm:w-155 sm:h-155 rounded-full blur-[60px] sm:blur-[75px] pointer-events-none"
+        className="absolute -top-20 -right-24 w-105 h-105 sm:w-155 sm:h-155 rounded-full pointer-events-none"
         style={{
-          transform: 'translate3d(0, 0, 0)',
-          willChange: 'transform',
           background: darkMode
-            ? 'radial-gradient(circle at 60% 35%, rgba(251, 146, 60, 0.20) 0%, rgba(244, 182, 194, 0.14) 50%, transparent 75%)'
-            : 'radial-gradient(circle at 60% 35%, rgba(251, 191, 36, 0.30) 0%, rgba(254, 215, 170, 0.24) 50%, transparent 75%)',
+            ? 'radial-gradient(circle at 60% 35%, rgba(251, 146, 60, 0.20) 0%, rgba(244, 182, 194, 0.14) 45%, transparent 72%)'
+            : 'radial-gradient(circle at 60% 35%, rgba(251, 191, 36, 0.28) 0%, rgba(254, 215, 170, 0.20) 45%, transparent 72%)',
         }}
       />
 
       {/* Blob 3: Center-Left Lavender & Lilac Rose */}
       <div
-        className="absolute top-[35%] -left-36 w-112.5 h-112.5 sm:w-170 sm:h-170 rounded-full blur-[60px] sm:blur-[80px] pointer-events-none"
+        className="absolute top-[35%] -left-36 w-112.5 h-112.5 sm:w-170 sm:h-170 rounded-full pointer-events-none"
         style={{
-          transform: 'translate3d(0, 0, 0)',
-          willChange: 'transform',
           background: darkMode
-            ? 'radial-gradient(circle at 45% 55%, rgba(168, 85, 247, 0.20) 0%, rgba(236, 72, 153, 0.15) 50%, transparent 75%)'
-            : 'radial-gradient(circle at 45% 55%, rgba(216, 180, 254, 0.32) 0%, rgba(244, 182, 194, 0.26) 50%, transparent 75%)',
+            ? 'radial-gradient(circle at 45% 55%, rgba(168, 85, 247, 0.20) 0%, rgba(236, 72, 153, 0.15) 45%, transparent 72%)'
+            : 'radial-gradient(circle at 45% 55%, rgba(216, 180, 254, 0.28) 0%, rgba(244, 182, 194, 0.22) 45%, transparent 72%)',
         }}
       />
 
       {/* Blob 4: Center-Right Soft Coral & Peach */}
       <div
-        className="absolute top-[55%] -right-32 w-115 h-115 sm:w-175 sm:h-175 rounded-full blur-[60px] sm:blur-[80px] pointer-events-none"
+        className="absolute top-[55%] -right-32 w-115 h-115 sm:w-175 sm:h-175 rounded-full pointer-events-none"
         style={{
-          transform: 'translate3d(0, 0, 0)',
-          willChange: 'transform',
           background: darkMode
-            ? 'radial-gradient(circle at 50% 50%, rgba(236, 72, 153, 0.18) 0%, rgba(255, 127, 107, 0.14) 50%, transparent 75%)'
-            : 'radial-gradient(circle at 50% 50%, rgba(255, 127, 107, 0.30) 0%, rgba(253, 164, 175, 0.24) 50%, transparent 75%)',
+            ? 'radial-gradient(circle at 50% 50%, rgba(236, 72, 153, 0.18) 0%, rgba(255, 127, 107, 0.14) 45%, transparent 72%)'
+            : 'radial-gradient(circle at 50% 50%, rgba(255, 127, 107, 0.28) 0%, rgba(253, 164, 175, 0.20) 45%, transparent 72%)',
         }}
       />
 
       {/* Blob 5: Bottom Center Deep Wine Rose & Blush */}
       <div
-        className="absolute bottom-12 left-1/2 -translate-x-1/2 w-137.5 h-120 sm:w-212.5 sm:h-150 rounded-full blur-[60px] sm:blur-[80px] pointer-events-none"
+        className="absolute bottom-12 left-1/2 -translate-x-1/2 w-137.5 h-120 sm:w-212.5 sm:h-150 rounded-full pointer-events-none"
         style={{
-          transform: 'translate3d(0, 0, 0)',
-          willChange: 'transform',
           background: darkMode
-            ? 'radial-gradient(ellipse at center, rgba(244, 182, 194, 0.18) 0%, rgba(168, 85, 247, 0.14) 50%, transparent 75%)'
-            : 'radial-gradient(ellipse at center, rgba(244, 182, 194, 0.36) 0%, rgba(255, 127, 107, 0.24) 50%, transparent 75%)',
+            ? 'radial-gradient(ellipse at center, rgba(244, 182, 194, 0.18) 0%, rgba(168, 85, 247, 0.14) 45%, transparent 72%)'
+            : 'radial-gradient(ellipse at center, rgba(244, 182, 194, 0.32) 0%, rgba(255, 127, 107, 0.20) 45%, transparent 72%)',
         }}
       />
 
-      {/* Cursor Watercolor Aura (Direct DOM transform - 0 React re-renders) */}
+      {/* Cursor Watercolor Aura (Opt-in only, 0 overhead when disabled) */}
       <div
         ref={cursorBlobRef}
-        className="absolute top-0 left-0 w-90 h-90 rounded-full blur-[50px] sm:blur-[65px] opacity-0 transition-opacity duration-300 pointer-events-none"
+        className="absolute top-0 left-0 w-90 h-90 rounded-full blur-[28px] opacity-0 transition-opacity duration-300 pointer-events-none"
         style={{
           transform: 'translate3d(-400px, -400px, 0)',
           willChange: 'transform',

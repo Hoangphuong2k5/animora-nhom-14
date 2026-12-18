@@ -1,7 +1,7 @@
 {
   "name": "animora-backend",
   "version": "1.0.0",
-  "description": "ANIMORA â€“ Ná»n táº£ng ChÄƒm sĂ³c, Mua sáº¯m vĂ  Nháº­n nuĂ´i ThĂº cÆ°ng (Group 14)",
+  "description": "ANIMORA — Nền tảng Phòng khám Thú y, Chăm sóc & Cửa hàng Thú cưng v2.0 (Group 14)",
   "main": "src/server.js",
   "scripts": {
     "start": "cross-env NODE_ENV=production node src/server.js",

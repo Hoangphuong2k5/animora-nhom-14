@@ -9,47 +9,49 @@ import {
   FileHeart,
   LayoutDashboard,
   Pill,
-  Scissors,
   Star,
-  Stethoscope,
-  User,
 } from "lucide-react";
 import { useExpert } from "./ExpertProvider";
 import { useExpertT } from "./expertI18n";
 import { ROUTES } from "@/constants/config.constant";
 import { PortalSidebar, PortalMenuItem } from "@/components/shared/portal";
-import {
-  MEDICINE_BOX_SYNC_EVENT,
-  readMedicineBoxRequests,
-} from "@/utils/medicineBoxSync";
+import { API_MUTATION_SYNC_EVENT } from "@/services/animora/apiClient";
+import { fetchDoctorProposalsApi } from "@/services/animora/clinicApi";
 
 export function ExpertSidebar() {
-  const { profile, isVet, store } = useExpert();
+  const { isVet, store } = useExpert();
   const { t } = useExpertT();
   const [pendingMedBoxCount, setPendingMedBoxCount] = useState(0);
 
   useEffect(() => {
-    const syncCount = () => {
-      const reqs = readMedicineBoxRequests();
-      setPendingMedBoxCount(
-        reqs.filter((r) => r.status === "pending" && r.expertId === profile.id).length
-      );
+    if (!isVet) return;
+    let active = true;
+    const syncCount = async () => {
+      try {
+        const proposals = await fetchDoctorProposalsApi();
+        if (!active) return;
+        setPendingMedBoxCount(
+          proposals.filter(
+            (p) => String(p.proposal_status || "").toUpperCase() === "PENDING"
+          ).length
+        );
+      } catch {
+        // Keep current badge count if network temporarily fails
+      }
     };
-    syncCount();
-    window.addEventListener(MEDICINE_BOX_SYNC_EVENT, syncCount);
-    window.addEventListener("storage", syncCount);
+    void syncCount();
+    const handleSync = () => {
+      void syncCount();
+    };
+    window.addEventListener(API_MUTATION_SYNC_EVENT, handleSync);
     return () => {
-      window.removeEventListener(MEDICINE_BOX_SYNC_EVENT, syncCount);
-      window.removeEventListener("storage", syncCount);
+      active = false;
+      window.removeEventListener(API_MUTATION_SYNC_EVENT, handleSync);
     };
-  }, [profile.id]);
+  }, [isVet]);
 
   const pendingAppointmentsCount = store.appointments.filter(
     (a) => a.status === "pending" || !!a.rescheduleRequest
-  ).length;
-
-  const pendingShiftsCount = store.shiftRequests.filter(
-    (r) => r.status === "pending"
   ).length;
 
   const menuItems: PortalMenuItem[] = [
@@ -72,7 +74,7 @@ export function ExpertSidebar() {
       label: t.menu.schedule,
       icon: Calendar,
       exact: false,
-      badge: pendingShiftsCount > 0 ? "Chờ" : null,
+      badge: null,
     },
     {
       href: ROUTES.EXPERT_CLIENTS,
@@ -83,7 +85,7 @@ export function ExpertSidebar() {
     },
     {
       href: ROUTES.EXPERT_HEALTH_RECORDS,
-      label: `${t.menu.healthRecords} [Bác sĩ]`,
+      label: t.menu.healthRecords,
       icon: FileHeart,
       exact: false,
       badge: null,
@@ -91,15 +93,15 @@ export function ExpertSidebar() {
     },
     {
       href: ROUTES.EXPERT_PRESCRIPTIONS,
-      label: `${t.menu.prescriptions} [Bác sĩ]`,
+      label: t.menu.prescriptions,
       icon: Pill,
       exact: false,
-      badge: <Pill className="w-3 h-3" />,
+      badge: null,
       hidden: !isVet,
     },
     {
       href: ROUTES.EXPERT_MEDICINE_BOX,
-      label: `${t.menu.medicineBox} [Bác sĩ]`,
+      label: t.menu.medicineBox,
       icon: BriefcaseMedical,
       exact: false,
       badge: pendingMedBoxCount > 0 ? String(pendingMedBoxCount) : null,
@@ -112,33 +114,11 @@ export function ExpertSidebar() {
       exact: false,
       badge: null,
     },
-    {
-      href: ROUTES.EXPERT_PROFILE,
-      label: t.menu.profile,
-      icon: User,
-      exact: false,
-      badge: null,
-    },
   ];
 
   return (
     <PortalSidebar
       brandHref={ROUTES.EXPERT}
-      subtitle={
-        <div className="flex items-center gap-1 text-[10px] text-zinc-400 font-medium mt-0.5">
-          {isVet ? (
-            <>
-              <Stethoscope className="w-3 h-3 text-[#FF7F6B]" />
-              <span>{t.vetRoleLabel}</span>
-            </>
-          ) : (
-            <>
-              <Scissors className="w-3 h-3 text-[#FF7F6B]" />
-              <span>{t.groomerRoleLabel}</span>
-            </>
-          )}
-        </div>
-      }
       menuItems={menuItems}
     />
   );

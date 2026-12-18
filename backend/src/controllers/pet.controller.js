@@ -8,6 +8,7 @@ class PetController {
     this.petService = petService;
 
     this.listSpecies = asyncHandler(this.listSpecies.bind(this));
+    this.uploadAvatar = asyncHandler(this.uploadAvatar.bind(this));
     this.listMyPets = asyncHandler(this.listMyPets.bind(this));
     this.getPetById = asyncHandler(this.getPetById.bind(this));
     this.createPet = asyncHandler(this.createPet.bind(this));
@@ -24,6 +25,15 @@ class PetController {
   async listSpecies(req, res) {
     const result = await this.petService.listSpecies();
     return successResponse(res, result, 'Lấy danh sách loài và giống thú cưng thành công');
+  }
+
+  /**
+   * 📌 POST /api/v1/pets/upload-avatar
+   * Tải ảnh đại diện thú cưng từ máy khách lên máy chủ
+   */
+  async uploadAvatar(req, res) {
+    const result = await this.petService.uploadPetAvatar(req.user, req.body);
+    return successResponse(res, result, 'Tải ảnh thú cưng thành công', 201);
   }
 
   /**

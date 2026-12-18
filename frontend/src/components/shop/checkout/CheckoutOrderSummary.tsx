@@ -1,12 +1,12 @@
 import React from 'react';
-import { ArrowLeft, Minus, Plus, ShieldCheck, Store, Tag, Truck, Zap } from 'lucide-react';
+import { ArrowLeft, Loader2, Minus, Plus, ShieldCheck, Store, Tag, Truck, Zap } from 'lucide-react';
 import { CartItem, Language, Product, UserAccount } from '@/types';
 import {
   calculateCartSummary,
   formatVnd,
   getCartItemKey,
   resolveProductSpecDetails,
-} from '@/utils/cartLogic';
+} from '@/policies/cartLogic';
 import { STANDARD_SHIPPING_FEE } from '@/constants/cart.constant';
 import { handleSpaLinkClick } from '@/utils/spaNavigation';
 import { ShopVoucherPicker } from '../shared/ShopVoucherPicker';
@@ -18,9 +18,11 @@ interface CheckoutOrderSummaryProps {
   cart: CartItem[];
   isBuyNowMode?: boolean;
   fulfillmentMethod?: OrderFulfillmentMethod;
+  paymentMethod?: 'cod' | 'bank';
   products: Product[];
   currentUser?: UserAccount | null;
   summary: ReturnType<typeof calculateCartSummary>;
+  isSubmitting?: boolean;
   errorTextColor?: string;
   onUpdateItemQuantity?: (itemKey: string, delta: number) => void;
   onApplyCoupon?: (code: string) => void;
@@ -33,9 +35,11 @@ export const CheckoutOrderSummary = ({
   cart,
   isBuyNowMode = false,
   fulfillmentMethod = 'delivery',
+  paymentMethod = 'cod',
   products,
   currentUser = null,
   summary,
+  isSubmitting = false,
   errorTextColor = '#B42318',
   onUpdateItemQuantity,
   onApplyCoupon,
@@ -115,7 +119,7 @@ export const CheckoutOrderSummary = ({
               <>
                 <Store className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--primary)' }} />
                 <span>
-                  {lang === 'vi' ? 'Nhận tại quầy Animora · 0₫ ship' : 'Clinic counter pickup · Free'}
+                  {lang === 'vi' ? 'Nhận tại quầy Animora · 0đ ship' : 'Clinic counter pickup · Free'}
                 </span>
               </>
             ) : (
@@ -350,13 +354,30 @@ export const CheckoutOrderSummary = ({
         <button
           type="submit"
           data-testid="checkout-submit-order-btn"
-          className="btn-primary w-full h-[52px] rounded-full text-base font-extrabold flex items-center justify-center gap-2 shadow-lg focus-visible:outline-2 focus-visible:outline-[#FF7F6B] cursor-pointer"
+          disabled={isSubmitting}
+          className="btn-primary w-full h-[52px] rounded-full text-base font-extrabold flex items-center justify-center gap-2 shadow-lg disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-[#FF7F6B] cursor-pointer"
         >
-          <ShieldCheck className="w-5 h-5" />
+          {isSubmitting ? (
+            <Loader2 className="w-5 h-5 animate-spin" />
+          ) : (
+            <ShieldCheck className="w-5 h-5" />
+          )}
           <span className="tabular-nums">
-            {lang === 'vi'
-              ? `Đặt hàng ngay · ${formatVnd(summary.total)}`
-              : `Place order · ${formatVnd(summary.total)}`}
+            {isSubmitting
+              ? paymentMethod === 'bank'
+                ? lang === 'vi'
+                  ? 'Đang chuyển sang trang PayOS...'
+                  : 'Redirecting to PayOS...'
+                : lang === 'vi'
+                  ? 'Đang xử lý đơn hàng...'
+                  : 'Placing order...'
+              : paymentMethod === 'bank'
+                ? lang === 'vi'
+                  ? `Thanh toán qua PayOS · ${formatVnd(summary.total)}`
+                  : `Pay via PayOS · ${formatVnd(summary.total)}`
+                : lang === 'vi'
+                  ? `Đặt hàng ngay · ${formatVnd(summary.total)}`
+                  : `Place order · ${formatVnd(summary.total)}`}
           </span>
         </button>
 

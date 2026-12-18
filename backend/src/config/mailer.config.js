@@ -13,17 +13,18 @@ try {
       pass: env.SMTP_PASS,
     },
   });
-} catch {
-  transporterInstance = {
-    sendMail: async ({ from, to, subject, html }) => {
-      // Mock transporter khi chạy môi trường dev/test
-      return {
-        messageId: `<mock_${Date.now()}@animora.vn>`,
+} catch (err) {
+  if (env.NODE_ENV === 'test') {
+    transporterInstance = {
+      sendMail: async ({ to, subject }) => ({
+        messageId: `<test_${Date.now()}@animora.vn>`,
         to,
         subject,
-      };
-    },
-  };
+      }),
+    };
+  } else {
+    throw new Error(`Không thể khởi tạo SMTP mailer: ${err?.message || 'nodemailer unavailable'}`);
+  }
 }
 
 export const transporter = transporterInstance;

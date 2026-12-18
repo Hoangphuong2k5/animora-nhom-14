@@ -1,10 +1,14 @@
 import React, { useState } from 'react';
 import {
+  CalendarClock,
   Check,
   CheckCircle2,
+  ChevronRight,
   Clock,
   Copy,
   CreditCard,
+  ExternalLink,
+  Loader2,
   MapPin,
   Package,
   PackageCheck,
@@ -18,16 +22,17 @@ import {
 } from 'lucide-react';
 import type { Language, Product } from '@/types';
 import type { CustomerOrder, ReturnRefundRequest } from '@/types/order.type';
-import { getOrderStatusLabel } from '@/utils/orderSync';
-import { formatVnd } from '@/utils/cartLogic';
-import { evaluateOrderReturnEligibility } from '@/utils/orderReturnPolicy';
+import { getOrderStatusLabel } from '@/sync/orderSync';
+import { formatVnd } from '@/policies/cartLogic';
+import { resolveOrderDeliveryEstimate } from '@/policies/orderDeliveryEstimate';
+import { evaluateOrderReturnEligibility } from '@/policies/orderReturnPolicy';
 import {
   getOrderItemReviewKey,
   isOrderEligibleForReview,
   resolveOrderItemProduct,
   type CustomerProductReview,
   type OrderReviewableItemTarget,
-} from '@/utils/productReviewSync';
+} from '@/sync/productReviewSync';
 
 interface OrderCardProps {
   order: CustomerOrder;
@@ -39,56 +44,34 @@ interface OrderCardProps {
   onOpenReturnPage: (order: CustomerOrder) => void;
   onConfirmReceived: (order: CustomerOrder) => void;
   onOpenReviewDialog: (target: OrderReviewableItemTarget) => void;
+  onPayOrderViaPayos?: (order: CustomerOrder) => void;
+  isPayingOrder?: boolean;
   onReorderOrder?: (order: CustomerOrder) => void;
   onNavigateUrl?: (path: string) => void;
+  onOpenDetail?: (order: CustomerOrder) => void;
 }
 
 const DELIVERY_STEPS = [
   { id: 'pending', vi: 'Chờ xác nhận', en: 'Pending', Icon: Clock },
   { id: 'packing', vi: 'Đóng gói', en: 'Packing', Icon: Package },
   { id: 'shipping', vi: 'Đang giao', en: 'Shipping', Icon: Truck },
-  { id: 'delivered', vi: 'Đã giao', en: 'Delivered', Icon: CheckCircle2 },
   { id: 'received', vi: 'Đã nhận', en: 'Received', Icon: PackageCheck },
 ] as const;
 
-function getStatusPillStyle(status: CustomerOrder['status']): {
-  bg: string;
-  border: string;
-  color: string;
-} {
+function getStatusPillClass(status: CustomerOrder['status']): string | null {
   switch (status) {
     case 'delivered':
     case 'received':
-      return {
-        bg: 'rgba(16, 185, 129, 0.12)',
-        border: 'rgba(16, 185, 129, 0.32)',
-        color: '#047857',
-      };
+      return 'bg-emerald-500/12 border-emerald-500/35 text-emerald-700 dark:text-emerald-300';
     case 'shipping':
     case 'packing':
-      return {
-        bg: 'rgba(14, 165, 233, 0.12)',
-        border: 'rgba(14, 165, 233, 0.32)',
-        color: '#0369A1',
-      };
+      return 'bg-sky-500/12 border-sky-500/35 text-sky-700 dark:text-sky-300';
     case 'cancelled':
-      return {
-        bg: 'rgba(244, 63, 94, 0.1)',
-        border: 'rgba(244, 63, 94, 0.28)',
-        color: '#BE123C',
-      };
+      return 'bg-rose-500/12 border-rose-500/35 text-rose-700 dark:text-rose-300';
     case 'returned':
-      return {
-        bg: 'rgba(245, 158, 11, 0.14)',
-        border: 'rgba(245, 158, 11, 0.32)',
-        color: '#B45309',
-      };
+      return 'bg-amber-500/14 border-amber-500/35 text-amber-800 dark:text-amber-300';
     default:
-      return {
-        bg: 'var(--surface)',
-        border: 'var(--border)',
-        color: 'var(--primary)',
-      };
+      return null;
   }
 }
 
@@ -102,8 +85,11 @@ export const OrderCard = ({
   onOpenReturnPage,
   onConfirmReceived,
   onOpenReviewDialog,
+  onPayOrderViaPayos,
+  isPayingOrder = false,
   onReorderOrder,
   onNavigateUrl,
+  onOpenDetail,
 }: OrderCardProps) => {
   const isVi = lang === 'vi';
   const [copied, setCopied] = useState(false);
@@ -111,7 +97,17 @@ export const OrderCard = ({
   const reviewEligible = isOrderEligibleForReview(order);
   const returnElig = evaluateOrderReturnEligibility(order);
   const canCancelDirectly = order.status === 'pending' || order.status === 'packing';
-  const statusPill = getStatusPillStyle(order.status);
+  const normalizedPaymentStatus = String(order.paymentStatus || '').toUpperCase();
+  const isBankingPaid = order.paymentMethod === 'Banking' && normalizedPaymentStatus === 'PAID';
+  const needsPayosPayment =
+    order.paymentMethod === 'Banking' &&
+    normalizedPaymentStatus !== 'PAID' &&
+    order.status !== 'cancelled' &&
+    order.status !== 'returned' &&
+    order.status !== 'delivered' &&
+    order.status !== 'received';
+  const statusPillClass = getStatusPillClass(order.status);
+  const deliveryEstimate = resolveOrderDeliveryEstimate(order, lang);
 
   const itemTargets: OrderReviewableItemTarget[] = order.items.map((item) => {
     const resolvedProduct = resolveOrderItemProduct(item, products);
@@ -164,12 +160,23 @@ export const OrderCard = ({
     }
   };
 
-  const currentStepIdx = DELIVERY_STEPS.findIndex((s) => s.id === order.status);
+  const normalizedStepStatus = order.status === 'delivered' ? 'received' : order.status;
+  const currentStepIdx = DELIVERY_STEPS.findIndex((s) => s.id === normalizedStepStatus);
+
+  const handleCardClick = (e: React.MouseEvent<HTMLElement>) => {
+    if (!onOpenDetail) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button, a, input, select, textarea')) return;
+    onOpenDetail(order);
+  };
 
   return (
     <article
       data-testid={`customer-order-card-${order.orderCode}`}
-      className="rounded-[24px] border overflow-hidden transition-shadow"
+      onClick={handleCardClick}
+      className={`rounded-[24px] border overflow-hidden transition-all ${
+        onOpenDetail ? 'cursor-pointer hover:border-[var(--primary)]/50' : ''
+      }`}
       style={{
         backgroundColor: 'var(--surface)',
         borderColor: 'var(--border)',
@@ -222,28 +229,65 @@ export const OrderCard = ({
             }}
           >
             <CreditCard className="w-3 h-3" style={{ color: 'var(--primary)' }} />
-            <span>{order.paymentMethod === 'Banking' ? 'VietQR / Banking' : 'COD'}</span>
+            <span>{order.paymentMethod === 'Banking' ? 'PayOS / VietQR' : 'COD'}</span>
           </span>
+          {needsPayosPayment && (
+            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold border bg-amber-500/14 border-amber-500/35 text-amber-800 dark:text-amber-300">
+              <Clock className="w-3 h-3" />
+              <span>{isVi ? 'Chờ thanh toán PayOS' : 'Awaiting PayOS'}</span>
+            </span>
+          )}
+          {isBankingPaid && (
+            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold border bg-emerald-500/12 border-emerald-500/35 text-emerald-700 dark:text-emerald-300">
+              <CheckCircle2 className="w-3 h-3" />
+              <span>{isVi ? 'Đã thanh toán' : 'Paid'}</span>
+            </span>
+          )}
         </div>
 
-        <span
-          data-testid={`order-status-badge-${order.orderCode}`}
-          className="px-3 py-1 rounded-full text-xs font-extrabold inline-flex items-center gap-1.5 border shrink-0"
-          style={{
-            backgroundColor: statusPill.bg,
-            borderColor: statusPill.border,
-            color: statusPill.color,
-          }}
-        >
-          {renderStatusIcon(order.status)}
-          <span>{getOrderStatusLabel(order.status, lang)}</span>
-        </span>
+        <div className="flex items-center gap-2 shrink-0">
+          <span
+            data-testid={`order-status-badge-${order.orderCode}`}
+            className={`px-3 py-1 rounded-full text-xs font-extrabold inline-flex items-center gap-1.5 border shrink-0 ${
+              statusPillClass ?? ''
+            }`}
+            style={
+              statusPillClass
+                ? undefined
+                : {
+                    backgroundColor: 'var(--surface)',
+                    borderColor: 'var(--border)',
+                    color: 'var(--primary)',
+                  }
+            }
+          >
+            {renderStatusIcon(order.status)}
+            <span>{getOrderStatusLabel(order.status, lang)}</span>
+          </span>
+
+          {onOpenDetail && (
+            <button
+              type="button"
+              data-testid={`order-detail-btn-${order.orderCode}`}
+              onClick={() => onOpenDetail(order)}
+              className="px-3 py-1 rounded-full text-xs font-bold border inline-flex items-center gap-1 cursor-pointer transition-colors hover:bg-[var(--bg)]"
+              style={{
+                backgroundColor: 'var(--surface)',
+                borderColor: 'var(--border)',
+                color: 'var(--primary)',
+              }}
+            >
+              <span>{isVi ? 'Chi tiết' : 'Details'}</span>
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Body */}
       <div className="p-5 sm:p-6 space-y-5">
         {/* Product Items List with Thumbnails & Per-Item Review */}
-        <div className="divide-y" style={{ borderColor: 'var(--border)' }}>
+        <div className="divide-y divide-[var(--border)]">
           {itemTargets.map((target, idx) => {
             const existingReview = reviewsByKey.get(target.reviewKey);
             const productUrl = target.productSlug
@@ -264,7 +308,7 @@ export const OrderCard = ({
                       productUrl && onNavigateUrl ? 'cursor-pointer hover:opacity-90' : 'cursor-default'
                     }`}
                     style={{
-                      backgroundColor: '#FFFFFF',
+                      backgroundColor: 'var(--surface-2)',
                       borderColor: 'var(--border)',
                     }}
                   >
@@ -320,27 +364,27 @@ export const OrderCard = ({
                       </span>
                     </div>
 
-                    {/* Read-only submitted review summary */}
+                    {/* Read-only submitted review summary (stars only) */}
                     {reviewEligible && existingReview && (
                       <div
                         data-testid={`item-reviewed-badge-${order.orderCode}-${idx}`}
-                        className="mt-1.5 inline-flex flex-wrap items-center gap-1.5 px-2.5 py-1 rounded-xl border text-[11.5px]"
+                        aria-label={`${existingReview.stars}/5`}
+                        className="mt-1.5 inline-flex items-center gap-0.5 px-2.5 py-1 rounded-full border"
                         style={{
                           backgroundColor: 'rgba(232, 163, 61, 0.08)',
                           borderColor: 'rgba(232, 163, 61, 0.35)',
-                          color: 'var(--text)',
                         }}
                       >
-                        <span className="inline-flex items-center gap-0.5 font-extrabold" style={{ color: '#C6821E' }}>
-                          <Star className="w-3 h-3 fill-[#E8A33D] text-[#E8A33D]" />
-                          <span>{existingReview.stars}.0</span>
-                        </span>
-                        <span className="font-bold" style={{ color: 'var(--primary)' }}>
-                          {isVi ? 'Đã đánh giá' : 'Reviewed'}
-                        </span>
-                        <span className="line-clamp-1 max-w-[260px]" style={{ color: 'var(--text-muted)' }}>
-                          · “{isVi ? existingReview.textVi : existingReview.textEn}”
-                        </span>
+                        {[1, 2, 3, 4, 5].map((starIdx) => (
+                          <Star
+                            key={starIdx}
+                            className={`w-3.5 h-3.5 ${
+                              starIdx <= existingReview.stars
+                                ? 'fill-[#E8A33D] text-[#E8A33D]'
+                                : 'text-amber-300/60'
+                            }`}
+                          />
+                        ))}
                       </div>
                     )}
                   </div>
@@ -359,11 +403,10 @@ export const OrderCard = ({
                       type="button"
                       data-testid={`rate-item-btn-${order.orderCode}-${idx}`}
                       onClick={() => onOpenReviewDialog(target)}
-                      className="px-3 py-1.5 rounded-full text-xs font-extrabold border inline-flex items-center gap-1 cursor-pointer transition-colors hover:opacity-90"
+                      className="px-3 py-1.5 rounded-full text-xs font-extrabold border inline-flex items-center gap-1 cursor-pointer transition-colors hover:opacity-90 text-amber-800 dark:text-amber-300"
                       style={{
-                        backgroundColor: 'rgba(232, 163, 61, 0.12)',
+                        backgroundColor: 'rgba(232, 163, 61, 0.14)',
                         borderColor: 'rgba(232, 163, 61, 0.45)',
-                        color: '#9A6310',
                       }}
                     >
                       <Star className="w-3.5 h-3.5 fill-[#E8A33D] text-[#E8A33D]" />
@@ -376,7 +419,7 @@ export const OrderCard = ({
           })}
         </div>
 
-        {/* Sleek 5-step Delivery Progress Timeline */}
+        {/* Sleek 4-step Delivery Progress Timeline */}
         {order.status !== 'returned' && order.status !== 'cancelled' && (
           <div
             className="rounded-2xl border px-4 py-3.5"
@@ -385,7 +428,7 @@ export const OrderCard = ({
               borderColor: 'var(--border)',
             }}
           >
-            <div className="grid grid-cols-5 gap-1 relative">
+            <div className="grid grid-cols-4 gap-1 relative">
               {DELIVERY_STEPS.map((st, idx) => {
                 const Icon = st.Icon;
                 const isCurrent = idx === currentStepIdx;
@@ -451,6 +494,20 @@ export const OrderCard = ({
                 <strong style={{ color: 'var(--text)' }}>{order.shippingAddress}</strong>
               </span>
             </div>
+            {deliveryEstimate && (
+              <div
+                data-testid={`order-delivery-estimate-${order.orderCode}`}
+                className="flex items-center gap-1.5 font-semibold"
+                style={{
+                  color: deliveryEstimate.isEstimated
+                    ? 'var(--primary)'
+                    : 'var(--text-muted)',
+                }}
+              >
+                <CalendarClock className="w-3.5 h-3.5 shrink-0" />
+                <span>{deliveryEstimate.headline}</span>
+              </div>
+            )}
             {order.couponCode && (
               <div className="inline-flex items-center gap-1 font-semibold" style={{ color: 'var(--primary)' }}>
                 <Tag className="w-3 h-3 shrink-0" />
@@ -503,10 +560,10 @@ export const OrderCard = ({
               <span
                 className={`px-2.5 py-1 rounded-full font-bold inline-flex items-center gap-1 ${
                   linkedReturn.status === 'approved'
-                    ? 'bg-emerald-100 text-emerald-700'
+                    ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
                     : linkedReturn.status === 'rejected'
-                      ? 'bg-rose-100 text-rose-700'
-                      : 'bg-amber-100 text-amber-800'
+                      ? 'bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300'
+                      : 'bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300'
                 }`}
               >
                 {linkedReturn.status === 'approved' && <CheckCircle2 className="w-3 h-3" />}
@@ -620,14 +677,39 @@ export const OrderCard = ({
                     : 'You can cancel this order for free before it ships.'
                   : order.status === 'shipping'
                     ? isVi
-                      ? 'Đơn đang trên đường giao nên không thể hủy trực tiếp.'
-                      : 'Order is in transit and can no longer be cancelled directly.'
+                      ? 'Đơn đang trên đường giao — bấm "Đã nhận" khi bạn nhận được hàng.'
+                      : 'Order is on the way — click "Received" once delivered.'
                     : isVi
                       ? returnElig.reasonVi
                       : returnElig.reasonEn}
               </span>
 
               <div className="flex flex-wrap items-center gap-2 ml-auto">
+                {needsPayosPayment && onPayOrderViaPayos && (
+                  <button
+                    type="button"
+                    disabled={isPayingOrder}
+                    data-testid={`pay-order-payos-btn-${order.orderCode}`}
+                    onClick={() => onPayOrderViaPayos(order)}
+                    className="btn-primary px-4 py-2 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                  >
+                    {isPayingOrder ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    )}
+                    <span>
+                      {isPayingOrder
+                        ? isVi
+                          ? 'Đang mở PayOS...'
+                          : 'Opening PayOS...'
+                        : isVi
+                          ? 'Thanh toán ngay qua PayOS'
+                          : 'Pay now via PayOS'}
+                    </span>
+                  </button>
+                )}
+
                 {canCancelDirectly && (
                   <button
                     type="button"
@@ -662,11 +744,10 @@ export const OrderCard = ({
                     type="button"
                     data-testid={`review-order-cta-${order.orderCode}`}
                     onClick={() => onOpenReviewDialog(unreviewedTargets[0])}
-                    className="px-4 py-2 rounded-full text-xs font-extrabold border inline-flex items-center gap-1.5 cursor-pointer transition-colors hover:opacity-90"
+                    className="px-4 py-2 rounded-full text-xs font-extrabold border inline-flex items-center gap-1.5 cursor-pointer transition-colors hover:opacity-90 text-amber-800 dark:text-amber-300"
                     style={{
                       backgroundColor: 'rgba(232, 163, 61, 0.14)',
                       borderColor: 'rgba(232, 163, 61, 0.48)',
-                      color: '#9A6310',
                     }}
                   >
                     <Star className="w-3.5 h-3.5 fill-[#E8A33D] text-[#E8A33D]" />
@@ -678,7 +759,7 @@ export const OrderCard = ({
                   </button>
                 )}
 
-                {order.status === 'delivered' && (
+                {(order.status === 'shipping' || order.status === 'delivered') && (
                   <button
                     type="button"
                     data-testid={`confirm-received-btn-${order.orderCode}`}

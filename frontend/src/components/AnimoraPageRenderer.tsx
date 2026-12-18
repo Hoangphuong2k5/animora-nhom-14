@@ -1,26 +1,72 @@
 'use client';
 
 import React from 'react';
+import dynamic from 'next/dynamic';
 import { Hero } from '@/components/pet/Hero';
 import { QuickBooking } from '@/components/booking/QuickBooking';
 import { GuestClinicInfoStrip } from '@/components/guest/GuestClinicInfoStrip';
-import { GuestHealthPassportPromo } from '@/components/guest/GuestHealthPassportPromo';
 import { AboutUs } from '@/components/pet/AboutUs';
 import { Services } from '@/components/booking/Services';
 import { Shop } from '@/components/shop/Shop';
-import { PetProfiles } from '@/components/pet/PetProfiles';
 import { Testimonials } from '@/components/pet/Testimonials';
-import { AboutPage } from '@/components/pet/AboutPage';
-import { ServicesPage } from '@/components/booking/ServicesPage';
-import { ShopPage } from '@/components/shop/ShopPage';
-import { PetProfilesPage } from '@/components/pet/PetProfilesPage';
-import { AuthPage } from '@/components/auth/AuthPage';
-import { MyAccountPage } from '@/components/auth/MyAccountPage';
-import { ServiceBookingPage } from '@/components/booking/ServiceBookingPage';
-import { MyBookingsPage } from '@/components/booking/MyBookingsPage';
-import { CartPage } from '@/components/shop/CartPage';
-import { CheckoutPage } from '@/components/shop/CheckoutPage';
-import { MyOrdersPage } from '@/components/shop/MyOrdersPage';
+
+const PageChunkFallback = () => (
+  <div className="min-h-[60vh] flex items-center justify-center">
+    <div
+      className="w-8 h-8 rounded-full border-2 border-t-transparent animate-spin"
+      style={{ borderColor: 'var(--primary)', borderTopColor: 'transparent' }}
+      aria-label="Loading page"
+    />
+  </div>
+);
+
+const AboutPage = dynamic(
+  () => import('@/components/pet/AboutPage').then((m) => m.AboutPage),
+  { loading: () => <PageChunkFallback /> }
+);
+const ServicesPage = dynamic(
+  () => import('@/components/booking/ServicesPage').then((m) => m.ServicesPage),
+  { loading: () => <PageChunkFallback /> }
+);
+const ShopPage = dynamic(
+  () => import('@/components/shop/ShopPage').then((m) => m.ShopPage),
+  { loading: () => <PageChunkFallback /> }
+);
+const PetProfilesPage = dynamic(
+  () => import('@/components/pet/PetProfilesPage').then((m) => m.PetProfilesPage),
+  { loading: () => <PageChunkFallback /> }
+);
+const AuthPage = dynamic(
+  () => import('@/components/auth/AuthPage').then((m) => m.AuthPage),
+  { loading: () => <PageChunkFallback /> }
+);
+const MyAccountPage = dynamic(
+  () => import('@/components/auth/MyAccountPage').then((m) => m.MyAccountPage),
+  { loading: () => <PageChunkFallback /> }
+);
+const ServiceBookingPage = dynamic(
+  () =>
+    import('@/components/booking/ServiceBookingPage').then(
+      (m) => m.ServiceBookingPage
+    ),
+  { loading: () => <PageChunkFallback /> }
+);
+const MyBookingsPage = dynamic(
+  () => import('@/components/booking/MyBookingsPage').then((m) => m.MyBookingsPage),
+  { loading: () => <PageChunkFallback /> }
+);
+const CartPage = dynamic(
+  () => import('@/components/shop/CartPage').then((m) => m.CartPage),
+  { loading: () => <PageChunkFallback /> }
+);
+const CheckoutPage = dynamic(
+  () => import('@/components/shop/CheckoutPage').then((m) => m.CheckoutPage),
+  { loading: () => <PageChunkFallback /> }
+);
+const MyOrdersPage = dynamic(
+  () => import('@/components/shop/MyOrdersPage').then((m) => m.MyOrdersPage),
+  { loading: () => <PageChunkFallback /> }
+);
 import type { Prescription } from '@/types/expert.type';
 import {
   Booking,
@@ -55,7 +101,7 @@ export interface AnimoraPageRendererProps {
   bookingTrigger: number;
   onNavigate: (page: PageId) => void;
   onNavigateCustomUrl: (path: string) => void;
-  onOpenBookingPage: (serviceSlugOrName?: string) => void;
+  onOpenBookingPage: (serviceSlugOrName?: string, doctorId?: string) => void;
   onOpenAuthForProtectedPage?: (
     page: PageId,
     authMode?: 'login' | 'register',
@@ -68,6 +114,9 @@ export interface AnimoraPageRendererProps {
   pets: Pet[];
   vaccinations: Vaccination[];
   products: Product[];
+  productsLoading?: boolean;
+  productsError?: string | null;
+  onRetryProducts?: () => void;
   bookings: Booking[];
   onAddBooking: (booking: Booking) => void;
   onUpdateBooking: (booking: Booking) => void;
@@ -109,18 +158,22 @@ export interface AnimoraPageRendererProps {
   onRemoveSavedItem: (itemKey: string) => void;
   onAcceptCartPriceChange: (itemKey: string) => void;
   onRefillPrescription?: (prescription: Prescription) => void;
+  onReorderToCheckout?: (
+    items: Array<{ product: Product; quantity: number; selectedSpec?: string }>
+  ) => void;
   onCompleteOrder: (
     orderDetails?: {
       orderCode?: string;
       recipientName?: string;
       phone?: string;
       address?: string;
+      fulfillmentMethod?: 'delivery' | 'pickup';
       paymentMethod?: 'cod' | 'bank';
       note?: string;
       total?: number;
     },
     mode?: 'cart' | 'buy-now'
-  ) => void;
+  ) => Promise<{ ok: boolean; shopOrderId?: number; orderCode?: string; checkoutUrl?: string; redirecting?: boolean; error?: string } | void> | void;
 
   // Auth
   currentUser: UserAccount | null;
@@ -134,10 +187,7 @@ export interface AnimoraPageRendererProps {
 }
 
 const PROTECTED_GUEST_PAGES: ReadonlySet<PageId> = new Set<PageId>([
-  'booking',
-  'my-bookings',
   'my-orders',
-  'cart',
   'checkout',
   'pet-profiles',
   'account',
@@ -167,6 +217,9 @@ export const AnimoraPageRenderer = ({
   pets,
   vaccinations,
   products,
+  productsLoading = false,
+  productsError = null,
+  onRetryProducts,
   bookings,
   onAddBooking,
   onUpdateBooking,
@@ -206,6 +259,7 @@ export const AnimoraPageRenderer = ({
   onRemoveSavedItem,
   onAcceptCartPriceChange,
   onRefillPrescription,
+  onReorderToCheckout,
   onCompleteOrder,
   currentUser,
   registeredUsers,
@@ -293,53 +347,13 @@ export const AnimoraPageRenderer = ({
           <Shop
             lang={lang}
             products={products}
+            isLoading={productsLoading}
+            error={productsError}
+            onRetry={onRetryProducts}
             onAddToCart={onAddToCart}
             onBuyNow={onBuyNow}
             onOpenDetail={() => onNavigate('shop')}
           />
-          {currentUser ? (
-            <PetProfiles
-              lang={lang}
-              currentUser={currentUser}
-              pets={pets}
-              bookings={bookings}
-              onUpdateBooking={onUpdateBooking}
-              vaccinations={vaccinations}
-              onUpdatePet={onUpdatePet}
-              onAddPet={onAddPet}
-              onDeletePet={onDeletePet}
-              onOpenDetail={() => onNavigate('pet-profiles')}
-              onBookService={onSelectService}
-              onAddBooking={onAddBooking}
-              onShowToast={addToast}
-              onLogin={() => {
-                setReturnPageAfterAuth('home');
-                onNavigate('login');
-              }}
-            />
-          ) : (
-            <GuestHealthPassportPromo
-              lang={lang}
-              onOpenRegister={() =>
-                onOpenAuthForProtectedPage
-                  ? onOpenAuthForProtectedPage(
-                      'pet-profiles',
-                      'register',
-                      '/ho-so-thu-cung'
-                    )
-                  : onNavigate('register')
-              }
-              onOpenLoginForPets={() =>
-                onOpenAuthForProtectedPage
-                  ? onOpenAuthForProtectedPage(
-                      'pet-profiles',
-                      'login',
-                      '/ho-so-thu-cung'
-                    )
-                  : onNavigate('pet-profiles')
-              }
-            />
-          )}
           <Testimonials lang={lang} />
         </>
       );
@@ -366,7 +380,9 @@ export const AnimoraPageRenderer = ({
           onUpdateBooking={onUpdateBooking}
           onShowToast={addToast}
           onNavigate={onNavigate}
-          onBookService={(serviceSlug) => onOpenBookingPage(serviceSlug)}
+          onBookService={(serviceSlug, doctorId) =>
+            onOpenBookingPage(serviceSlug, doctorId)
+          }
           initialSelectedService={preFilledService}
         />
       );
@@ -385,6 +401,17 @@ export const AnimoraPageRenderer = ({
           onAddPet={onAddPet}
           onNavigate={onNavigate}
           onNavigateBookingUrl={onNavigateCustomUrl}
+          onShowToast={addToast}
+          onRequireLoginForConfirm={(targetUrl, serviceSlug, serviceName, serviceNameEn) => {
+            if (onOpenAuthForProtectedPage) {
+              onOpenAuthForProtectedPage('booking', 'login', targetUrl);
+            } else {
+              onNavigateCustomUrl(`/login?continue=${encodeURIComponent(targetUrl)}`);
+            }
+            void serviceSlug;
+            void serviceName;
+            void serviceNameEn;
+          }}
         />
       );
 
@@ -412,7 +439,11 @@ export const AnimoraPageRenderer = ({
         <MyOrdersPage
           lang={lang}
           currentUser={currentUser}
+          products={products}
+          pets={pets}
+          onReorderToCheckout={onReorderToCheckout}
           onNavigate={onNavigate}
+          onNavigateUrl={onNavigateCustomUrl}
           onShowToast={addToast}
         />
       );
@@ -423,6 +454,9 @@ export const AnimoraPageRenderer = ({
           lang={lang}
           currentUser={currentUser}
           products={products}
+          isLoading={productsLoading}
+          error={productsError}
+          onRetry={onRetryProducts}
           pets={pets}
           onAddToCart={onAddToCart}
           onBuyNow={onBuyNow}

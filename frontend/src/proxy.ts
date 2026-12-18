@@ -1,14 +1,17 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { COOKIE_KEYS, ROUTES } from "@/constants/config.constant";
 import { DEFAULT_REDIRECT_BY_ROLE, ROLES } from "@/constants/roles.constant";
-import { getCurrentUser, requestRefreshToken } from "@/services/auth.service";
+import {
+  getCurrentUserWithStatus,
+  requestRefreshTokenWithStatus,
+} from "@/services/auth.service";
 import {
   findExpertTypeRouteRule,
   findMatchedRouteRule,
   hasRole,
   resolveUserRole,
 } from "@/utils/rbac";
-import type { User } from "@/types/auth.type";
+import type { AuthTokens, User } from "@/types/auth.type";
 
 // Lớp 3 (Expert Type): route chỉ dành cho một số loại chuyên viên (vd: /expert/prescriptions chỉ cho bác sĩ thú y)
 function isExpertTypeDenied(pathname: string, user: User | null): boolean {
@@ -28,6 +31,53 @@ function expertTypeDeniedUrl(request: NextRequest): URL {
   return url;
 }
 
+const ACCESS_COOKIE_OPTIONS = {
+  httpOnly: true,
+  secure: process.env.NODE_ENV === "production",
+  sameSite: "lax" as const,
+  path: "/",
+  maxAge: 60 * 60 * 24, // 1 ngày (khớp JWT_ACCESS_EXPIRES_IN=1d)
+};
+
+const REFRESH_COOKIE_OPTIONS = {
+  httpOnly: true,
+  secure: process.env.NODE_ENV === "production",
+  sameSite: "lax" as const,
+  path: "/",
+  maxAge: 60 * 60 * 24 * 14, // 14 ngày (khớp auth.controller.js)
+};
+
+function attachAuthCookies(response: NextResponse, tokens: AuthTokens): void {
+  response.cookies.set(
+    COOKIE_KEYS.ACCESS_TOKEN,
+    tokens.accessToken,
+    ACCESS_COOKIE_OPTIONS
+  );
+  if (tokens.refreshToken) {
+    response.cookies.set(
+      COOKIE_KEYS.REFRESH_TOKEN,
+      tokens.refreshToken,
+      REFRESH_COOKIE_OPTIONS
+    );
+  }
+}
+
+function clearAuthCookies(response: NextResponse): void {
+  response.cookies.set(COOKIE_KEYS.ACCESS_TOKEN, "", { path: "/", maxAge: 0 });
+  response.cookies.set(COOKIE_KEYS.REFRESH_TOKEN, "", { path: "/", maxAge: 0 });
+}
+
+function isNextPrefetchRequest(request: NextRequest): boolean {
+  const purpose = (request.headers.get("purpose") || "").toLowerCase();
+  const secPurpose = (request.headers.get("sec-purpose") || "").toLowerCase();
+  return (
+    request.headers.get("next-router-prefetch") === "1" ||
+    request.headers.has("x-middleware-prefetch") ||
+    purpose === "prefetch" ||
+    secPurpose.includes("prefetch")
+  );
+}
+
 // Danh sách URL chỉ dành cho khách chưa đăng nhập
 const GUEST_ROUTES = ["/dang-nhap", "/dang-ky", "/login", "/register"];
 
@@ -36,6 +86,7 @@ export async function proxy(request: NextRequest) {
   const matchedRule = findMatchedRouteRule(pathname);
   const isProtected = Boolean(matchedRule);
   const isGuestOnly = GUEST_ROUTES.includes(pathname);
+  const isPrefetch = isNextPrefetchRequest(request);
 
   const accessToken = request.cookies.get(COOKIE_KEYS.ACCESS_TOKEN)?.value;
 
@@ -51,7 +102,7 @@ export async function proxy(request: NextRequest) {
       return NextResponse.next();
     }
 
-    const publicUser = await getCurrentUser(accessToken);
+    const { user: publicUser } = await getCurrentUserWithStatus(accessToken);
     if (publicUser) {
       const role = resolveUserRole(publicUser);
       const isReceptionistBookingOnCustomerUi =
@@ -70,55 +121,92 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
-  let user = await getCurrentUser(accessToken);
+  const initialLookup = accessToken
+    ? await getCurrentUserWithStatus(accessToken)
+    : { user: null, status: 401, isNetworkError: false };
+  let user = initialLookup.user;
 
   // Lớp 1 (Authentication): Chưa xác thực được user -> Thử Silent Refresh Token nếu đi vào vùng bảo vệ
   if (!user) {
     if (isProtected && matchedRule) {
-      const refreshToken = request.cookies.get(COOKIE_KEYS.REFRESH_TOKEN)?.value;
-      const newTokens = await requestRefreshToken(refreshToken);
+      // Lỗi mạng hoặc Backend 5xx tạm thời -> tuyệt đối không xóa cookie hay đăng xuất người dùng
+      if (initialLookup.isNetworkError || initialLookup.status >= 500) {
+        return NextResponse.next();
+      }
 
-      // Refresh thất bại -> Xóa sạch cookie cũ và đá về Login kèm vết đường dẫn ?continue=
+      // Tài khoản bị khóa / vô hiệu hóa (403) -> xóa cookie và chuyển về đăng nhập
+      if (initialLookup.status === 403) {
+        const loginUrl = new URL(ROUTES.LOGIN, request.nextUrl.origin);
+        loginUrl.searchParams.set("continue", `${pathname}${request.nextUrl.search}`);
+        const redirectRes = NextResponse.redirect(loginUrl);
+        clearAuthCookies(redirectRes);
+        return redirectRes;
+      }
+
+      // Không xoay vòng đốt refreshToken hay xóa cookie trong các request prefetch nền của Next.js <Link>
+      if (isPrefetch) {
+        return NextResponse.next();
+      }
+
+      const refreshToken = request.cookies.get(COOKIE_KEYS.REFRESH_TOKEN)?.value;
+      if (!refreshToken) {
+        const loginUrl = new URL(ROUTES.LOGIN, request.nextUrl.origin);
+        loginUrl.searchParams.set("continue", `${pathname}${request.nextUrl.search}`);
+        const redirectRes = NextResponse.redirect(loginUrl);
+        if (accessToken) {
+          redirectRes.cookies.set(COOKIE_KEYS.ACCESS_TOKEN, "", {
+            path: "/",
+            maxAge: 0,
+          });
+        }
+        return redirectRes;
+      }
+
+      const refreshResult = await requestRefreshTokenWithStatus(refreshToken);
+
+      // Lỗi mạng/5xx khi refresh -> giữ nguyên cookie, để client tự đồng bộ lại
+      if (refreshResult.isNetworkError || refreshResult.status >= 500) {
+        return NextResponse.next();
+      }
+
+      const newTokens = refreshResult.tokens;
+      // Refresh bị Backend từ chối (401/403) -> Xóa sạch cookie cũ và đá về Login kèm ?continue=
       if (!newTokens?.accessToken) {
         const loginUrl = new URL(ROUTES.LOGIN, request.nextUrl.origin);
         loginUrl.searchParams.set("continue", `${pathname}${request.nextUrl.search}`);
 
         const redirectRes = NextResponse.redirect(loginUrl);
-        redirectRes.cookies.delete(COOKIE_KEYS.ACCESS_TOKEN);
-        redirectRes.cookies.delete(COOKIE_KEYS.REFRESH_TOKEN);
+        clearAuthCookies(redirectRes);
         return redirectRes;
       }
 
       // Refresh thành công -> Kiểm tra tiếp quyền RBAC của user với token mới!
-      user = await getCurrentUser(newTokens.accessToken);
+      const refreshedLookup = await getCurrentUserWithStatus(newTokens.accessToken);
+      user = refreshedLookup.user;
+
+      if (refreshedLookup.isNetworkError || refreshedLookup.status >= 500) {
+        const requestHeaders = new Headers(request.headers);
+        requestHeaders.set("x-token", newTokens.accessToken);
+        const passthroughRes = NextResponse.next({
+          request: { headers: requestHeaders },
+        });
+        attachAuthCookies(passthroughRes, newTokens);
+        return passthroughRes;
+      }
+
       if (!user || !hasRole(user, matchedRule.allowedRoles)) {
+        const isUserOnlyRoute =
+          matchedRule.allowedRoles.length === 1 &&
+          matchedRule.allowedRoles[0] === ROLES.USER;
+        const role = user ? resolveUserRole(user) : null;
+        const redirectTarget =
+          user && isUserOnlyRoute && role && role !== ROLES.USER
+            ? DEFAULT_REDIRECT_BY_ROLE[role] || ROUTES.FORBIDDEN
+            : ROUTES.FORBIDDEN;
         const forbiddenRes = NextResponse.redirect(
-          new URL(ROUTES.FORBIDDEN, request.nextUrl.origin)
+          new URL(redirectTarget, request.nextUrl.origin)
         );
-        forbiddenRes.cookies.set(
-          COOKIE_KEYS.ACCESS_TOKEN,
-          newTokens.accessToken,
-          {
-            httpOnly: true,
-            secure: process.env.NODE_ENV === "production",
-            sameSite: "lax",
-            path: "/",
-            maxAge: 60 * 60,
-          }
-        );
-        if (newTokens.refreshToken) {
-          forbiddenRes.cookies.set(
-            COOKIE_KEYS.REFRESH_TOKEN,
-            newTokens.refreshToken,
-            {
-              httpOnly: true,
-              secure: process.env.NODE_ENV === "production",
-              sameSite: "lax",
-              path: "/",
-              maxAge: 60 * 60 * 24 * 7,
-            }
-          );
-        }
+        attachAuthCookies(forbiddenRes, newTokens);
         return forbiddenRes;
       }
 
@@ -134,28 +222,7 @@ export async function proxy(request: NextRequest) {
             },
           });
 
-      response.cookies.set(COOKIE_KEYS.ACCESS_TOKEN, newTokens.accessToken, {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === "production",
-        sameSite: "lax",
-        path: "/",
-        maxAge: 60 * 60,
-      });
-
-      if (newTokens.refreshToken) {
-        response.cookies.set(
-          COOKIE_KEYS.REFRESH_TOKEN,
-          newTokens.refreshToken,
-          {
-            httpOnly: true,
-            secure: process.env.NODE_ENV === "production",
-            sameSite: "lax",
-            path: "/",
-            maxAge: 60 * 60 * 24 * 7,
-          }
-        );
-      }
-
+      attachAuthCookies(response, newTokens);
       return response;
     }
 

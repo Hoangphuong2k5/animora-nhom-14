@@ -41,6 +41,15 @@ export class DoctorController {
     }
   };
 
+  completeAppointment = async (req, res, next) => {
+    try {
+      const data = await this.service.completeAppointment(req.params.id, req.user.id, req.body);
+      res.status(StatusCodes.OK).json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  };
+
   // Module 2: Medical Records (SOAP)
   getMedicalRecordByAppointment = async (req, res, next) => {
     try {
@@ -90,6 +99,15 @@ export class DoctorController {
   };
 
   // Module 3: Prescriptions & Supplies
+  getPrescriptions = async (req, res, next) => {
+    try {
+      const data = await this.service.getPrescriptions(req.user.id, req.query);
+      res.status(StatusCodes.OK).json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  };
+
   createPrescription = async (req, res, next) => {
     try {
       const data = await this.service.createPrescription(req.body, req.user.id);
@@ -108,6 +126,49 @@ export class DoctorController {
       const { id } = req.params;
       const data = await this.service.getPrescriptionById(id);
       res.status(StatusCodes.OK).json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  };
+
+  addPetWeightLog = async (req, res, next) => {
+    try {
+      const data = await this.service.addPetWeightLog(req.params.petId, req.body, req.user.id);
+      res.status(StatusCodes.CREATED).json({
+        success: true,
+        message: 'Đã ghi nhận cân nặng y tế & khóa hồ sơ y tế thú cưng',
+        data,
+      });
+    } catch (err) {
+      next(err);
+    }
+  };
+
+  confirmPetCustomerNote = async (req, res, next) => {
+    try {
+      const data = await this.service.confirmPetCustomerNote(
+        req.params.noteId,
+        req.body.targetField,
+        req.user.id
+      );
+      res.status(StatusCodes.OK).json({
+        success: true,
+        message: 'Đã xác nhận ghi chú khách hàng vào hồ sơ y tế thú cưng',
+        data,
+      });
+    } catch (err) {
+      next(err);
+    }
+  };
+
+  updatePetMedical = async (req, res, next) => {
+    try {
+      const data = await this.service.updatePetMedical(req.params.petId, req.body, req.user.id);
+      res.status(StatusCodes.OK).json({
+        success: true,
+        message: 'Cập nhật dữ liệu y tế thú cưng thành công',
+        data,
+      });
     } catch (err) {
       next(err);
     }
@@ -151,6 +212,16 @@ export class DoctorController {
     }
   };
 
+  getPetAuditLogs = async (req, res, next) => {
+    try {
+      const { petId } = req.params;
+      const data = await this.service.getPetAuditLogs(petId);
+      res.status(StatusCodes.OK).json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  };
+
   // Module 5: Warehouse Proposals & Leaves
   createWarehouseProposal = async (req, res, next) => {
     try {
@@ -168,6 +239,38 @@ export class DoctorController {
   getWarehouseProposals = async (req, res, next) => {
     try {
       const data = await this.service.getWarehouseProposals(req.user.id);
+      res.status(StatusCodes.OK).json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  };
+
+  cancelWarehouseProposal = async (req, res, next) => {
+    try {
+      const { id } = req.params;
+      const data = await this.service.cancelWarehouseProposal(Number(id), req.user.id);
+      res.status(StatusCodes.OK).json({
+        success: true,
+        message: 'Đã hủy đề xuất kho đang chờ duyệt',
+        data,
+      });
+    } catch (err) {
+      next(err);
+    }
+  };
+
+  getSharedWarehouseMedicines = async (req, res, next) => {
+    try {
+      const data = await this.service.getSharedWarehouseMedicines(req.user.id);
+      res.status(StatusCodes.OK).json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  };
+
+  getWarehouseUsageLogs = async (req, res, next) => {
+    try {
+      const data = await this.service.getWarehouseUsageLogs(req.user.id, req.query?.limit, req.query?.mine === 'true');
       res.status(StatusCodes.OK).json({ success: true, data });
     } catch (err) {
       next(err);

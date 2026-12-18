@@ -1,87 +1,165 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { toast } from "sonner";
-import { getDoctorsWithLiveRatings } from "@/data/doctorsDirectory";
 import type { ServiceEntity } from "@/data/servicesData";
-import { useSyncedActiveServices } from "@/hooks/booking/useSyncedActiveServices";
+import {
+  usePublicServicesCatalog,
+} from "@/hooks/booking/useSyncedActiveServices";
+import type { LiveServiceEntity } from "@/services/animora/serviceApi";
+import {
+  fetchPublicDoctors,
+  type LiveDoctorDirectoryItem,
+} from "@/services/animora/doctorApi";
+import { fetchBookingAvailabilityApi } from "@/services/animora/bookingApi";
+import { validateVoucherApi } from "@/services/animora/orderApi";
+import {
+  collectCashPaymentApi,
+  createCounterBookingApi,
+  createCounterPayosQrApi,
+  createWalkInCustomerApi,
+  fetchCounterAppointmentsApi,
+  fetchCounterCustomersApi,
+  lookupCustomerByPhoneApi,
+  quickCreatePetApi,
+  type CounterAppointmentRow,
+  type CounterCustomerRow,
+} from "@/services/animora/receptionistApi";
 import {
   addDaysToIso,
   calculateServiceEndTime,
-  estimateServicePrice,
   getTimeSlotsForDate,
   mapPetSpeciesToBookingPetType,
   TIME_SLOT_CONFIG,
   validateBookingDate,
 } from "@/data/serviceBookingData";
-import { validateCouponCode } from "@/utils/cartLogic";
-import { recordVoucherUsageInStorage } from "@/utils/voucherSync";
 import { getTodayLocalIso } from "@/utils/dateFormat";
-import {
-  assignAvailableStaff,
-  buildSequentialMultiServiceItems,
-} from "@/utils/bookingPolicy";
-import {
-  ADMIN_BOOKINGS_SYNC_EVENT,
-  CUSTOMER_DIRECTORY_SYNC_EVENT,
-  EXPERT_SYNC_EVENT,
-  appendCustomerAuditLog,
-  readCustomerInternalNotesByPhone,
-  readCustomerLockMetaMap,
-} from "@/utils/clinicalSync";
-import { printServiceInvoiceReceipt } from "@/components/receptionist/audit/auditHelpers";
 import type {
   CustomerInternalNote,
   CustomerLockMetadata,
-} from "@/utils/customerPolicy";
+} from "@/policies/customerPolicy";
 import type { ExtendedBooking } from "@/components/shared/operations/bookings/bookingsTypesAndData";
 import {
+  mapCounterItemsToBookingLineItems,
+  mapSqlAppointmentStatus,
+  resolveCounterServiceDisplayName,
+} from "@/data/receptionist/counterAppointmentMapper";
+import {
   type AllowedV14Species,
-  appendReceptionistAuditLog,
-  appendServiceInvoice,
-  buildCounterPosBookingAndInvoice,
   buildPosSequentialSchedulePreview,
   type CounterPosPaymentOption,
-  createWalkInPetProfile,
-  dispatchReceptionistSync,
   evaluateCustomerViolationStatus,
+  evaluatePosTimeSlotsWithStaff,
+  extractExactVietnamPhoneDigits,
   findCustomerByPhone,
-  findOrCreateWalkInCustomer,
   findPetScheduleConflict,
-  getActivePetsForBooking,
   getPetWeightBounds,
-  INITIAL_WALK_IN_CUSTOMERS,
-  INITIAL_WALK_IN_PETS,
   isValidVietnamPhone,
-  loadReceptionistBookings,
-  loadUnifiedPosDirectory,
-  loadWalkInCustomers,
-  loadWalkInPets,
   mapValidatedWeightToRangeId,
   normalizeVietnamPhone,
-  RECEPTIONIST_SYNC_EVENT,
-  saveReceptionistBookings,
-  saveWalkInCustomers,
-  saveWalkInPets,
-  syncMultiServiceBookingToAllExperts,
-  syncWalkInPetToExpertRegistry,
   validatePetWeightForSpecies,
+  validateWalkInCustomerName,
+  validateWalkInCustomerPhone,
   type WalkInCustomerRecord,
   type WalkInPetRecord,
 } from "@/data/receptionistOpsData";
-import { useReceptionistActor } from "./useReceptionistActor";
+
+function mapSpeciesToCode(sp: AllowedV14Species): "DOG" | "CAT" | "RODENT" | "RABBIT" {
+  if (sp === "Mèo") return "CAT";
+  if (sp === "Thỏ") return "RABBIT";
+  if (sp === "Chuột") return "RODENT";
+  return "DOG";
+}
+
+function mapSpeciesCodeToVi(code?: string): AllowedV14Species {
+  const c = String(code || "").toUpperCase();
+  if (c === "CAT") return "Mèo";
+  if (c === "RABBIT") return "Thỏ";
+  if (c === "RODENT") return "Chuột";
+  return "Chó";
+}
+
+function mapCounterAppointmentRow(row: CounterAppointmentRow): ExtendedBooking {
+  const start = String(row.start_time || "09:00").slice(0, 5);
+  const end = String(row.end_time || "10:00").slice(0, 5);
+  return {
+    id: String(row.appointment_id),
+    code: row.appointment_code || `DL-${row.appointment_id}`,
+    fullName: row.customer_name || "Khách hàng",
+    phone: row.customer_phone || "",
+    email: row.customer_email || "",
+    petId: String(row.pet_id),
+    petName: row.pet_name || "Thú cưng",
+    petType: mapSpeciesCodeToVi(row.species_code),
+    service: resolveCounterServiceDisplayName(row),
+    items: mapCounterItemsToBookingLineItems(row.items),
+    date: String(row.scheduled_date || "").slice(0, 10),
+    timeSlot: `${start} - ${end}`,
+    startTime: start,
+    endTime: end,
+    durationMinutes: Number(row.total_duration_minutes ?? 45),
+    status: mapSqlAppointmentStatus(row.appointment_status),
+    bookingChannel: row.booking_channel === "COUNTER" ? "counter" : "online",
+    paymentTiming:
+      String(row.payment_timing || "").toUpperCase() === "POSTPAID"
+        ? "postpaid"
+        : "prepaid",
+    paymentMethod: row.booking_channel === "COUNTER" ? "counter" : "online",
+    paymentStatus:
+      String(row.payment_status || "").toUpperCase() === "PAID" ? "paid" : "unpaid",
+    estimatedPrice: Number(row.final_total_amount ?? 0),
+    price: Number(row.final_total_amount ?? 0),
+    doctorId: row.primary_staff_user_id ? String(row.primary_staff_user_id) : undefined,
+    doctorName: row.primary_staff_name || undefined,
+    staffName: row.primary_staff_name || undefined,
+    createdAt: row.created_at || new Date().toISOString(),
+  };
+}
+
+function mapCounterCustomerRow(row: CounterCustomerRow): WalkInCustomerRecord {
+  const isWalkIn = Boolean(row.is_walk_in);
+  return {
+    id: String(row.customer_id),
+    fullName: row.full_name,
+    phone: row.phone_number || "",
+    email: row.email || undefined,
+    isWalkInGuest: isWalkIn,
+    hasWebAccount: !isWalkIn && Boolean(row.email),
+    createdAt: row.created_at || new Date().toISOString(),
+    createdBy: isWalkIn ? "Quầy Lễ tân" : "Đăng ký Web",
+  };
+}
+
+function mapCustomerPetsFromRow(row: CounterCustomerRow): WalkInPetRecord[] {
+  return (row.pets || []).map((p) => ({
+    id: String(p.pet_id),
+    customerId: String(row.customer_id),
+    ownerName: row.full_name,
+    ownerPhone: row.phone_number || "",
+    name: p.pet_name,
+    species: mapSpeciesCodeToVi(p.species_code),
+    breed: p.breed_name || p.custom_breed_name || "Chưa rõ giống",
+    gender: p.gender === "FEMALE" ? "Cái" : "Đực",
+    age: "Đang theo dõi",
+    weightKg: Number(p.weight_kg ?? 4),
+    allergies: p.allergies || "Không ghi nhận",
+    declarationSource: p.medical_locked ? "vet_locked" : "customer_declared",
+    lockedByVet: Boolean(p.medical_locked),
+    createdAt: p.created_at || new Date().toISOString(),
+    createdBy: "AnimoraDB",
+  }));
+}
 
 export function useCounterPosBooking() {
   const searchParams = useSearchParams();
-  const { actorId, actorName } = useReceptionistActor();
-  const rawServices = useSyncedActiveServices();
-  // v1.5 BR-BKG-02: Chỉ giữ 2 danh mục chuẩn (Thú y & Lâm sàng, Chăm sóc & Spa)
-  const services = useMemo(
-    () => rawServices.filter((s) => s.category === "vet" || s.category === "spa"),
-    [rawServices]
+  const { services: liveServices } = usePublicServicesCatalog();
+  const services = useMemo<ServiceEntity[]>(
+    () => liveServices.filter((s) => s.category === "vet" || s.category === "spa"),
+    [liveServices]
   );
-  const [referenceNow, setReferenceNow] = useState<Date>(() => new Date());
+
+  const [referenceNow] = useState<Date>(() => new Date());
   const todayIso = useMemo(() => getTodayLocalIso(referenceNow), [referenceNow]);
   const maxDateIso = useMemo(
     () => addDaysToIso(todayIso, TIME_SLOT_CONFIG.maxAdvanceDays),
@@ -89,14 +167,14 @@ export function useCounterPosBooking() {
   );
 
   const [bookings, setBookings] = useState<ExtendedBooking[]>([]);
-  const [customers, setCustomers] = useState<WalkInCustomerRecord[]>(
-    INITIAL_WALK_IN_CUSTOMERS
-  );
-  const [walkInPets, setWalkInPets] = useState<WalkInPetRecord[]>(
-    INITIAL_WALK_IN_PETS
-  );
+  const [allDoctors, setAllDoctors] = useState<LiveDoctorDirectoryItem[]>([]);
+  const [customers, setCustomers] = useState<WalkInCustomerRecord[]>([]);
+  const [customerPetsMap, setCustomerPetsMap] = useState<Record<string, WalkInPetRecord[]>>({});
+  const [leaveBlockedStaffIds, setLeaveBlockedStaffIds] = useState<number[]>([]);
+  const [blockedShifts, setBlockedShifts] = useState<
+    Array<{ staffId: number; startTime: string; endTime: string }>
+  >([]);
 
-  // Customer & Pet state (mặc định trống — không tự điền sẵn tên khách cũ)
   const [phoneSearch, setPhoneSearch] = useState("");
   const [newCustomerName, setNewCustomerName] = useState("");
   const [selectedCustomer, setSelectedCustomer] =
@@ -110,15 +188,6 @@ export function useCounterPosBooking() {
   const [quickPetWeight, setQuickPetWeight] = useState("5.0");
   const [quickPetAllergies, setQuickPetAllergies] = useState("");
 
-  const handleChangeQuickPetSpecies = (nextSpecies: AllowedV14Species) => {
-    setQuickPetSpecies(nextSpecies);
-    const check = validatePetWeightForSpecies(nextSpecies, quickPetWeight);
-    if (!check.valid) {
-      setQuickPetWeight(String(getPetWeightBounds(nextSpecies).defaultKg));
-    }
-  };
-
-  // Service, Schedule & Payment POS state
   const [selectedServiceIds, setSelectedServiceIds] = useState<string[]>([]);
   const [preferredStaffByServiceId, setPreferredStaffByServiceId] = useState<
     Record<string, string>
@@ -133,78 +202,185 @@ export function useCounterPosBooking() {
   const [note, setNote] = useState<string>("");
   const [voucherEntry, setVoucherEntry] = useState<{
     code: string;
-    customerPhone: string;
-  }>({ code: "", customerPhone: "" });
+    customerId: string;
+  }>({ code: "", customerId: "" });
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [lastCreatedBooking, setLastCreatedBooking] =
     useState<ExtendedBooking | null>(null);
   const [formResetKey, setFormResetKey] = useState(0);
-  const [directorySyncTick, setDirectorySyncTick] = useState(0);
 
-  useEffect(() => {
-    const syncLivePosData = () => {
-      const loadedBookings = loadReceptionistBookings();
-      setBookings(loadedBookings);
-      const unified = loadUnifiedPosDirectory(loadedBookings);
-      setCustomers(unified.customers);
-      setWalkInPets(unified.pets);
-      setDirectorySyncTick((t) => t + 1);
-    };
-
-    window.addEventListener(ADMIN_BOOKINGS_SYNC_EVENT, syncLivePosData);
-    window.addEventListener(RECEPTIONIST_SYNC_EVENT, syncLivePosData);
-    window.addEventListener(EXPERT_SYNC_EVENT, syncLivePosData);
-    window.addEventListener(CUSTOMER_DIRECTORY_SYNC_EVENT, syncLivePosData);
-    window.addEventListener("storage", syncLivePosData);
-    return () => {
-      window.removeEventListener(ADMIN_BOOKINGS_SYNC_EVENT, syncLivePosData);
-      window.removeEventListener(RECEPTIONIST_SYNC_EVENT, syncLivePosData);
-      window.removeEventListener(EXPERT_SYNC_EVENT, syncLivePosData);
-      window.removeEventListener(CUSTOMER_DIRECTORY_SYNC_EVENT, syncLivePosData);
-      window.removeEventListener("storage", syncLivePosData);
-    };
+  const hydrateCustomerPetsByPhone = useCallback(async (phone: string) => {
+    const clean = normalizeVietnamPhone(phone);
+    if (!clean) return null;
+    try {
+      const lookup = await lookupCustomerByPhoneApi(clean);
+      if (lookup.found && lookup.data) {
+        const d = lookup.data;
+        const rec: WalkInCustomerRecord = {
+          id: String(d.customerId),
+          fullName: d.fullName,
+          phone: d.phoneNumber,
+          email: d.email || undefined,
+          isWalkInGuest: Boolean(d.isWalkIn),
+          hasWebAccount: !d.isWalkIn && Boolean(d.email),
+          createdAt: new Date().toISOString(),
+          createdBy: d.isWalkIn ? "Quầy Lễ tân" : "Đăng ký Web",
+        };
+        const pets: WalkInPetRecord[] = (d.pets || []).map((p) => ({
+          id: String(p.petId),
+          customerId: String(d.customerId),
+          ownerName: d.fullName,
+          ownerPhone: d.phoneNumber,
+          name: p.petName,
+          species: mapSpeciesCodeToVi(p.speciesCode),
+          breed: p.breedName || p.customBreedName || "Chưa rõ giống",
+          gender: p.gender === "FEMALE" ? "Cái" : "Đực",
+          age: "Đang theo dõi",
+          weightKg: Number(p.weightKg ?? 4),
+          allergies: "Không ghi nhận",
+          declarationSource: p.medicalLocked ? "vet_locked" : "customer_declared",
+          lockedByVet: Boolean(p.medicalLocked),
+          createdAt: new Date().toISOString(),
+          createdBy: "AnimoraDB",
+        }));
+        setCustomerPetsMap((prev) => ({ ...prev, [String(d.customerId)]: pets }));
+        return { customer: rec, pets };
+      }
+    } catch {
+      // handled by caller
+    }
+    return null;
   }, []);
+
+  const loadPosBootstrap = useCallback(async () => {
+    try {
+      const [apptRows, cusRows, docs] = await Promise.all([
+        fetchCounterAppointmentsApi(),
+        fetchCounterCustomersApi(),
+        fetchPublicDoctors(),
+      ]);
+      const customerOnlyRows = cusRows.filter(
+        (c) => !c.role_code || String(c.role_code).toUpperCase() === "KH"
+      );
+      setBookings(apptRows.map(mapCounterAppointmentRow));
+      const mappedCus = customerOnlyRows.map(mapCounterCustomerRow);
+      setCustomers(mappedCus);
+      setAllDoctors(docs);
+
+      const initialPetsMap: Record<string, WalkInPetRecord[]> = {};
+      for (const row of customerOnlyRows) {
+        initialPetsMap[String(row.customer_id)] = mapCustomerPetsFromRow(row);
+      }
+      setCustomerPetsMap(initialPetsMap);
+
+      const urlCustomerId = searchParams?.get("customerId");
+      const urlPhone = searchParams?.get("phone");
+      if (urlCustomerId) {
+        const matchedById = mappedCus.find((c) => c.id === urlCustomerId);
+        if (matchedById) {
+          setSelectedCustomer(matchedById);
+          setPhoneSearch(
+            matchedById.phone || matchedById.email || matchedById.fullName
+          );
+          const preloadedPets = initialPetsMap[matchedById.id] || [];
+          if (preloadedPets[0]) {
+            setSelectedPetId(preloadedPets[0].id);
+          } else if (matchedById.phone) {
+            const res = await hydrateCustomerPetsByPhone(matchedById.phone);
+            if (res?.pets[0]) setSelectedPetId(res.pets[0].id);
+          }
+        }
+      } else if (urlPhone) {
+        const cleanUrlPhone = normalizeVietnamPhone(urlPhone);
+        const matchedLocal = cleanUrlPhone
+          ? findCustomerByPhone(cleanUrlPhone, mappedCus)
+          : null;
+        if (matchedLocal) {
+          setSelectedCustomer(matchedLocal);
+          setPhoneSearch(matchedLocal.phone);
+          const preloadedPets = initialPetsMap[matchedLocal.id] || [];
+          if (preloadedPets[0]) {
+            setSelectedPetId(preloadedPets[0].id);
+          } else {
+            const res = await hydrateCustomerPetsByPhone(urlPhone);
+            if (res?.pets[0]) setSelectedPetId(res.pets[0].id);
+          }
+        } else {
+          const res = await hydrateCustomerPetsByPhone(urlPhone);
+          if (res) {
+            setSelectedCustomer(res.customer);
+            setPhoneSearch(res.customer.phone);
+            if (res.pets[0]) setSelectedPetId(res.pets[0].id);
+          } else {
+            setPhoneSearch(cleanUrlPhone);
+          }
+        }
+      }
+    } catch (err) {
+      toast.error(
+        err instanceof Error
+          ? err.message
+          : "Không thể tải dữ liệu đặt lịch tại quầy từ máy chủ."
+      );
+    }
+  }, [hydrateCustomerPetsByPhone, searchParams]);
 
   useEffect(() => {
     let cancelled = false;
     queueMicrotask(() => {
-      if (cancelled) return;
-      const realNow = new Date();
-      setReferenceNow(realNow);
-      const realTodayIso = getTodayLocalIso(realNow);
-      setDate((prev) => (!prev || prev < realTodayIso ? realTodayIso : prev));
-
-      const loadedBookings = loadReceptionistBookings();
-      setBookings(loadedBookings);
-      const unified = loadUnifiedPosDirectory(loadedBookings);
-      setCustomers(unified.customers);
-      setWalkInPets(unified.pets);
-
-      const urlPhone = searchParams?.get("phone");
-      if (urlPhone) {
-        const matched = findCustomerByPhone(urlPhone, unified.customers);
-        if (matched) {
-          setSelectedCustomer(matched);
-          setPhoneSearch(matched.phone);
-        } else {
-          setPhoneSearch(normalizeVietnamPhone(urlPhone));
-        }
-      }
+      if (!cancelled) void loadPosBootstrap();
     });
     return () => {
       cancelled = true;
     };
-  }, [searchParams]);
+  }, [loadPosBootstrap]);
 
-  // Customer active pets (hides soft-deleted pets)
+  useEffect(() => {
+    if (!date) return;
+    let cancelled = false;
+    fetchBookingAvailabilityApi({ date })
+      .then((res) => {
+        if (cancelled) return;
+        setLeaveBlockedStaffIds(
+          Array.isArray(res?.leave_blocked_staff_ids)
+            ? res.leave_blocked_staff_ids
+            : []
+        );
+        setBlockedShifts(
+          Array.isArray(res?.staff_locked_shifts)
+            ? res.staff_locked_shifts.map((s) => ({
+                staffId: Number(s.staff_user_id),
+                startTime: s.start_time,
+                endTime: s.end_time,
+              }))
+            : []
+        );
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setLeaveBlockedStaffIds([]);
+          setBlockedShifts([]);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [date]);
+
+  const handleSelectCustomer = useCallback(
+    (cus: WalkInCustomerRecord | null) => {
+      setSelectedCustomer(cus);
+      if (cus?.phone) {
+        void hydrateCustomerPetsByPhone(cus.phone);
+      }
+    },
+    [hydrateCustomerPetsByPhone]
+  );
+
   const customerPets = useMemo(() => {
     if (!selectedCustomer) return [];
-    const targetPhone = normalizeVietnamPhone(selectedCustomer.phone);
-    return getActivePetsForBooking(walkInPets).filter(
-      (p) =>
-        p.customerId === selectedCustomer.id ||
-        normalizeVietnamPhone(p.ownerPhone) === targetPhone
-    );
-  }, [walkInPets, selectedCustomer]);
+    return customerPetsMap[selectedCustomer.id] || [];
+  }, [customerPetsMap, selectedCustomer]);
 
   useEffect(() => {
     let cancelled = false;
@@ -228,6 +404,14 @@ export function useCounterPosBooking() {
     [customerPets, selectedPetId]
   );
 
+  const handleChangeQuickPetSpecies = (nextSpecies: AllowedV14Species) => {
+    setQuickPetSpecies(nextSpecies);
+    const check = validatePetWeightForSpecies(nextSpecies, quickPetWeight);
+    if (!check.valid) {
+      setQuickPetWeight(String(getPetWeightBounds(nextSpecies).defaultKg));
+    }
+  };
+
   const weightRange = useMemo(
     () =>
       selectedPet
@@ -245,12 +429,9 @@ export function useCounterPosBooking() {
   );
 
   const selectedPetSpecies: AllowedV14Species = selectedPet?.species || "Chó";
-
   const selectedPetType = useMemo(
     () =>
-      selectedPet
-        ? mapPetSpeciesToBookingPetType(selectedPet.species)
-        : "Chó",
+      selectedPet ? mapPetSpeciesToBookingPetType(selectedPet.species) : "Chó",
     [selectedPet]
   );
 
@@ -259,29 +440,22 @@ export function useCounterPosBooking() {
     return evaluateCustomerViolationStatus(selectedCustomer.phone, bookings);
   }, [selectedCustomer, bookings]);
 
-  const selectedCustomerNotes = useMemo<CustomerInternalNote[]>(() => {
-    if (!selectedCustomer) return [];
-    void directorySyncTick;
-    return readCustomerInternalNotesByPhone(selectedCustomer.phone);
-  }, [selectedCustomer, directorySyncTick]);
-
-  const selectedCustomerLockMeta = useMemo<CustomerLockMetadata | null>(() => {
-    if (!selectedCustomer) return null;
-    void directorySyncTick;
-    const norm = normalizeVietnamPhone(selectedCustomer.phone);
-    return readCustomerLockMetaMap()[norm] || null;
-  }, [selectedCustomer, directorySyncTick]);
+  const selectedCustomerNotes: CustomerInternalNote[] = [];
+  const selectedCustomerLockMeta: CustomerLockMetadata | null = null;
 
   useEffect(() => {
     if (
       violationAssessment?.isPostpaidLocked &&
-      paymentOption === "postpaid_cash"
+      paymentOption.startsWith("postpaid_")
     ) {
-      queueMicrotask(() => setPaymentOption("prepaid_cash"));
+      queueMicrotask(() =>
+        setPaymentOption(
+          paymentOption === "postpaid_bank" ? "prepaid_bank" : "prepaid_cash"
+        )
+      );
     }
   }, [violationAssessment?.isPostpaidLocked, paymentOption]);
 
-  // Giữ đúng thứ tự Lễ tân chọn (#1, #2...) để xếp lộ trình nối tiếp chuẩn xác
   const selectedServices = useMemo<ServiceEntity[]>(
     () =>
       selectedServiceIds
@@ -318,11 +492,6 @@ export function useCounterPosBooking() {
     }
     return null;
   }, [date, todayIso]);
-
-  const allDoctors = useMemo(
-    () => getDoctorsWithLiveRatings(bookings),
-    [bookings]
-  );
 
   const firstServiceId = selectedServices[0]?.id || "";
   const selectedStaffId = firstServiceId
@@ -362,8 +531,6 @@ export function useCounterPosBooking() {
     date === todayIso &&
     referenceNow.getHours() >= 17;
 
-  // Khi Lễ tân thao tác "Làm ngay tại quầy" sau 17:00 (ngoài giờ hành chính / kiểm thử),
-  // giữ mốc 08:00 của đúng ngày hôm nay để vẫn chọn được khung giờ ngày hiện tại.
   const slotReferenceNow = useMemo(() => {
     if (isAfterClinicHoursWalkIn) {
       return new Date(
@@ -379,6 +546,16 @@ export function useCounterPosBooking() {
     return referenceNow;
   }, [isAfterClinicHoursWalkIn, referenceNow]);
 
+  const selectedStaffUserId = useMemo(() => {
+    if (!selectedStaffId) return "";
+    const matched = allDoctors.find(
+      (d) => d.id === selectedStaffId || String(d.userId) === selectedStaffId
+    );
+    return matched && matched.userId > 0
+      ? String(matched.userId)
+      : selectedStaffId;
+  }, [allDoctors, selectedStaffId]);
+
   const rawTimeSlots = useMemo(
     () =>
       getTimeSlotsForDate(date, bookings, slotReferenceNow, undefined, {
@@ -389,10 +566,9 @@ export function useCounterPosBooking() {
         petId: selectedPet?.id,
         petName: selectedPet?.name,
         customerPhone: selectedCustomer?.phone,
-        // Chỉ lọc slot theo 1 bác sĩ khi đơn 1 dịch vụ (đơn 2+ dịch vụ để lộ trình nối tiếp kiểm tra riêng từng dòng)
         doctorId:
-          selectedServices.length === 1 && selectedStaffId
-            ? selectedStaffId
+          selectedServices.length === 1 && selectedStaffUserId
+            ? selectedStaffUserId
             : undefined,
       }),
     [
@@ -405,92 +581,39 @@ export function useCounterPosBooking() {
       selectedPet?.name,
       selectedCustomer?.phone,
       selectedServices.length,
-      selectedStaffId,
+      selectedStaffUserId,
     ]
   );
 
-  // Ẩn luôn các khung giờ đã hết nhân sự rảnh phù hợp & gắn nhãn sức chứa theo số nhân sự thực tế rảnh
-  const { timeSlots, freeStaffLabelsBySlot } = useMemo(() => {
-    const labels: Record<string, string> = {};
-    const filtered = rawTimeSlots.filter((slot) => {
-      if (slot.time === "12:00") return true;
-      const [hh, mm] = slot.time.split(":").map(Number);
-      if (Number.isNaN(hh)) return true;
-      const startMin = hh * 60 + (mm || 0);
-      const dur = Math.max(15, totalDurationMinutes || 45);
-      const endMin = startMin + dur;
-      const overlapsLunch = startMin < 13 * 60 && endMin > 12 * 60;
-      const exceedsClosing = endMin > 17 * 60;
-
-      // Giữ các mốc cố định (đã qua / tràn trưa / quá 17:00) theo trạng thái disable chuẩn
-      if (slot.isPastToday || overlapsLunch || exceedsClosing) {
-        return true;
-      }
-
-      if (selectedServices.length > 0) {
-        const preview = buildPosSequentialSchedulePreview({
-          selectedServices,
-          allDoctors,
-          bookings,
-          dateIso: date,
-          firstStartTime: slot.time,
-          weightRange,
-          petType: selectedPetSpecies,
-          preferredStaffByServiceId: {},
-        });
-        const hasLineWithoutStaff = preview.lines.some(
-          (line) => line.availableStaffPool.length === 0
-        );
-        if (hasLineWithoutStaff) return false;
-
-        if (preview.lines.length === 1) {
-          const line = preview.lines[0];
-          const count = line.availableStaffPool.length;
-          labels[slot.time] =
-            line.category === "vet" ? `Còn ${count} BS` : `Còn ${count} NVCS`;
-        } else {
-          const minPool = Math.min(
-            ...preview.lines.map((l) => l.availableStaffPool.length)
-          );
-          labels[slot.time] = `Còn ${minPool} lượt`;
-        }
-        return true;
-      }
-
-      // Chưa chọn dịch vụ: chỉ ẩn giờ nếu cả BS lẫn NVCS đều đã kín lịch / nghỉ phép
-      const endTime = calculateServiceEndTime(slot.time, dur);
-      const vetAlloc = assignAvailableStaff({
-        category: "vet",
+  const { timeSlots, freeStaffLabelsBySlot } = useMemo(
+    () =>
+      evaluatePosTimeSlotsWithStaff({
+        rawTimeSlots,
+        allDoctors,
+        bookings,
         dateIso: date,
-        startTime: slot.time,
-        endTime,
-        allBookings: bookings,
-      });
-      const spaAlloc = assignAvailableStaff({
-        category: "spa",
-        dateIso: date,
-        startTime: slot.time,
-        endTime,
-        allBookings: bookings,
-      });
-      const vetCount = vetAlloc.availablePool.length;
-      const spaCount = spaAlloc.availablePool.length;
-      if (vetCount === 0 && spaCount === 0) return false;
-      labels[slot.time] = `${vetCount} BS • ${spaCount} NVCS`;
-      return true;
-    });
-
-    return { timeSlots: filtered, freeStaffLabelsBySlot: labels };
-  }, [
-    rawTimeSlots,
-    totalDurationMinutes,
-    selectedServices,
-    allDoctors,
-    bookings,
-    date,
-    weightRange,
-    selectedPetSpecies,
-  ]);
+        selectedServices,
+        weightRange,
+        petType: selectedPetSpecies,
+        weightKg: selectedPet?.weightKg,
+        preferredStaffByServiceId,
+        leaveBlockedStaffIds,
+        blockedShifts,
+      }),
+    [
+      rawTimeSlots,
+      allDoctors,
+      bookings,
+      date,
+      selectedServices,
+      weightRange,
+      selectedPetSpecies,
+      selectedPet?.weightKg,
+      preferredStaffByServiceId,
+      leaveBlockedStaffIds,
+      blockedShifts,
+    ]
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -513,7 +636,6 @@ export function useCounterPosBooking() {
     };
   }, [timeSlots, selectedTimeSlot]);
 
-  // Xem trước lộ trình nối tiếp realtime (tính riêng từng dòng #1, #2... theo đúng chuyên môn & khung giờ)
   const sequentialSchedule = useMemo(
     () =>
       buildPosSequentialSchedulePreview({
@@ -524,7 +646,10 @@ export function useCounterPosBooking() {
         firstStartTime: selectedTimeSlot,
         weightRange,
         petType: selectedPetSpecies,
+        weightKg: selectedPet?.weightKg,
         preferredStaffByServiceId,
+        leaveBlockedStaffIds,
+        blockedShifts,
       }),
     [
       selectedServices,
@@ -534,7 +659,10 @@ export function useCounterPosBooking() {
       selectedTimeSlot,
       weightRange,
       selectedPetSpecies,
+      selectedPet?.weightKg,
       preferredStaffByServiceId,
+      leaveBlockedStaffIds,
+      blockedShifts,
     ]
   );
 
@@ -573,120 +701,144 @@ export function useCounterPosBooking() {
     : sequentialSchedule.firstError;
 
   const firstLine = sequentialSchedule.lines[0] || null;
-  const availableStaffForSlot = firstLine?.availableStaffPool || [];
-  const autoAssignedStaff = firstLine?.autoAssignedStaff || null;
-  const resolvedStaff = firstLine?.assignedStaff || null;
+  const availableStaffForSlot = firstLine?.availableStaffPool || allDoctors;
+  const autoAssignedStaff = firstLine?.autoAssignedStaff || allDoctors[0] || null;
+  const resolvedStaff = firstLine?.assignedStaff || allDoctors[0] || null;
 
   const basePrice = sequentialSchedule.totalBasePrice;
   const preferredStaffSurcharge = sequentialSchedule.totalPreferredSurcharge;
   const totalPrice = sequentialSchedule.grandTotal;
-  const hasAnyPreferredStaff = sequentialSchedule.lines.some(
-    (l) => l.isPreferredStaff
-  );
 
-  // Tự vô hiệu voucher đang chọn khi đổi khách hàng (derived, không cần useEffect)
+  const selectedCustomerId = selectedCustomer?.id || "";
   const selectedCustomerPhone = selectedCustomer?.phone || "";
   const appliedVoucherCode =
-    voucherEntry.customerPhone === selectedCustomerPhone
+    selectedCustomerId && voucherEntry.customerId === selectedCustomerId
       ? voucherEntry.code
       : "";
   const setAppliedVoucherCode = (code: string) => {
-    setVoucherEntry({ code, customerPhone: selectedCustomerPhone });
+    setVoucherEntry({ code, customerId: selectedCustomerId });
   };
 
-  const voucherCheck = useMemo(() => {
-    const clean = appliedVoucherCode.trim().toUpperCase();
-    if (!clean || totalPrice <= 0) {
-      return { validCode: "", discountAmount: 0 };
-    }
-    const res = validateCouponCode(clean, totalPrice, "vi", {
-      customerPhone: selectedCustomerPhone,
-      onBehalfOfCustomer: true,
-      scope: "service",
-      todayIso,
-    });
-    return res.valid
-      ? { validCode: res.normalizedCode, discountAmount: res.discountAmount }
-      : { validCode: "", discountAmount: 0 };
-  }, [appliedVoucherCode, totalPrice, selectedCustomerPhone, todayIso]);
+  const [liveVoucherDiscount, setLiveVoucherDiscount] = useState<{
+    key: string;
+    amount: number;
+  }>({ key: "", amount: 0 });
 
-  const voucherDiscountAmount = voucherCheck.discountAmount;
+  const normalizedPosVoucher = appliedVoucherCode.trim().toUpperCase();
+  const posVoucherKey = `${normalizedPosVoucher}|${totalPrice}|${selectedCustomerId}|${selectedCustomerPhone}`;
+
+  useEffect(() => {
+    if (!normalizedPosVoucher || totalPrice <= 0) {
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await validateVoucherApi({
+          code: normalizedPosVoucher,
+          subtotal: totalPrice,
+          scope: "service",
+          customerPhone: selectedCustomerPhone || null,
+        });
+        if (cancelled) return;
+        setLiveVoucherDiscount({
+          key: posVoucherKey,
+          amount: Number(res.discountAmount || 0),
+        });
+      } catch {
+        if (cancelled) return;
+        setLiveVoucherDiscount({ key: posVoucherKey, amount: 0 });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [normalizedPosVoucher, posVoucherKey, selectedCustomerPhone, totalPrice]);
+
+  const voucherDiscountAmount =
+    normalizedPosVoucher && liveVoucherDiscount.key === posVoucherKey
+      ? liveVoucherDiscount.amount
+      : 0;
   const finalTotalPrice = Math.max(0, totalPrice - voucherDiscountAmount);
 
   const handleLookupPhone = (): boolean => {
-    const normalized = normalizeVietnamPhone(phoneSearch);
-    if (!normalized) {
-      toast.error("Vui lòng nhập số điện thoại khách hàng để tìm kiếm.");
+    const rawQuery = phoneSearch.trim();
+    const normalized = normalizeVietnamPhone(rawQuery);
+    if (!rawQuery) {
+      toast.error("Vui lòng nhập SĐT, tên hoặc email khách hàng để tìm kiếm.");
       return false;
     }
-    const matched = findCustomerByPhone(normalized, customers);
-    if (matched) {
-      setSelectedCustomer(matched);
+    const matchedByPhone = normalized
+      ? findCustomerByPhone(normalized, customers)
+      : null;
+    const lowerQ = rawQuery.toLowerCase();
+    const matchedLocal =
+      matchedByPhone ||
+      customers.find(
+        (c) =>
+          c.fullName.toLowerCase().includes(lowerQ) ||
+          (c.email && c.email.toLowerCase().includes(lowerQ))
+      );
+    if (matchedLocal) {
+      handleSelectCustomer(matchedLocal);
+      const contactLabel =
+        matchedLocal.phone || matchedLocal.email || "Chưa cập nhật SĐT";
       toast.success(
-        `Đã chọn khách ${matched.hasWebAccount ? "(Tài khoản Web)" : "(Vãng lai)"}: ${matched.fullName} (${matched.phone})`
+        `Đã chọn khách ${matchedLocal.hasWebAccount ? "(Tài khoản Web)" : "(Vãng lai)"}: ${matchedLocal.fullName} (${contactLabel})`
       );
       return true;
     }
     if (!isValidVietnamPhone(normalized)) {
-      toast.error("Số điện thoại chưa đúng định dạng 10 số Việt Nam.");
+      toast.error(
+        "Không tìm thấy khách hàng theo tên/email này, hoặc SĐT chưa đúng định dạng 10 số Việt Nam."
+      );
       return false;
     }
-    toast.info(
-      "Chưa có SĐT này trên hệ thống — đã mở sẵn form tạo Khách vãng lai mới."
-    );
+    void (async () => {
+      const res = await hydrateCustomerPetsByPhone(normalized);
+      if (res) {
+        setSelectedCustomer(res.customer);
+        if (res.pets[0]) setSelectedPetId(res.pets[0].id);
+        toast.success(`Đã tìm thấy khách hàng ${res.customer.fullName}!`);
+      } else {
+        toast.info("Chưa có SĐT này trên hệ thống — hãy tạo Khách vãng lai mới.");
+      }
+    })();
     return false;
   };
 
-  const handleCreateWalkInCustomer = (): boolean => {
+  const handleCreateWalkInCustomer = async (): Promise<boolean> => {
+    const phoneErr = validateWalkInCustomerPhone(phoneSearch);
+    if (phoneErr) {
+      toast.error(phoneErr);
+      return false;
+    }
+    const nameErr = validateWalkInCustomerName(newCustomerName);
+    if (nameErr) {
+      toast.error(nameErr);
+      return false;
+    }
+    const normalized =
+      extractExactVietnamPhoneDigits(phoneSearch) ??
+      normalizeVietnamPhone(phoneSearch);
     try {
-      const normalized = normalizeVietnamPhone(phoneSearch);
-      const existingUnified = findCustomerByPhone(normalized, customers);
-      if (existingUnified) {
-        setSelectedCustomer(existingUnified);
-        setNewCustomerName("");
-        toast.success(
-          `SĐT đã tồn tại (${existingUnified.hasWebAccount ? "Tài khoản Web" : "Vãng lai"}) — đã chọn khách ${existingUnified.fullName}`
-        );
-        return true;
-      }
-
-      const res = findOrCreateWalkInCustomer({
-        fullName: newCustomerName,
-        phone: phoneSearch,
-        existingCustomers: loadWalkInCustomers(),
-        actorId,
-        actorName,
+      const created = await createWalkInCustomerApi({
+        fullName: newCustomerName.trim().replace(/\s+/g, " "),
+        phoneNumber: normalized,
       });
-      saveWalkInCustomers(res.customers);
-      const unified = loadUnifiedPosDirectory(bookings);
-      setCustomers(unified.customers);
-      setWalkInPets(unified.pets);
-      setSelectedCustomer(
-        findCustomerByPhone(res.customer.phone, unified.customers) ||
-          res.customer
-      );
+      const rec: WalkInCustomerRecord = {
+        id: String(created.customer_id),
+        fullName: created.full_name,
+        phone: created.phone_number,
+        isWalkInGuest: true,
+        hasWebAccount: false,
+        createdAt: new Date().toISOString(),
+        createdBy: "Quầy Lễ tân",
+      };
+      setCustomers((prev) => [rec, ...prev]);
+      setSelectedCustomer(rec);
       setNewCustomerName("");
-      if (res.auditLog) appendReceptionistAuditLog(res.auditLog);
-      if (res.created) {
-        appendCustomerAuditLog({
-          category: "walk_in_ops",
-          actionLabel: "Tạo hồ sơ khách vãng lai tại quầy (POS)",
-          actorId,
-          actorName,
-          actorRole: "receptionist",
-          customerPhone: res.customer.phone,
-          customerName: res.customer.fullName,
-          targetRef: res.customer.id,
-          beforeState: "Chưa có hồ sơ trên hệ thống",
-          afterState: `Khách vãng lai (${res.customer.phone}) — tạo nhanh tại quầy POS`,
-        });
-      }
-      dispatchReceptionistSync();
-      toast.success(
-        res.created
-          ? `Đã tạo khách vãng lai: ${res.customer.fullName} (${res.customer.phone})`
-          : `SĐT đã tồn tại — đã chọn khách ${res.customer.fullName}`
-      );
+      toast.success(`Đã tạo khách vãng lai ${created.full_name}!`);
       return true;
     } catch (err) {
       toast.error(
@@ -702,63 +854,79 @@ export function useCounterPosBooking() {
       return;
     }
     const trimmedPetName = quickPetName.trim();
-    const isDuplicatePet = customerPets.some(
-      (p) =>
-        p.name.trim().toLowerCase() === trimmedPetName.toLowerCase() &&
-        p.species === quickPetSpecies
-    );
-    if (isDuplicatePet) {
-      toast.error(
-        `Khách ${selectedCustomer.fullName} đã có bé "${trimmedPetName}" (${quickPetSpecies}) trong hồ sơ. Vui lòng chọn bé có sẵn.`
-      );
+    if (!trimmedPetName) {
+      toast.error("Vui lòng nhập tên thú cưng.");
       return;
     }
-    try {
-      const parsedWeight = parseFloat(quickPetWeight.trim().replace(",", "."));
-      const res = createWalkInPetProfile({
-        customerId: selectedCustomer.id,
-        ownerName: selectedCustomer.fullName,
-        ownerPhone: selectedCustomer.phone,
-        name: trimmedPetName,
-        species: quickPetSpecies,
-        weightKg: parsedWeight,
-        allergies:
-          quickPetAllergies.trim() || "Không có dị ứng (Do khách khai)",
-        existingPets: loadWalkInPets(),
-        actorId,
-        actorName,
-      });
-      saveWalkInPets(res.pets);
-      const unified = loadUnifiedPosDirectory(bookings);
-      setCustomers(unified.customers);
-      setWalkInPets(unified.pets);
-      syncWalkInPetToExpertRegistry(res.pet);
-      appendReceptionistAuditLog(res.auditLog);
-      appendCustomerAuditLog({
-        category: "walk_in_ops",
-        actionLabel: "Tạo hồ sơ thú cưng nhanh tại quầy (POS)",
-        actorId,
-        actorName,
-        actorRole: "receptionist",
-        customerPhone: selectedCustomer.phone,
-        customerName: selectedCustomer.fullName,
-        targetRef: res.pet.id,
-        beforeState: "Chưa có hồ sơ thú cưng này",
-        afterState: `Bé ${res.pet.name} (${res.pet.species} • ${res.pet.weightKg}kg [Do khách khai])`,
-      });
-      dispatchReceptionistSync();
-      setSelectedPetId(res.pet.id);
-      setQuickPetName("");
-      setQuickPetAllergies("");
-      setShowQuickPetForm(false);
-      toast.success(
-        `Đã thêm bé ${res.pet.name} (${res.pet.species} • ${res.pet.weightKg}kg)!`
-      );
-    } catch (err) {
-      toast.error(
-        err instanceof Error ? err.message : "Không thể tạo hồ sơ thú cưng."
-      );
-    }
+    const parsedWeight = parseFloat(quickPetWeight.trim().replace(",", "."));
+    void (async () => {
+      try {
+        const created = await quickCreatePetApi({
+          customerId: Number(selectedCustomer.id),
+          petName: trimmedPetName,
+          speciesCode: mapSpeciesToCode(quickPetSpecies),
+          weightKg: Number.isFinite(parsedWeight) && parsedWeight > 0 ? parsedWeight : 4.0,
+          allergies: quickPetAllergies.trim() || undefined,
+        });
+        const newPetRec: WalkInPetRecord = {
+          id: String(created.pet_id),
+          customerId: selectedCustomer.id,
+          ownerName: selectedCustomer.fullName,
+          ownerPhone: selectedCustomer.phone || "",
+          name: created.pet_name || trimmedPetName,
+          species: quickPetSpecies,
+          breed: "Chưa rõ giống",
+          gender: "Đực",
+          age: "Đang theo dõi",
+          weightKg: Number(
+            created.weight_kg ??
+              (Number.isFinite(parsedWeight) && parsedWeight > 0 ? parsedWeight : 4.0)
+          ),
+          allergies: quickPetAllergies.trim() || "Không ghi nhận",
+          declarationSource: "customer_declared",
+          lockedByVet: false,
+          createdAt: new Date().toISOString(),
+          createdBy: "Quầy Lễ tân",
+        };
+        setCustomerPetsMap((prev) => {
+          const existing = prev[selectedCustomer.id] || [];
+          if (existing.some((p) => p.id === newPetRec.id)) return prev;
+          return {
+            ...prev,
+            [selectedCustomer.id]: [...existing, newPetRec],
+          };
+        });
+        if (selectedCustomer.phone) {
+          await hydrateCustomerPetsByPhone(selectedCustomer.phone);
+        } else {
+          try {
+            const refreshedRows = await fetchCounterCustomersApi();
+            const refreshedCus = refreshedRows.find(
+              (r) => String(r.customer_id) === selectedCustomer.id
+            );
+            if (refreshedCus) {
+              setCustomerPetsMap((prev) => ({
+                ...prev,
+                [selectedCustomer.id]: mapCustomerPetsFromRow(refreshedCus),
+              }));
+            }
+          } catch {
+            // optimistic newPetRec is already in state
+          }
+        }
+        setSelectedPetId(String(created.pet_id));
+        setQuickPetName("");
+        setQuickPetAllergies("");
+        setShowQuickPetForm(false);
+        toast.success(
+          `Đã thêm bé ${created.pet_name} (${quickPetSpecies} • ${created.weight_kg}kg)!`
+        );
+      } catch (err) {
+        toast.error(
+          err instanceof Error ? err.message : "Không thể tạo hồ sơ thú cưng."
+        );
+      }
+    })();
   };
 
   const handleToggleService = (serviceId: string) => {
@@ -793,7 +961,7 @@ export function useCounterPosBooking() {
     setSelectedTimeSlot("");
     setPaymentOption("postpaid_cash");
     setNote("");
-    setVoucherEntry({ code: "", customerPhone: "" });
+    setVoucherEntry({ code: "", customerId: "" });
     setLastCreatedBooking(null);
     setFormResetKey((k) => k + 1);
     if (typeof window !== "undefined") {
@@ -805,159 +973,94 @@ export function useCounterPosBooking() {
   };
 
   const canSubmit = Boolean(
-    selectedCustomer &&
+    !isSubmitting &&
+      selectedCustomer &&
       selectedPet &&
       (!selectedPetWeightValidation || selectedPetWeightValidation.valid) &&
       selectedServices.length > 0 &&
       !dateValidationError &&
       selectedTimeSlot &&
-      !petScheduleConflict &&
-      sequentialSchedule.ok &&
-      resolvedStaff
+      !effectiveSequentialError
   );
 
   const handleSubmitCounterBooking = () => {
-    if (!canSubmit || !selectedCustomer || !selectedPet || !resolvedStaff) {
+    if (isSubmitting) return;
+    if (!canSubmit || !selectedCustomer || !selectedPet) {
       toast.error(
         effectiveSequentialError ||
-          "Vui lòng kiểm tra đủ Khách hàng, Thú cưng, Dịch vụ, Khung giờ và Nhân sự rảnh."
+          "Vui lòng kiểm tra đủ Khách hàng, Thú cưng, Dịch vụ và Khung giờ."
       );
       return;
     }
 
-    const latestBookings = loadReceptionistBookings();
-    const conflict = findPetScheduleConflict({
-      bookings: latestBookings,
-      dateIso: date,
-      startTime: selectedTimeSlot,
-      durationMinutes: totalDurationMinutes || 45,
-      customerPhone: selectedCustomer.phone,
-      petId: selectedPet.id,
-      petName: selectedPet.name,
-    });
-    if (conflict) {
-      setBookings(latestBookings);
-      toast.error(
-        `Bé ${selectedPet.name} đã có lịch hẹn ${
-          conflict.code || conflict.id
-        } (${conflict.timeSlot || conflict.startTime || "trùng giờ"}) trong ngày ${date}. Vui lòng chọn khung giờ khác.`
-      );
-      return;
-    }
-
-    const seqResult = buildSequentialMultiServiceItems({
-      dateIso: date,
-      firstStartTime: selectedTimeSlot,
-      services: selectedServices.map((s) => {
-        const lineCategory: "vet" | "spa" =
-          s.category === "vet" ? "vet" : "spa";
-        const linePreferredId = (preferredStaffByServiceId[s.id] || "").trim();
-        const applyPreferredToLine = Boolean(linePreferredId);
-        return {
-          serviceSlug: s.slug,
-          serviceName: s.name.vi,
-          category: lineCategory,
-          durationMinutes: s.durationMinutes || 45,
-          basePrice: estimateServicePrice(s, weightRange, selectedPetSpecies),
-          weightBased: s.dependsOnWeight,
-          isPreferredStaff: applyPreferredToLine,
-          preferredStaffId: applyPreferredToLine ? linePreferredId : undefined,
-        };
-      }),
-      allBookings: latestBookings,
+    const mappedServices = selectedServices.map((s) => {
+      const liveSvc = s as LiveServiceEntity;
+      const prefId = (preferredStaffByServiceId[s.id] || "").trim();
+      const matchedDoc = prefId
+        ? allDoctors.find((d) => d.id === prefId || String(d.userId) === prefId)
+        : undefined;
+      return {
+        serviceId: Number(liveSvc.serviceId || s.id),
+        isPreferredStaff: Boolean(matchedDoc),
+        preferredStaffUserId: matchedDoc ? matchedDoc.userId : null,
+      };
     });
 
-    if (!seqResult.ok) {
-      setBookings(latestBookings);
-      toast.error(
-        seqResult.error ||
-          "Không thể xếp nối tiếp các dịch vụ đã chọn trong khung giờ này."
-      );
-      return;
-    }
+    setIsSubmitting(true);
+    void (async () => {
+      try {
+        const isPrepaid = paymentOption.startsWith("prepaid_");
+        const preferredPaymentMethod = paymentOption.endsWith("_bank")
+          ? "BANK_TRANSFER"
+          : "CASH";
+        const created = (await createCounterBookingApi({
+          customerId: Number(selectedCustomer.id),
+          petId: Number(selectedPet.id),
+          counterMode: bookingMode === "walk_in_now" ? "WALK_IN_NOW" : "SCHEDULED",
+          paymentTiming: isPrepaid ? "PREPAID" : "POSTPAID",
+          paymentMethod: preferredPaymentMethod,
+          scheduledDate: date,
+          startTime: selectedTimeSlot,
+          services: mappedServices,
+          customerNote: note.trim() || undefined,
+          voucherCode: appliedVoucherCode || null,
+        })) as { appointment_id?: number; appointment_code?: string };
 
-    const { booking, auditLog, invoice } = buildCounterPosBookingAndInvoice({
-      existingBookingsCount: latestBookings.length,
-      customer: selectedCustomer,
-      pet: selectedPet,
-      weightRange,
-      selectedServices,
-      items: seqResult.items,
-      totalDurationMinutes,
-      basePrice: seqResult.totalBasePrice,
-      isPreferredStaff: hasAnyPreferredStaff,
-      preferredStaffSurcharge: seqResult.totalPreferredSurcharge,
-      totalPrice: Math.max(0, seqResult.grandTotal - voucherDiscountAmount),
-      voucherCode: voucherCheck.validCode || undefined,
-      voucherDiscountAmount,
-      subtotalBeforeVoucher: seqResult.grandTotal,
-      bookingMode,
-      date,
-      startTime: selectedTimeSlot,
-      assignedStaff: resolvedStaff,
-      paymentOption,
-      note,
-      actorId,
-      actorName,
-    });
-
-    if (voucherCheck.validCode && voucherDiscountAmount > 0) {
-      recordVoucherUsageInStorage({
-        voucherCode: voucherCheck.validCode,
-        customerName: selectedCustomer.fullName,
-        customerPhone: selectedCustomer.phone,
-        orderCode: booking.code || booking.id,
-        referenceType: "booking",
-        discountAmount: voucherDiscountAmount,
-      });
-    }
-
-    const nextBookings = saveReceptionistBookings([booking, ...latestBookings]);
-    setBookings(nextBookings);
-    const unifiedAfter = loadUnifiedPosDirectory(nextBookings);
-    setCustomers(unifiedAfter.customers);
-    setWalkInPets(unifiedAfter.pets);
-    appendReceptionistAuditLog(auditLog);
-    if (invoice) {
-      appendServiceInvoice(invoice);
-    }
-    syncMultiServiceBookingToAllExperts(booking, actorName);
-    dispatchReceptionistSync();
-
-    const assignedNames = Array.from(
-      new Set(
-        (booking.items && booking.items.length > 0
-          ? booking.items.map((it) => it.staffName).filter(Boolean)
-          : [booking.doctorName].filter(Boolean)) as string[]
-      )
-    ).join(", ");
-
-    // Reset lập tức toàn bộ form POS sang form mới hoàn toàn (bao gồm state cục bộ component con)
-    resetPosForm();
-
-    if (invoice) {
-      toast.success(
-        `Đã tạo phiếu ${booking.code} (${selectedServices.length} dịch vụ) & xuất HĐ ${invoice.invoiceCode}. Đã tự động điền lịch cho ${assignedNames || resolvedStaff.name}!`,
-        {
-          duration: 8000,
-          action: {
-            label: `In HĐ ${invoice.invoiceCode}`,
-            onClick: () => {
-              const opened = printServiceInvoiceReceipt(invoice);
-              if (!opened) {
-                toast.error(
-                  "Trình duyệt đang chặn cửa sổ in. Bạn có thể in lại tại mục Hóa đơn & Nhật ký."
-                );
-              }
-            },
-          },
+        const apptId = created?.appointment_id;
+        if (apptId && paymentOption === "prepaid_cash") {
+          await collectCashPaymentApi(apptId, {
+            paymentMethod: "CASH",
+            collectMode: "SERVICE_ONLY",
+            includePrescription: false,
+            notes: "Thu tiền mặt trả trước dịch vụ tại quầy",
+          });
+        } else if (apptId && paymentOption === "prepaid_bank") {
+          const qr = await createCounterPayosQrApi(apptId, {
+            collectMode: "SERVICE_ONLY",
+            includePrescription: false,
+          });
+          if (qr?.checkoutUrl) {
+            window.open(qr.checkoutUrl, "_blank", "noopener,noreferrer");
+          }
         }
-      );
-    } else {
-      toast.success(
-        `Đã tạo phiếu ${booking.code} (${selectedServices.length} dịch vụ). Đã tự động điền lịch cho ${assignedNames || resolvedStaff.name}!`
-      );
-    }
+
+        const endTime = calculateServiceEndTime(
+          selectedTimeSlot,
+          totalDurationMinutes || 45
+        );
+        toast.success(
+          `Đã tạo phiếu ${created?.appointment_code || `#${apptId}`} (${selectedTimeSlot}–${endTime})!`
+        );
+        resetPosForm();
+        await loadPosBootstrap();
+      } catch (err) {
+        toast.error(
+          err instanceof Error ? err.message : "Không thể tạo lịch hẹn tại quầy."
+        );
+      } finally {
+        setIsSubmitting(false);
+      }
+    })();
   };
 
   return {
@@ -991,7 +1094,7 @@ export function useCounterPosBooking() {
     basePrice,
     preferredStaffSurcharge,
     totalPrice,
-    appliedVoucherCode: voucherCheck.validCode,
+    appliedVoucherCode,
     voucherDiscountAmount,
     finalTotalPrice,
     bookingMode,
@@ -1008,12 +1111,13 @@ export function useCounterPosBooking() {
     paymentOption,
     note,
     canSubmit,
+    isSubmitting,
     lastCreatedBooking,
     formResetKey,
     resetPosForm,
     setPhoneSearch,
     setNewCustomerName,
-    setSelectedCustomer,
+    setSelectedCustomer: handleSelectCustomer,
     setSelectedPetId,
     setShowQuickPetForm,
     setQuickPetName,

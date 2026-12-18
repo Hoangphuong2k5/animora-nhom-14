@@ -1,5 +1,8 @@
 const RAW_BASE_URL = (process.env.NEXT_PUBLIC_SERVER_API || '/api/v1').replace(/\/+$/, '') || '/api/v1';
 
+export const API_MUTATION_SYNC_EVENT = 'animora_api_mutation_sync';
+export const AUTH_CACHE_CLEAR_EVENT = 'animora_auth_cache_clear';
+
 export class ApiError extends Error {
   status: number;
   statusCode: number;
@@ -139,8 +142,21 @@ export async function apiRaw<T>(path: string, init?: RequestInit): Promise<ApiEn
   }
 
   if (!response.ok) {
+    const firstDetailMessage =
+      parsedBody &&
+      Array.isArray(parsedBody.errors) &&
+      parsedBody.errors.length > 0 &&
+      typeof (parsedBody.errors[0] as { message?: unknown })?.message === 'string'
+        ? String((parsedBody.errors[0] as { message: string }).message).trim()
+        : '';
+    const topMessage =
+      parsedBody && typeof parsedBody.message === 'string'
+        ? parsedBody.message.trim()
+        : '';
     const message =
-      (parsedBody && typeof parsedBody.message === 'string' && parsedBody.message) ||
+      (topMessage === 'Dữ liệu không hợp lệ' && firstDetailMessage) ||
+      topMessage ||
+      firstDetailMessage ||
       `HTTP Error ${response.status}: ${response.statusText}`;
     const errorCode =
       (parsedBody && typeof parsedBody.errorCode === 'string' && parsedBody.errorCode) ||
@@ -152,6 +168,29 @@ export async function apiRaw<T>(path: string, init?: RequestInit): Promise<ApiEn
       parsedBody?.errors ?? null,
       false
     );
+  }
+
+  const methodUpper = String(requestInit.method || 'GET').toUpperCase();
+  if (
+    typeof window !== 'undefined' &&
+    (methodUpper === 'POST' ||
+      methodUpper === 'PUT' ||
+      methodUpper === 'PATCH' ||
+      methodUpper === 'DELETE')
+  ) {
+    if (path.includes('/auth/login') || path.includes('/auth/logout')) {
+      window.dispatchEvent(new CustomEvent(AUTH_CACHE_CLEAR_EVENT, { detail: { path } }));
+    } else if (
+      !path.includes('/auth/') &&
+      !path.includes('/vouchers/validate') &&
+      !path.includes('/ai/')
+    ) {
+      window.dispatchEvent(
+        new CustomEvent(API_MUTATION_SYNC_EVENT, {
+          detail: { method: methodUpper, path },
+        })
+      );
+    }
   }
 
   if (parsedBody && typeof parsedBody === 'object' && 'data' in parsedBody) {

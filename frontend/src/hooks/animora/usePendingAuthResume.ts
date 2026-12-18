@@ -15,10 +15,7 @@ import {
 import type { ToastOptions } from './useAnimoraPreferences';
 
 export const PROTECTED_GUEST_PATHS: Partial<Record<PageId, string>> = {
-  booking: '/dat-lich',
-  cart: '/gio-hang',
   checkout: '/thanh-toan',
-  'my-bookings': '/lich-hen',
   'my-orders': '/don-hang',
   'pet-profiles': '/ho-so-thu-cung',
   account: '/tai-khoan',
@@ -46,7 +43,7 @@ interface UsePendingAuthResumeParams {
   setIsCartOpen: (open: boolean) => void;
   handleNavigate: (page: PageId) => void;
   handleNavigateCustomUrl: (path: string) => void;
-  handleOpenBookingPage: (serviceSlugOrName?: string) => void;
+  handleOpenBookingPage: (serviceSlugOrName?: string, doctorId?: string) => void;
   handleMergeCartOnUserLogin: (user: UserAccount) => void;
   resumePendingAddToCart: (user: UserAccount, action: PendingAddToCartAction) => void;
   resumePendingBuyNow: (user: UserAccount, action: PendingBuyNowAction) => void;
@@ -101,7 +98,7 @@ export function usePendingAuthResume({
         );
         setReturnPageAfterAuth(page);
         handleNavigateCustomUrl(
-          buildAuthUrlWithContinue('/dang-nhap', protectedPath)
+          buildAuthUrlWithContinue('/login', protectedPath)
         );
         return;
       }
@@ -118,47 +115,12 @@ export function usePendingAuthResume({
   );
 
   const handleGuardedOpenBookingPage = useCallback(
-    (serviceSlugOrName?: string) => {
-      if (!currentUser) {
-        let targetUrl = '/dat-lich';
-        let serviceSlug: string | undefined;
-        let serviceName: string | undefined;
-        let serviceNameEn: string | undefined;
-
-        if (serviceSlugOrName && serviceSlugOrName.trim()) {
-          const resolved = resolveServiceBySlugOrName(serviceSlugOrName);
-          serviceSlug = resolved.slug;
-          serviceName = resolved.name.vi;
-          serviceNameEn = resolved.name.en;
-          targetUrl = `/dat-lich?service=${encodeURIComponent(resolved.slug)}`;
-        }
-
-        savePendingAuthAction({
-          type: 'book_service',
-          serviceSlug,
-          serviceName,
-          serviceNameEn,
-          targetUrl,
-        });
-        addToast(
-          lang === 'vi'
-            ? 'Vui lòng đăng nhập để đặt lịch hẹn tại Animora.'
-            : 'Please sign in to book an appointment at Animora.'
-        );
-        setReturnPageAfterAuth('booking');
-        handleNavigateCustomUrl(buildAuthUrlWithContinue('/dang-nhap', targetUrl));
-        return;
-      }
-      handleOpenBookingPage(serviceSlugOrName);
+    (serviceSlugOrName?: string, doctorId?: string) => {
+      // Guest được phép vào /dat-lich xem dịch vụ, bảng giá & khung giờ trống;
+      // chỉ yêu cầu đăng nhập khi bấm "Xác nhận đặt lịch" ở Bước 3.
+      handleOpenBookingPage(serviceSlugOrName, doctorId);
     },
-    [
-      addToast,
-      currentUser,
-      handleNavigateCustomUrl,
-      handleOpenBookingPage,
-      lang,
-      setReturnPageAfterAuth,
-    ]
+    [handleOpenBookingPage]
   );
 
   const handleGuardedOpenCart = useCallback(() => {
@@ -166,28 +128,9 @@ export function usePendingAuthResume({
       setIsCartOpen(false);
       return;
     }
-    if (!currentUser) {
-      setIsCartOpen(false);
-      savePendingAuthAction({ type: 'open_cart', targetUrl: '/gio-hang' });
-      addToast(
-        lang === 'vi'
-          ? 'Vui lòng đăng nhập để xem giỏ hàng.'
-          : 'Please sign in to view your cart.'
-      );
-      setReturnPageAfterAuth('cart');
-      handleNavigateCustomUrl(buildAuthUrlWithContinue('/dang-nhap', '/gio-hang'));
-      return;
-    }
+    // Guest được phép mở CartDrawer & xem giỏ hàng cục bộ
     setIsCartOpen(true);
-  }, [
-    activePage,
-    addToast,
-    currentUser,
-    handleNavigateCustomUrl,
-    lang,
-    setIsCartOpen,
-    setReturnPageAfterAuth,
-  ]);
+  }, [activePage, setIsCartOpen]);
 
   const handleOpenAuthForProtectedPage = useCallback(
     (
@@ -213,7 +156,7 @@ export function usePendingAuthResume({
       setReturnPageAfterAuth(page);
       handleNavigateCustomUrl(
         buildAuthUrlWithContinue(
-          authMode === 'register' ? '/dang-ky' : '/dang-nhap',
+          authMode === 'register' ? '/register' : '/login',
           targetUrl
         )
       );
@@ -224,7 +167,7 @@ export function usePendingAuthResume({
   const handleOpenAuthFromNavbar = useCallback(
     (authMode: 'login' | 'register') => {
       clearPendingAuthAction();
-      const authPath = authMode === 'register' ? '/dang-ky' : '/dang-nhap';
+      const authPath = authMode === 'register' ? '/register' : '/login';
       if (typeof window !== 'undefined') {
         const currentUrl = sanitizeInternalUrl(
           `${window.location.pathname}${window.location.search}`
@@ -279,7 +222,7 @@ export function usePendingAuthResume({
 
       setReturnPageAfterAuth(activePage);
       handleNavigateCustomUrl(
-        buildAuthUrlWithContinue('/dang-nhap', continueTarget)
+        buildAuthUrlWithContinue('/login', continueTarget)
       );
     }
   }, [

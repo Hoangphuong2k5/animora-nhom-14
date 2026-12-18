@@ -23,8 +23,9 @@ describe('Care Staff Service Unit Tests (Animora v1.5 Specification)', () => {
     };
 
     mockDataSource = {
-      transaction: jest.fn(async (cb) => await cb({ query: jest.fn() })),
+      transaction: jest.fn(async (cb) => await cb({ query: jest.fn().mockResolvedValue([]) })),
     };
+    mockRepo.lockCareTask = mockRepo.findCareTaskById;
 
     service = new CareStaffService(mockRepo, mockDataSource);
   });
@@ -215,6 +216,7 @@ describe('Care Staff Service Unit Tests (Animora v1.5 Specification)', () => {
         appointment_item_id: 1,
         assigned_staff_user_id: 15,
         care_step_stage: null,
+        appointment_status: 'CHECKED_IN',
       });
       mockRepo.updateCareStep.mockResolvedValue(101);
 
@@ -238,6 +240,7 @@ describe('Care Staff Service Unit Tests (Animora v1.5 Specification)', () => {
         assigned_staff_user_id: 15,
         care_step_stage: 3,
         item_status: 'IN_PROGRESS',
+        appointment_status: 'IN_PROGRESS',
       });
       mockRepo.updateCareStep.mockResolvedValue(104);
 
@@ -416,11 +419,54 @@ describe('Care Staff Service Unit Tests (Animora v1.5 Specification)', () => {
         staffUserId: 15,
         leaveDate,
         reason: 'Khám sức khỏe định kỳ',
+        group: 'ROTATIONAL',
         isOverQuotaUnpaid: 0,
       });
     });
 
-    test('TC-21: requestCareStaffLeave() thành công nhưng tính nghỉ không lương nếu vượt hạn mức (>= 4)', async () => {
+    test('TC-20b: requestCareStaffLeave() cho phép Nghỉ ốm nộp gấp hôm nay & Nghỉ không lương không bị chặn khi hết 4 ngày quỹ tháng', async () => {
+      const now = new Date();
+      const today = new Date(now.getTime() + 7 * 60 * 60 * 1000);
+      if (today.getUTCDay() === 0) today.setUTCDate(today.getUTCDate() + 1);
+      const sickDate = today.toISOString().slice(0, 10);
+
+      mockRepo.findPreferredAppointmentsOnDate.mockResolvedValue([]);
+      mockRepo.countApprovedLeavesInMonth.mockResolvedValue(4);
+      mockRepo.insertCareStaffLeaveRequest.mockResolvedValue(51);
+
+      const sickRes = await service.requestCareStaffLeave({
+        careStaffUserId: 15,
+        leaveDate: sickDate,
+        leaveType: 'sick',
+        reason: 'Sốt cao đột xuất cần nghỉ khám',
+      });
+      expect(sickRes.success).toBe(true);
+      expect(sickRes.leaveReasonGroup).toBe('SICK');
+      expect(mockRepo.insertCareStaffLeaveRequest).toHaveBeenCalledWith({
+        staffUserId: 15,
+        leaveDate: sickDate,
+        reason: 'Sốt cao đột xuất cần nghỉ khám',
+        group: 'SICK',
+        isOverQuotaUnpaid: 0,
+      });
+
+      const future = new Date(now);
+      future.setDate(future.getDate() + 4);
+      if (future.getUTCDay() === 0) future.setDate(future.getDate() + 1);
+      const unpaidDate = future.toISOString().slice(0, 10);
+      mockRepo.insertCareStaffLeaveRequest.mockResolvedValue(52);
+
+      const unpaidRes = await service.requestCareStaffLeave({
+        careStaffUserId: 15,
+        leaveDate: unpaidDate,
+        leaveType: 'unpaid',
+        reason: 'Việc gia đình xin nghỉ không lương',
+      });
+      expect(unpaidRes.success).toBe(true);
+      expect(unpaidRes.leaveReasonGroup).toBe('UNPAID');
+    });
+
+    test('TC-21: requestCareStaffLeave() chặn đơn nghỉ phép có kế hoạch vượt hạn mức (>= 4 ngày/tháng) theo v1.5', async () => {
       const date = new Date();
       date.setDate(date.getDate() + 4);
       if (date.getUTCDay() === 0) date.setDate(date.getDate() + 1);
@@ -428,23 +474,14 @@ describe('Care Staff Service Unit Tests (Animora v1.5 Specification)', () => {
 
       mockRepo.findPreferredAppointmentsOnDate.mockResolvedValue([]);
       mockRepo.countApprovedLeavesInMonth.mockResolvedValue(4);
-      mockRepo.insertCareStaffLeaveRequest.mockResolvedValue(51);
 
-      const res = await service.requestCareStaffLeave({
-        careStaffUserId: 15,
-        leaveDate,
-        reason: 'Đi du lịch thêm',
-      });
-
-      expect(res.success).toBe(true);
-      expect(res.isOverQuotaUnpaid).toBe(true);
-      expect(res.message).toContain('Vượt hạn mức');
-      expect(mockRepo.insertCareStaffLeaveRequest).toHaveBeenCalledWith({
-        staffUserId: 15,
-        leaveDate,
-        reason: 'Đi du lịch thêm',
-        isOverQuotaUnpaid: 1,
-      });
+      await expect(
+        service.requestCareStaffLeave({
+          careStaffUserId: 15,
+          leaveDate,
+          reason: 'Đi du lịch thêm',
+        })
+      ).rejects.toThrow('hạn mức');
     });
 
     test('TC-22: getCareStaffLeaves() trả về danh sách đơn xin nghỉ phép của NVCS', async () => {
@@ -456,6 +493,171 @@ describe('Care Staff Service Unit Tests (Animora v1.5 Specification)', () => {
       const res = await service.getCareStaffLeaves(15);
       expect(res).toHaveLength(2);
       expect(mockRepo.findCareStaffLeaves).toHaveBeenCalledWith(15);
+    });
+
+    test('TC-23: updateCareStep() chặn Bước 4 (409 ADDITIONAL_PAYMENT_REQUIRED) nếu đơn PREPAID tăng cân còn thiếu tiền', async () => {
+      mockRepo.findCareTaskById.mockResolvedValue({
+        appointment_item_id: 72,
+        assigned_staff_user_id: 40,
+        care_step_stage: 3,
+        item_status: 'IN_PROGRESS',
+        appointment_status: 'IN_PROGRESS',
+        payment_timing: 'PREPAID',
+        payment_status: 'UNPAID',
+        final_total_amount: 272000,
+        paid_amount: 242000,
+        weight_adjustment_delta: 30000,
+        booked_weight_kg: 3.8,
+        counter_actual_weight_kg: 5.1,
+      });
+
+      await expect(
+        service.updateCareStep({
+          appointmentItemId: 72,
+          stepStage: 4,
+          stepLabel: 'Hoàn tất & bàn giao',
+          petConditionNote: 'Sạch sẽ',
+          careStaffUserId: 40,
+          idempotencyKey: 'IDEMP-TOPUP-BLOCK',
+        })
+      ).rejects.toMatchObject({
+        statusCode: 409,
+        errorCode: 'ADDITIONAL_PAYMENT_REQUIRED',
+      });
+      expect(mockRepo.updateCareStep).not.toHaveBeenCalled();
+    });
+
+    test('TC-24: updateCareStep() vẫn cho phép Bước 4 nếu đơn POSTPAID chưa thu hoặc đơn PREPAID đã thu đủ 272k', async () => {
+      mockRepo.findCareTaskById.mockResolvedValueOnce({
+        appointment_item_id: 72,
+        assigned_staff_user_id: 40,
+        care_step_stage: 3,
+        item_status: 'IN_PROGRESS',
+        appointment_status: 'IN_PROGRESS',
+        payment_timing: 'PREPAID',
+        payment_status: 'PAID',
+        final_total_amount: 272000,
+        paid_amount: 272000,
+        weight_adjustment_delta: 30000,
+      });
+      mockRepo.updateCareStep.mockResolvedValue(204);
+
+      const res = await service.updateCareStep({
+        appointmentItemId: 72,
+        stepStage: 4,
+        stepLabel: 'Hoàn tất & bàn giao',
+        petConditionNote: 'Đã thu đủ',
+        careStaffUserId: 40,
+        idempotencyKey: 'IDEMP-TOPUP-PAID',
+      });
+      expect(res.success).toBe(true);
+      expect(res.currentStage).toBe(4);
+    });
+
+    test('TC-25: completeCareTask() cho phép NVCS hoàn tất trực tiếp từ Bước 1 (Đang làm) lên Hoàn thành (stage 4)', async () => {
+      mockRepo.lockCareTask.mockResolvedValueOnce({
+        appointment_item_id: 73,
+        appointment_id: 500,
+        sequence_order: 1,
+        assigned_staff_user_id: 40,
+        care_step_stage: 1,
+        item_status: 'IN_PROGRESS',
+        appointment_status: 'IN_PROGRESS',
+        payment_timing: 'POSTPAID',
+        payment_status: 'UNPAID',
+        final_total_amount: 60000,
+        paid_amount: 0,
+      });
+      mockRepo.updateCareStep.mockResolvedValue(205);
+
+      const res = await service.completeCareTask({
+        appointmentItemId: 73,
+        petConditionNote: 'Bé tỉnh táo, sạch sẽ',
+        careStaffUserId: 40,
+      });
+      expect(res.success).toBe(true);
+      expect(res.currentStage).toBe(4);
+      expect(mockRepo.updateCareStep).toHaveBeenCalledWith(
+        expect.objectContaining({
+          appointmentItemId: 73,
+          stepStage: 4,
+          petConditionNote: 'Bé tỉnh táo, sạch sẽ',
+        }),
+        expect.anything()
+      );
+    });
+
+    test('TC-26: completeCareTask() vẫn chặn 409 ADDITIONAL_PAYMENT_REQUIRED nếu đơn PREPAID tăng cân còn thiếu tiền', async () => {
+      mockRepo.lockCareTask.mockResolvedValueOnce({
+        appointment_item_id: 74,
+        appointment_id: 501,
+        sequence_order: 1,
+        assigned_staff_user_id: 40,
+        care_step_stage: 1,
+        item_status: 'IN_PROGRESS',
+        appointment_status: 'IN_PROGRESS',
+        payment_timing: 'PREPAID',
+        payment_status: 'PAID',
+        final_total_amount: 272000,
+        paid_amount: 242000,
+        weight_adjustment_delta: 30000,
+      });
+
+      await expect(
+        service.completeCareTask({
+          appointmentItemId: 74,
+          petConditionNote: 'Hoàn tất',
+          careStaffUserId: 40,
+        })
+      ).rejects.toMatchObject({
+        statusCode: 409,
+        errorCode: 'ADDITIONAL_PAYMENT_REQUIRED',
+      });
+      expect(mockRepo.updateCareStep).not.toHaveBeenCalled();
+    });
+
+    test('TC-27: completeCareTask() hoàn tất cả cụm nhiều appointmentItemIds trong cùng 1 transaction', async () => {
+      mockRepo.lockCareTask
+        .mockResolvedValueOnce({
+          appointment_item_id: 75,
+          appointment_id: 502,
+          sequence_order: 1,
+          assigned_staff_user_id: 40,
+          care_step_stage: 1,
+          item_status: 'IN_PROGRESS',
+          appointment_status: 'IN_PROGRESS',
+          payment_timing: 'PREPAID',
+          payment_status: 'PAID',
+          final_total_amount: 272000,
+          paid_amount: 272000,
+        })
+        .mockResolvedValueOnce({
+          appointment_item_id: 76,
+          appointment_id: 502,
+          sequence_order: 2,
+          assigned_staff_user_id: 40,
+          care_step_stage: 0,
+          item_status: 'WAITING',
+          appointment_status: 'IN_PROGRESS',
+          payment_timing: 'PREPAID',
+          payment_status: 'PAID',
+          final_total_amount: 272000,
+          paid_amount: 272000,
+        });
+      mockRepo.updateCareStep
+        .mockResolvedValueOnce(206)
+        .mockResolvedValueOnce(207);
+
+      const res = await service.completeCareTask({
+        appointmentItemId: 75,
+        appointmentItemIds: [75, 76],
+        petConditionNote: 'Tỉnh táo, sạch sẽ',
+        careStaffUserId: 40,
+      });
+
+      expect(res.success).toBe(true);
+      expect(res.completedItemIds).toEqual([75, 76]);
+      expect(mockRepo.updateCareStep).toHaveBeenCalledTimes(2);
     });
   });
 });

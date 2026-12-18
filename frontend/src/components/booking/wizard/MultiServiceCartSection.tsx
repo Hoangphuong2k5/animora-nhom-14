@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { AlertCircle, ChevronDown, ChevronUp, Clock, Plus, X } from 'lucide-react';
-import type { Language } from '@/types';
-import type { ServiceEntity } from '@/data/servicesData';
+import type { BookingWeightRangeId, Language } from '@/types';
+import { formatServicePrice, type ServiceEntity } from '@/data/servicesData';
+import { estimateServicePrice } from '@/data/serviceBookingData';
 import type { WizardMultiServicePlan } from '@/hooks/booking/bookingWizardPricing';
 
 interface MultiServiceCartSectionProps {
@@ -10,6 +11,10 @@ interface MultiServiceCartSectionProps {
   extraServiceSlugs: string[];
   activeServices: ServiceEntity[];
   plan: WizardMultiServicePlan;
+  petSpecies?: string;
+  weightRange?: BookingWeightRangeId;
+  petWeightKg?: number;
+  hasResolvedPet?: boolean;
   onToggleExtraService: (slug: string) => void;
 }
 
@@ -24,6 +29,10 @@ export const MultiServiceCartSection = ({
   extraServiceSlugs,
   activeServices,
   plan,
+  petSpecies,
+  weightRange,
+  petWeightKg,
+  hasResolvedPet = false,
   onToggleExtraService,
 }: MultiServiceCartSectionProps) => {
   const isVi = lang === 'vi';
@@ -32,7 +41,7 @@ export const MultiServiceCartSection = ({
 
   if (otherServices.length === 0) return null;
 
-  const isOpen = expanded || extraServiceSlugs.length > 0;
+  const isOpen = expanded;
 
   return (
     <div
@@ -42,6 +51,7 @@ export const MultiServiceCartSection = ({
     >
       <button
         type="button"
+        aria-expanded={isOpen}
         onClick={() => setExpanded((prev) => !prev)}
         className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left cursor-pointer hover:opacity-90 transition-opacity"
       >
@@ -71,6 +81,12 @@ export const MultiServiceCartSection = ({
           <div className="flex flex-wrap gap-1.5 pt-2">
             {otherServices.map((srv) => {
               const added = extraServiceSlugs.includes(srv.slug);
+              const chipPrice = hasResolvedPet
+                ? estimateServicePrice(srv, weightRange, petSpecies, petWeightKg)
+                : estimateServicePrice(srv, undefined, undefined, undefined);
+              const chipPriceText = hasResolvedPet
+                ? formatServicePrice(chipPrice)
+                : `${isVi ? 'Từ' : 'From'} ${formatServicePrice(chipPrice)}`;
               return (
                 <button
                   key={srv.slug}
@@ -86,7 +102,10 @@ export const MultiServiceCartSection = ({
                 >
                   {added ? <X className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
                   <span>{srv.name[lang]}</span>
-                  <span className="opacity-75">({srv.durationMinutes}p)</span>
+                  <span className="opacity-75">
+                    ({srv.durationMinutes}
+                    {isVi ? 'p' : 'm'} · {chipPriceText})
+                  </span>
                 </button>
               );
             })}
@@ -100,7 +119,7 @@ export const MultiServiceCartSection = ({
                     {idx + 1}. {item.serviceName} ({item.startTime} – {item.endTime})
                   </span>
                   <span className="font-bold tabular-nums" style={{ color: 'var(--primary)' }}>
-                    {item.finalPrice.toLocaleString('vi-VN')}₫
+                    {item.finalPrice.toLocaleString('vi-VN')}đ
                   </span>
                 </div>
               ))}

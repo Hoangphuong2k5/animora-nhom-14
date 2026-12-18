@@ -18,11 +18,20 @@ import type { ActionState } from "@/types/auth.type";
 import { fetchWrapper } from "@/utils/fetch";
 import { resolveUserRole } from "@/utils/rbac";
 
+const VN_PHONE_REGEX = /^(0|\+84)[3|5|7|8|9][0-9]{8}$/;
+
 const loginSchema = z.object({
-  email: z
+  identifier: z
     .string()
-    .min(1, "Vui lòng nhập địa chỉ email")
-    .pipe(z.email("Định dạng email không hợp lệ")),
+    .trim()
+    .min(1, "Vui lòng nhập email hoặc số điện thoại")
+    .refine(
+      (val) =>
+        val.includes("@")
+          ? z.email().safeParse(val).success
+          : VN_PHONE_REGEX.test(val.replace(/\s+/g, "")),
+      "Vui lòng nhập email hợp lệ hoặc số điện thoại Việt Nam 10 số"
+    ),
   password: z.string().min(6, "Mật khẩu phải có ít nhất 6 ký tự"),
 });
 
@@ -30,8 +39,11 @@ export async function loginAction(
   _prevState: ActionState,
   formData: FormData
 ): Promise<ActionState> {
+  const rawIdentifier = String(
+    formData.get("identifier") ?? formData.get("email") ?? ""
+  ).trim();
   const rawInput = {
-    email: String(formData.get("email") ?? "").trim(),
+    identifier: rawIdentifier,
     password: String(formData.get("password") ?? ""),
   };
 
@@ -50,12 +62,22 @@ export async function loginAction(
     };
   }
 
+  const isEmail = parsed.data.identifier.includes("@");
+  const normalizedPhone = parsed.data.identifier.replace(/\s+/g, "");
+
   // 2. Gọi API xác thực tới Backend
-  const authData = await loginService(parsed.data);
+  const authData = await loginService({
+    identifier: isEmail ? parsed.data.identifier : normalizedPhone,
+    ...(isEmail
+      ? { email: parsed.data.identifier }
+      : { phone: normalizedPhone }),
+    password: parsed.data.password,
+  });
+
   if (!authData?.accessToken) {
     return {
       success: false,
-      message: "Email hoặc mật khẩu không chính xác",
+      message: "Email/Số điện thoại hoặc mật khẩu không chính xác",
     };
   }
 
@@ -84,7 +106,7 @@ export async function loginAction(
     authData.user ??
     (await getCurrentUser(authData.accessToken)) ?? {
       id: "",
-      email: parsed.data.email,
+      email: isEmail ? parsed.data.identifier : "",
       fullName: "",
     };
   const role = resolveUserRole(currentUser);
@@ -96,7 +118,7 @@ export async function loginAction(
   };
 }
 
-export async function logoutAction(): Promise<void> {
+async function performServerLogout(): Promise<void> {
   const cookieStore = await cookies();
 
   try {
@@ -110,6 +132,10 @@ export async function logoutAction(): Promise<void> {
   cookieStore.delete({ name: COOKIE_KEYS.ACCESS_TOKEN, path: "/" });
   cookieStore.delete({ name: COOKIE_KEYS.REFRESH_TOKEN, path: "/" });
   revalidatePath("/", "layout");
+}
+
+export async function logoutAction(): Promise<void> {
+  await performServerLogout();
 
   // QUAN TRỌNG: Đặt redirect() ngoài khối try/catch để không bắt nhầm NEXT_REDIRECT
   redirect(ROUTES.LOGIN);
@@ -153,123 +179,7 @@ export async function makeRefreshToken(): Promise<boolean> {
   return true;
 }
 
-/**
- * Server Action phục vụ Dev Mode Role Switcher:
- * Tự động gán session HttpOnly Cookie chuẩn cho vai trò được chọn
- */
-export type DevQuickRole =
-  | "admin"
-  | "manager"
-  | "user"
-  | "expert-vet"
-  | "expert-vet-2"
-  | "expert-vet-3"
-  | "expert-spa"
-  | "expert-spa-2"
-  | "supplier"
-  | "receptionist";
-
-const DEV_QUICK_ROLE_CONFIG: Record<
-  DevQuickRole,
-  { tokenPrefix: string; refreshTag: string; redirectTo: string; message: string }
-> = {
-  admin: {
-    tokenPrefix: "mock-admin-token",
-    refreshTag: "admin",
-    redirectTo: "/admin",
-    message: "Đã đăng nhập vai trò Admin!",
-  },
-  manager: {
-    tokenPrefix: "mock-manager-token",
-    refreshTag: "manager",
-    redirectTo: "/manager",
-    message: "Đã đăng nhập vai trò Manager!",
-  },
-  user: {
-    tokenPrefix: "mock-user-token",
-    refreshTag: "user",
-    redirectTo: "/",
-    message: "Đã đăng nhập vai trò User!",
-  },
-  "expert-vet": {
-    tokenPrefix: "mock-expert-vet-token",
-    refreshTag: "expert-vet",
-    redirectTo: "/expert",
-    message: "Đã đăng nhập vai trò Bác sĩ thú y (BS. Lê Huy Hoàng)!",
-  },
-  "expert-vet-2": {
-    tokenPrefix: "mock-expert-vet-2-token",
-    refreshTag: "expert-vet-2",
-    redirectTo: "/expert",
-    message: "Đã đăng nhập vai trò Bác sĩ thú y (BS. Ngô Phước Toàn)!",
-  },
-  "expert-vet-3": {
-    tokenPrefix: "mock-expert-vet-3-token",
-    refreshTag: "expert-vet-3",
-    redirectTo: "/expert",
-    message: "Đã đăng nhập vai trò Bác sĩ thú y (BS. Hoàng Phương)!",
-  },
-  "expert-spa": {
-    tokenPrefix: "mock-expert-spa-token",
-    refreshTag: "expert-spa",
-    redirectTo: "/expert",
-    message: "Đã đăng nhập vai trò NV Chăm sóc (Phan Thị Đình Thùy)!",
-  },
-  "expert-spa-2": {
-    tokenPrefix: "mock-expert-spa-2-token",
-    refreshTag: "expert-spa-2",
-    redirectTo: "/expert",
-    message: "Đã đăng nhập vai trò NV Chăm sóc (Nguyễn Văn Tuấn Anh)!",
-  },
-  supplier: {
-    tokenPrefix: "mock-supplier-token",
-    refreshTag: "supplier",
-    redirectTo: "/supplier",
-    message: "Đã đăng nhập vai trò Nhà cung cấp (Supplier)!",
-  },
-  receptionist: {
-    tokenPrefix: "mock-receptionist-token",
-    refreshTag: "receptionist",
-    redirectTo: "/receptionist",
-    message: "Đã đăng nhập vai trò Lễ tân (LT. Trần Ngọc Bảo Trâm)!",
-  },
-};
-
-export async function devQuickLoginAction(
-  role: DevQuickRole
-): Promise<{ success: boolean; redirectTo: string; message: string }> {
-  const cookieStore = await cookies();
-  const config = DEV_QUICK_ROLE_CONFIG[role] ?? DEV_QUICK_ROLE_CONFIG.user;
-  const token = `${config.tokenPrefix}-${Date.now()}`;
-  const refreshToken = `mock-refresh-token-${config.refreshTag}-${Date.now()}`;
-
-  cookieStore.set(COOKIE_KEYS.ACCESS_TOKEN, token, {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
-    path: "/",
-    maxAge: 60 * 60,
-  });
-
-  cookieStore.set(COOKIE_KEYS.REFRESH_TOKEN, refreshToken, {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
-    path: "/",
-    maxAge: 60 * 60 * 24 * 7,
-  });
-
-  return {
-    success: true,
-    redirectTo: config.redirectTo,
-    message: config.message,
-  };
-}
-
-/**
- * Server Action lấy trạng thái phiên làm việc hiện tại cho Dev Widget
- */
-export async function devGetSessionInfoAction(): Promise<{
+export interface ServerSessionInfo {
   isLoggedIn: boolean;
   id?: string | number;
   role: "admin" | "manager" | "user" | "expert" | "supplier" | "receptionist" | "guest";
@@ -277,7 +187,12 @@ export async function devGetSessionInfoAction(): Promise<{
   employmentType?: "full_time";
   email?: string;
   fullName?: string;
-}> {
+}
+
+/**
+ * Server Action đọc phiên làm việc thật từ HttpOnly Cookie + Backend `/auth/me`.
+ */
+export async function getServerSessionInfoAction(): Promise<ServerSessionInfo> {
   const cookieStore = await cookies();
   const token = cookieStore.get(COOKIE_KEYS.ACCESS_TOKEN)?.value;
   if (!token) {
@@ -310,14 +225,17 @@ export async function devGetSessionInfoAction(): Promise<{
 }
 
 /**
- * Server Action đăng xuất nhanh cho Dev Widget
+ * Alias tương thích cho các cổng Wave 4 đang gọi `devGetSessionInfoAction`.
+ * Hoàn toàn đọc phiên thật từ Backend `/auth/me`, không còn mock bypass.
+ */
+export async function devGetSessionInfoAction(): Promise<ServerSessionInfo> {
+  return getServerSessionInfoAction();
+}
+
+/**
+ * Server Action đăng xuất gọi `/auth/logout` thu hồi session Backend và xóa HttpOnly Cookie.
  */
 export async function devLogoutAction(): Promise<{ success: boolean }> {
-  const cookieStore = await cookies();
-  cookieStore.set(COOKIE_KEYS.ACCESS_TOKEN, "", { path: "/", maxAge: 0 });
-  cookieStore.set(COOKIE_KEYS.REFRESH_TOKEN, "", { path: "/", maxAge: 0 });
-  cookieStore.delete({ name: COOKIE_KEYS.ACCESS_TOKEN, path: "/" });
-  cookieStore.delete({ name: COOKIE_KEYS.REFRESH_TOKEN, path: "/" });
-  revalidatePath("/", "layout");
+  await performServerLogout();
   return { success: true };
 }

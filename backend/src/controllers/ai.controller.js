@@ -14,12 +14,28 @@ class AiController {
   }
 
   async chatDirect(req, res) {
-    const { message, history } = req.body;
-    if (!message || typeof message !== 'string' || !message.trim()) {
-      return res.status(400).json({ success: false, message: 'Nội dung tin nhắn không được để trống' });
-    }
-    const data = await this.aiService.quickChat({ message: message.trim(), history: history || [] });
-    return successResponse(res, data, 'Trợ lý AI đã phản hồi');
+    const {
+      message,
+      prompt,
+      history = [],
+      lang,
+      petId = null,
+      currentPage = null,
+      conversationId = null,
+      persist = false,
+    } = req.body;
+    const data = await this.aiService.quickChat({
+      message: message ?? prompt,
+      history: history.slice(-10),
+      lang,
+      userId: req.user?.id ?? req.user?.user_id ?? null,
+      userRole: req.user?.role_code || req.user?.role || null,
+      petId,
+      currentPage,
+      conversationId,
+      persist,
+    });
+    return successResponse(res, { ...data, content: data.reply }, 'Trợ lý AI đã phản hồi');
   }
 
   async openConversation(req, res) {
@@ -38,7 +54,10 @@ class AiController {
   }
 
   async sendMessage(req, res) {
-    const data = await this.aiService.sendMessage(req.user.id, req.params.id, req.body.content);
+    const data = await this.aiService.sendMessage(req.user.id, req.params.id, req.body.content, {
+      lang: req.body.lang || 'vi',
+      currentPage: req.body.currentPage || null,
+    });
     return successResponse(res, data, 'Trợ lý AI đã phản hồi', 201);
   }
 }

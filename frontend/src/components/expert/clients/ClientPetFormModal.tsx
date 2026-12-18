@@ -121,7 +121,7 @@ export function ClientPetFormModal({
           <div className="p-3.5 rounded-2xl bg-zinc-50 dark:bg-card border border-zinc-200 dark:border-border space-y-1.5">
             <div className="flex items-center justify-between">
               <span className="text-[10px] font-bold uppercase text-zinc-400">
-                Thông tin định danh gốc (Khách hàng / Lễ tân tạo — Chỉ đọc)
+                Thông tin thú cưng
               </span>
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
                 <Lock className="w-2.5 h-2.5" />

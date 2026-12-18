@@ -1,58 +1,48 @@
 import { EntitySchema } from 'typeorm';
 
 /**
- * Entities phân hệ Thông báo & Audit log - bảng NotificationTemplates, Notifications, AuditLogs
+ * Entities phân hệ Thông báo & Nhật ký hệ thống — khớp 100% Animora.sql
+ * (`dbo.system_notifications`, `dbo.system_audit_logs`).
  */
-const NotificationTemplateEntity = new EntitySchema({
-  name: 'NotificationTemplate',
-  tableName: 'NotificationTemplates',
-  columns: {
-    NotificationTemplateID: { type: 'int', primary: true, generated: 'increment' },
-    TemplateCode: { type: 'nvarchar', length: 100, unique: true, nullable: false },
-    TemplateName: { type: 'nvarchar', length: 150, nullable: false },
-    Channel: { type: 'nvarchar', length: 30, nullable: false },
-    SubjectTemplate: { type: 'nvarchar', length: 300, nullable: true },
-    BodyTemplate: { type: 'nvarchar', length: 'MAX', nullable: false },
-    IsActive: { type: 'bit', default: true },
-  },
-});
-
 const NotificationEntity = new EntitySchema({
   name: 'Notification',
-  tableName: 'Notifications',
+  tableName: 'system_notifications',
   columns: {
-    NotificationID: { type: 'bigint', primary: true, generated: 'increment' },
-    UserID: { type: 'bigint', nullable: false },
-    NotificationTemplateID: { type: 'int', nullable: true },
-    Title: { type: 'nvarchar', length: 250, nullable: false },
-    MessageContent: { type: 'nvarchar', length: 2000, nullable: false },
-    NotificationType: { type: 'nvarchar', length: 50, nullable: true },
-    RelatedEntityType: { type: 'nvarchar', length: 100, nullable: true },
-    RelatedEntityID: { type: 'bigint', nullable: true },
-    IsRead: { type: 'bit', default: false },
-    SentAt: { type: 'datetime2', precision: 0, createDate: true },
-    ReadAt: { type: 'datetime2', precision: 0, nullable: true },
+    notification_id: { type: 'bigint', primary: true, generated: 'increment' },
+    recipient_user_id: { type: 'bigint', nullable: false },
+    severity: { type: 'nvarchar', length: 15, default: 'INFO' },
+    notification_type: { type: 'nvarchar', length: 60, nullable: false },
+    title: { type: 'nvarchar', length: 250, nullable: false },
+    content: { type: 'nvarchar', length: 1500, nullable: false },
+    reference_type: { type: 'nvarchar', length: 50, nullable: true },
+    reference_id: { type: 'nvarchar', length: 50, nullable: true },
+    is_read: { type: 'bit', default: false },
+    read_at: { type: 'datetime2', precision: 0, nullable: true },
+    created_at: { type: 'datetime2', precision: 0, createDate: true },
   },
 });
 
 const AuditLogEntity = new EntitySchema({
   name: 'AuditLog',
-  tableName: 'AuditLogs',
+  tableName: 'system_audit_logs',
   columns: {
-    AuditLogID: { type: 'bigint', primary: true, generated: 'increment' },
-    ActorUserID: { type: 'bigint', nullable: true },
-    Action: { type: 'nvarchar', length: 100, nullable: false },
-    EntityName: { type: 'nvarchar', length: 150, nullable: false },
-    EntityID: { type: 'nvarchar', length: 100, nullable: true },
-    OldValues: { type: 'nvarchar', length: 'MAX', nullable: true },
-    NewValues: { type: 'nvarchar', length: 'MAX', nullable: true },
-    Reason: { type: 'nvarchar', length: 2000, nullable: true },
-    IsEmergency: { type: 'bit', default: false },
-    IPAddress: { type: 'nvarchar', length: 45, nullable: true },
-    UserAgent: { type: 'nvarchar', length: 500, nullable: true },
-    CreatedAt: { type: 'datetime2', precision: 0, createDate: true },
+    audit_id: { type: 'bigint', primary: true, generated: 'increment' },
+    audit_group: { type: 'nvarchar', length: 30, nullable: false },
+    actor_user_id: { type: 'bigint', nullable: true },
+    actor_role_code: { type: 'nvarchar', length: 10, nullable: true },
+    action_code: { type: 'nvarchar', length: 100, nullable: false },
+    entity_name: { type: 'nvarchar', length: 100, nullable: false },
+    entity_id: { type: 'nvarchar', length: 50, nullable: true },
+    old_values_json: { type: 'nvarchar', length: 'MAX', nullable: true },
+    new_values_json: { type: 'nvarchar', length: 'MAX', nullable: true },
+    reason: { type: 'nvarchar', length: 500, nullable: true },
+    ip_address: { type: 'nvarchar', length: 50, nullable: true },
+    created_at: { type: 'datetime2', precision: 0, createDate: true },
   },
 });
+
+// Keep named export alias for legacy data-source imports
+const NotificationTemplateEntity = NotificationEntity;
 
 export { NotificationTemplateEntity, NotificationEntity, AuditLogEntity };
 export default { NotificationTemplateEntity, NotificationEntity, AuditLogEntity };

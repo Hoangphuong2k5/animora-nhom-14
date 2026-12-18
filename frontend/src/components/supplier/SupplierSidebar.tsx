@@ -25,7 +25,6 @@ export default function SupplierSidebar() {
   return (
     <PortalSidebar
       brandHref="/supplier"
-      subtitle="Supplier"
       menuItems={menuItems}
     />
   );

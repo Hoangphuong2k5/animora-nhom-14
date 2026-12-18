@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  ArrowLeft,
   CalendarCheck,
   Home,
   LogOut,
@@ -8,6 +9,8 @@ import {
 } from 'lucide-react';
 import { Language, AuthMode, UserAccount, PageId } from '@/types';
 import { translations } from '@/data/translations';
+import LanguageSwitcher from '@/components/shared/LanguageSwitcher';
+import ThemeToggle from '@/components/shared/ThemeToggle';
 import { ANIMORA_LOGO_SRC } from './shared/authConstants';
 import { useAuthFlows } from './shared/useAuthFlows';
 import { useAccountManagement } from './shared/useAccountManagement';
@@ -94,6 +97,11 @@ export const AuthPage = ({
     lang,
     currentUser,
     onUpdateUser,
+    onRequireRelogin: () => {
+      onLogout();
+      setMode('login');
+      onNavigate('login');
+    },
     setErrorMsg,
     setSuccessBanner,
   });
@@ -134,6 +142,39 @@ export const AuthPage = ({
     >
       {/* LEFT COLUMN: Auth Form Container */}
       <div className="w-full lg:w-[48%] xl:w-[45%] flex flex-col justify-between items-center px-6 sm:px-10 lg:px-12 py-3 sm:py-4 relative z-10 min-h-screen">
+        {/* Compact Top Utility Bar: Back to Home + Language + Theme */}
+        <div className="w-full max-w-[420px] flex items-center justify-between gap-2 pb-2">
+          <button
+            type="button"
+            data-testid="auth-back-home-btn"
+            onClick={() => {
+              clearPendingAuthAction();
+              onNavigate('home');
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold border transition-colors hover:bg-[var(--surface-2)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)] cursor-pointer"
+            style={{
+              borderColor: 'var(--border)',
+              color: 'var(--text)',
+              backgroundColor: 'var(--surface)',
+            }}
+          >
+            <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+            <span>{lang === 'vi' ? 'Về trang chủ' : 'Back to home'}</span>
+          </button>
+
+          <div className="flex items-center gap-1.5">
+            <LanguageSwitcher
+              lang={lang}
+              onToggleLang={onToggleLang}
+              tooltipId="auth-lang-tooltip"
+            />
+            <ThemeToggle
+              darkMode={darkMode}
+              onToggleDarkMode={onToggleDarkMode}
+            />
+          </div>
+        </div>
+
         {/* Center Form Body */}
         <div className="w-full max-w-[420px] mx-auto my-auto py-0.5">
           {/* Brand Header */}
@@ -145,7 +186,7 @@ export const AuthPage = ({
                 onNavigate('home');
               }}
               title={lang === 'vi' ? 'Quay về Trang chủ Animora' : 'Back to Animora Home'}
-              className="group inline-flex items-center gap-2 mb-1.5 cursor-pointer focus:outline-none"
+              className="group inline-flex items-center gap-2 mb-1.5 cursor-pointer rounded-full px-1 py-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]"
             >
               <div
                 className="relative flex items-center justify-center w-8 h-8 rounded-full shadow-sm group-hover:scale-105 transition-transform overflow-hidden border-2"

@@ -24,7 +24,6 @@ import type {
 import {
   calculateServiceEndTime,
   estimateServicePrice,
-  getWeightRangeLabel,
 } from "@/data/serviceBookingData";
 import { formatDateDdMmYyyy } from "@/utils/dateFormat";
 import type { BookingWeightRangeId } from "@/types";
@@ -32,6 +31,7 @@ import { ShopVoucherPicker } from "@/components/shop/shared/ShopVoucherPicker";
 
 export type CounterPaymentOption =
   | "postpaid_cash"
+  | "postpaid_bank"
   | "prepaid_cash"
   | "prepaid_bank";
 
@@ -41,6 +41,7 @@ interface CounterPosSummaryTicketProps {
   weightRange: BookingWeightRangeId;
   petType?: string;
   petSpecies?: string;
+  petWeightKg?: number;
   selectedServices: ServiceEntity[];
   sequentialLines?: PosSequentialServiceLinePreview[];
   sequentialError?: string | null;
@@ -60,6 +61,7 @@ interface CounterPosSummaryTicketProps {
   paymentOption: CounterPaymentOption;
   note: string;
   canSubmit: boolean;
+  isSubmitting?: boolean;
   onApplyVoucher?: (code: string) => void;
   onRemoveVoucher?: () => void;
   onChangePaymentOption: (opt: CounterPaymentOption) => void;
@@ -73,6 +75,7 @@ export function CounterPosSummaryTicket({
   weightRange,
   petType = "Chó",
   petSpecies,
+  petWeightKg,
   selectedServices,
   sequentialLines = [],
   sequentialError = null,
@@ -92,6 +95,7 @@ export function CounterPosSummaryTicket({
   paymentOption,
   note,
   canSubmit,
+  isSubmitting = false,
   onApplyVoucher,
   onRemoveVoucher,
   onChangePaymentOption,
@@ -102,6 +106,8 @@ export function CounterPosSummaryTicket({
     typeof finalTotalPrice === "number"
       ? finalTotalPrice
       : Math.max(0, totalPrice - voucherDiscountAmount);
+  const isPrepaidSelected = paymentOption.startsWith("prepaid_");
+  const isBankSelected = paymentOption.endsWith("_bank");
   const isPostpaidLocked = Boolean(violationAssessment?.isPostpaidLocked);
   const endTime = timeSlot
     ? calculateServiceEndTime(timeSlot, totalDurationMinutes || 45)
@@ -117,7 +123,7 @@ export function CounterPosSummaryTicket({
     (s) => s.dependsOnWeight
   );
   const shouldWarnPrepaidDeclaredWeight =
-    paymentOption !== "postpaid_cash" &&
+    isPrepaidSelected &&
     hasWeightBasedSelected &&
     Boolean(selectedPet) &&
     !selectedPet?.lockedByVet;
@@ -156,7 +162,11 @@ export function CounterPosSummaryTicket({
             </span>
             <span className="font-bold text-zinc-900 dark:text-foreground text-right">
               {selectedCustomer
-                ? `${selectedCustomer.fullName} (${selectedCustomer.phone})`
+                ? `${selectedCustomer.fullName} (${
+                    selectedCustomer.phone ||
+                    selectedCustomer.email ||
+                    "Chưa cập nhật SĐT"
+                  })`
                 : "Chưa chọn khách"}
             </span>
           </div>
@@ -167,7 +177,7 @@ export function CounterPosSummaryTicket({
             </span>
             <span className="font-bold text-zinc-900 dark:text-foreground text-right">
               {selectedPet
-                ? `${selectedPet.name} • ${selectedPet.species} • ${selectedPet.weightKg}kg (${getWeightRangeLabel(weightRange, "vi")})`
+                ? `${selectedPet.name} • ${selectedPet.species} • ${selectedPet.weightKg}kg`
                 : "Chưa chọn bé"}
             </span>
           </div>
@@ -242,7 +252,8 @@ export function CounterPosSummaryTicket({
                 const p = estimateServicePrice(
                   srv,
                   weightRange,
-                  petSpecies || petType
+                  petSpecies || petType,
+                  petWeightKg
                 );
                 return (
                   <div
@@ -310,74 +321,118 @@ export function CounterPosSummaryTicket({
         </div>
 
         {/* Counter Payment Options */}
-        <div className="space-y-2">
+        <div className="space-y-2.5">
           <div className="font-bold text-zinc-700 dark:text-zinc-300">
             Thanh toán tại quầy
           </div>
 
-          <div className="space-y-1.5">
+          {/* 1. Thời điểm thanh toán */}
+          <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
               disabled={isPostpaidLocked}
-              onClick={() => onChangePaymentOption("postpaid_cash")}
-              className={`w-full p-2.5 rounded-xl border text-left transition-all flex items-center justify-between gap-2 ${
+              onClick={() =>
+                onChangePaymentOption(
+                  isBankSelected ? "postpaid_bank" : "postpaid_cash"
+                )
+              }
+              className={`p-2.5 rounded-xl border text-left transition-all flex flex-col gap-0.5 ${
                 isPostpaidLocked
                   ? "bg-zinc-100 dark:bg-muted/40 border-zinc-200 dark:border-border text-zinc-400 cursor-not-allowed"
-                  : paymentOption === "postpaid_cash"
-                  ? "border-[#6B1F2E] bg-[#6B1F2E]/5 dark:border-[#FF7F6B] dark:bg-[#FF7F6B]/10 font-bold cursor-pointer"
+                  : !isPrepaidSelected
+                  ? "border-[#6B1F2E] bg-[#6B1F2E]/5 dark:border-[#FF7F6B] dark:bg-[#FF7F6B]/10 text-[#6B1F2E] dark:text-[#FF7F6B] font-bold cursor-pointer"
                   : "border-zinc-200 dark:border-border hover:border-[#6B1F2E]/40 cursor-pointer"
               }`}
             >
-              <span className="inline-flex items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold">
                 {isPostpaidLocked ? (
-                  <Lock className="w-3.5 h-3.5 text-rose-500" />
+                  <Lock className="w-3.5 h-3.5 text-rose-500 shrink-0" />
                 ) : (
-                  <Banknote className="w-3.5 h-3.5 text-emerald-600" />
+                  <Clock className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
                 )}
-                <span>Trả sau tại quầy (Thu sau khi làm)</span>
+                <span>Trả sau khi làm</span>
               </span>
-              {isPostpaidLocked && (
-                <span className="text-[10px] font-bold text-rose-600">
-                  Bị khóa ({violationAssessment?.prepaidCompletedSinceLock ?? 0}/2)
-                </span>
-              )}
-            </button>
-            {isPostpaidLocked && (
-              <p className="text-[10px] text-rose-600 dark:text-rose-400 px-1">
-                Tiến độ mở khóa trả sau:{" "}
-                <strong>
-                  {violationAssessment?.prepaidCompletedSinceLock ?? 0}/2 ca trả
-                  trước hoàn thành
-                </strong>
-                .
-              </p>
-            )}
-
-            <button
-              type="button"
-              onClick={() => onChangePaymentOption("prepaid_cash")}
-              className={`w-full p-2.5 rounded-xl border text-left transition-all flex items-center gap-2 cursor-pointer ${
-                paymentOption === "prepaid_cash"
-                  ? "border-[#6B1F2E] bg-[#6B1F2E]/5 dark:border-[#FF7F6B] dark:bg-[#FF7F6B]/10 font-bold"
-                  : "border-zinc-200 dark:border-border hover:border-[#6B1F2E]/40"
-              }`}
-            >
-              <Banknote className="w-3.5 h-3.5 text-[#6B1F2E] dark:text-[#FF7F6B]" />
-              <span>Trả trước — Tiền mặt nộp tại quầy</span>
+              <span className="text-[10px] font-medium text-zinc-500 dark:text-muted-foreground pl-5">
+                {isPostpaidLocked
+                  ? `Bị khóa (${violationAssessment?.prepaidCompletedSinceLock ?? 0}/2)`
+                  : "Thu tại quầy sau ca"}
+              </span>
             </button>
 
             <button
               type="button"
-              onClick={() => onChangePaymentOption("prepaid_bank")}
-              className={`w-full p-2.5 rounded-xl border text-left transition-all flex items-center gap-2 cursor-pointer ${
-                paymentOption === "prepaid_bank"
-                  ? "border-[#6B1F2E] bg-[#6B1F2E]/5 dark:border-[#FF7F6B] dark:bg-[#FF7F6B]/10 font-bold"
+              onClick={() =>
+                onChangePaymentOption(
+                  isBankSelected ? "prepaid_bank" : "prepaid_cash"
+                )
+              }
+              className={`p-2.5 rounded-xl border text-left transition-all flex flex-col gap-0.5 cursor-pointer ${
+                isPrepaidSelected
+                  ? "border-[#6B1F2E] bg-[#6B1F2E]/5 dark:border-[#FF7F6B] dark:bg-[#FF7F6B]/10 text-[#6B1F2E] dark:text-[#FF7F6B] font-bold"
                   : "border-zinc-200 dark:border-border hover:border-[#6B1F2E]/40"
               }`}
             >
-              <CreditCard className="w-3.5 h-3.5 text-sky-600" />
-              <span>Trả trước — Chuyển khoản / QR</span>
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold">
+                <Zap className="w-3.5 h-3.5 text-[#FF7F6B] shrink-0" />
+                <span>Trả trước ngay</span>
+              </span>
+              <span className="text-[10px] font-medium text-zinc-500 dark:text-muted-foreground pl-5">
+                Thu ngay khi tạo lịch
+              </span>
             </button>
+          </div>
+
+          {isPostpaidLocked && (
+            <p className="text-[10px] text-rose-600 dark:text-rose-400 px-1">
+              Tiến độ mở khóa trả sau:{" "}
+              <strong>
+                {violationAssessment?.prepaidCompletedSinceLock ?? 0}/2 ca trả
+                trước hoàn thành
+              </strong>
+              .
+            </p>
+          )}
+
+          {/* 2. Phương thức thanh toán (áp dụng cho cả Trả sau và Trả trước) */}
+          <div className="p-2.5 rounded-xl bg-zinc-50/80 dark:bg-muted/40 border border-zinc-200/80 dark:border-border space-y-1.5">
+            <div className="text-[11px] font-bold text-zinc-600 dark:text-zinc-300">
+              Phương thức thanh toán
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  onChangePaymentOption(
+                    isPrepaidSelected ? "prepaid_cash" : "postpaid_cash"
+                  )
+                }
+                className={`py-2 px-2 rounded-lg border text-[11px] whitespace-nowrap transition-all inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                  !isBankSelected
+                    ? "bg-[#6B1F2E] text-white border-[#6B1F2E] dark:bg-[#FF7F6B] dark:text-zinc-950 dark:border-[#FF7F6B] font-bold shadow-2xs"
+                    : "bg-white dark:bg-card text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-border hover:border-[#6B1F2E]/40 font-semibold"
+                }`}
+              >
+                <Banknote className="w-3.5 h-3.5 shrink-0" />
+                <span>Tiền mặt</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  onChangePaymentOption(
+                    isPrepaidSelected ? "prepaid_bank" : "postpaid_bank"
+                  )
+                }
+                className={`py-2 px-2 rounded-lg border text-[11px] whitespace-nowrap transition-all inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                  isBankSelected
+                    ? "bg-[#6B1F2E] text-white border-[#6B1F2E] dark:bg-[#FF7F6B] dark:text-zinc-950 dark:border-[#FF7F6B] font-bold shadow-2xs"
+                    : "bg-white dark:bg-card text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-border hover:border-[#6B1F2E]/40 font-semibold"
+                }`}
+              >
+                <CreditCard className="w-3.5 h-3.5 shrink-0" />
+                <span>Chuyển khoản</span>
+              </button>
+            </div>
           </div>
 
           {shouldWarnPrepaidDeclaredWeight && selectedPet && (
@@ -425,7 +480,9 @@ export function CounterPosSummaryTicket({
               : "bg-[#6B1F2E] hover:bg-[#581825]"
           }`}
         >
-          {bookingMode === "walk_in_now" ? (
+          {isSubmitting ? (
+            <span>Đang tạo lịch hẹn...</span>
+          ) : bookingMode === "walk_in_now" ? (
             <>
               <Zap className="w-4 h-4" />
               Tạo Lịch &amp; Check-in Ngay

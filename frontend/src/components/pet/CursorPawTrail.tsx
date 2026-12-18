@@ -11,13 +11,22 @@ interface PawStep {
   birthTime: number;
 }
 
-const STEP_DISTANCE = 36; // Minimum px between consecutive paw prints
-const MIN_STEP_INTERVAL = 50; // Minimum ms between steps
-const PAW_LIFESPAN_MS = 1800; // How long each paw stays on screen
+const STEP_DISTANCE = 40; // Minimum px between consecutive paw prints
+const MIN_STEP_INTERVAL = 55; // Minimum ms between steps
+const PAW_LIFESPAN_MS = 1150; // Crisp, gentle lifespan so background stays uncluttered
 
-export const CursorPawTrail = () => {
+interface CursorPawTrailProps {
+  darkMode?: boolean;
+}
+
+export const CursorPawTrail = ({ darkMode = false }: CursorPawTrailProps) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [enabled, setEnabled] = useState<boolean>(true);
+  const darkModeRef = useRef<boolean>(darkMode);
+  const [enabled, setEnabled] = useState<boolean>(false);
+
+  useEffect(() => {
+    darkModeRef.current = darkMode;
+  }, [darkMode]);
 
   useEffect(() => {
     let cancelled = false;
@@ -26,13 +35,9 @@ export const CursorPawTrail = () => {
       try {
         const savedEffects = localStorage.getItem('animora_effects_enabled');
         const savedPerf = localStorage.getItem('animora_performance_mode');
-        if (savedEffects === 'false' || savedPerf === 'true') {
-          setEnabled(false);
-        } else {
-          setEnabled(true);
-        }
+        setEnabled(savedEffects === 'true' && savedPerf !== 'true');
       } catch {
-        setEnabled(true);
+        setEnabled(false);
       }
     });
 
@@ -133,7 +138,7 @@ export const CursorPawTrail = () => {
         } else {
           const progress = age / PAW_LIFESPAN_MS;
           // Fade out smoothly using ease-out
-          const alpha = (1 - progress) * 0.85;
+          const alpha = (1 - progress) * 0.48;
           drawPaw(ctx, paw, alpha);
           i++;
         }
@@ -173,12 +178,18 @@ export const CursorPawTrail = () => {
       lastPos = { x, y };
       lastTime = now;
 
+      const isDark = darkModeRef.current;
       paws.push({
         x: x + perpX,
         y: y + perpY,
         angleRad: moveAngleRad + (isLeft ? -0.1 : 0.1),
-        scale: 0.88 + (stepCount % 3) * 0.08,
-        color: stepCount % 2 === 0 ? '#FF7F6B' : '#6B1F2E',
+        scale: 0.86 + (stepCount % 3) * 0.07,
+        color:
+          stepCount % 2 === 0
+            ? '#FF7F6B'
+            : isDark
+              ? '#F4B6C2'
+              : '#8C3246',
         birthTime: now,
       });
 
@@ -205,7 +216,8 @@ export const CursorPawTrail = () => {
   return (
     <canvas
       ref={canvasRef}
-      className="pointer-events-none fixed inset-0 z-30 select-none"
+      data-testid="cursor-paw-trail"
+      className="pointer-events-none fixed inset-0 z-[2] select-none"
       aria-hidden="true"
     />
   );

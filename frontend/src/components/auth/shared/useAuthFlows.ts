@@ -1,34 +1,23 @@
 import React, { useState } from 'react';
 import { AuthMode, Language, PageId, UserAccount } from '@/types';
 import { translations } from '@/data/translations';
-import { CONTACT_INFO } from '@/constants/contact.constant';
-import { validateLoginInput, validateRegisterInput } from '@/utils/petLogic';
-import { ApiError } from '@/services/animora/apiClient';
+import { validateLoginInput, validateRegisterInput } from '@/policies/petLogic';
 import {
   forgotPasswordUser,
+  getAddressesUser,
+  googleLoginUser,
   loginUser,
   registerUser,
   resetPasswordUser,
 } from '@/services/animora/authApi';
-import { DEMO_OTP_CODE } from './authConstants';
-import {
-  buildGmailUser,
-  buildModalFallbackUser,
-  buildRegisteredUser,
-  findUserByIdentifier,
-  hasKnownAccount,
-  mapBackendUserToAccount,
-} from './authFlowHelpers';
-
-const isOfflineOrServerError = (err: unknown): boolean =>
-  !(err instanceof ApiError) || err.status >= 500;
+import { mapBackendUserToAccount } from './authFlowHelpers';
 
 export interface UseAuthFlowsParams {
   variant: 'page' | 'modal';
   lang: Language;
   mode: AuthMode;
   setMode: (mode: AuthMode) => void;
-  registeredUsers: UserAccount[];
+  registeredUsers?: UserAccount[];
   onLoginSuccess: (user: UserAccount) => void;
   onRegisterSuccess: (user: UserAccount) => void;
   onResetPasswordSuccess?: (identifier: string, newPassword: string) => void;
@@ -40,14 +29,13 @@ export interface UseAuthFlowsParams {
 
 /**
  * Shared authentication flows for both AuthPage and LoginModal:
- * Login, Register, Google/Gmail Quick Picker, Demo Login, and unified OTP Password Reset.
+ * Real Backend Login, Register, Google OAuth 2.0, and Password Reset.
  */
 export function useAuthFlows({
   variant,
   lang,
   mode,
   setMode,
-  registeredUsers,
   onLoginSuccess,
   onRegisterSuccess,
   onResetPasswordSuccess,
@@ -58,19 +46,12 @@ export function useAuthFlows({
 }: UseAuthFlowsParams) {
   const t = translations[lang].loginModal;
 
-  const [gmailPickerOpen, setGmailPickerOpen] = useState(false);
-  const [customGmailMode, setCustomGmailMode] = useState(false);
-  const [customGmailName, setCustomGmailName] = useState('');
-  const [customGmailAddress, setCustomGmailAddress] = useState('');
-  const [customGmailPhone, setCustomGmailPhone] = useState('');
-
-  const [loginIdentifier, setLoginIdentifier] = useState(
-    variant === 'page' ? CONTACT_INFO.email : ''
-  );
-  const [loginPassword, setLoginPassword] = useState(variant === 'page' ? '123456' : '');
+  const [loginIdentifier, setLoginIdentifier] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
   const [showLoginPass, setShowLoginPass] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
   const [isSubmittingLogin, setIsSubmittingLogin] = useState(false);
+  const [isSubmittingGoogle, setIsSubmittingGoogle] = useState(false);
 
   const [regName, setRegName] = useState('');
   const [regEmail, setRegEmail] = useState('');
@@ -79,7 +60,7 @@ export function useAuthFlows({
   const [regConfirmPassword, setRegConfirmPassword] = useState('');
   const [showRegPass, setShowRegPass] = useState(false);
   const [showRegConfirmPass, setShowRegConfirmPass] = useState(false);
-  const [agreeTerms, setAgreeTerms] = useState(true);
+  const [agreeTerms, setAgreeTerms] = useState(false);
   const [isSubmittingRegister, setIsSubmittingRegister] = useState(false);
 
   const [forgotIdentifier, setForgotIdentifier] = useState('');
@@ -87,79 +68,58 @@ export function useAuthFlows({
   const [forgotNewPass, setForgotNewPass] = useState('');
   const [forgotConfirmPass, setForgotConfirmPass] = useState('');
   const [forgotStep, setForgotStep] = useState<1 | 2>(1);
+  const [isSendingOtp, setIsSendingOtp] = useState(false);
+  const [isResettingPassword, setIsResettingPassword] = useState(false);
 
   const resetGmailPicker = () => {
-    setGmailPickerOpen(false);
-    setCustomGmailMode(false);
+    // Kept as a no-op compatibility hook for modal/page mode switchers
   };
 
-  const handleGmailAccountSelect = (account: {
-    fullName: string;
-    email: string;
-    phone: string;
-  }) => {
-    setErrorMsg('');
-    const existing = findUserByIdentifier(
-      registeredUsers,
-      account.email.trim().toLowerCase()
-    );
-    if (existing) {
-      onLoginSuccess(existing);
-      resetGmailPicker();
-      onCloseModal?.();
-      return;
+  const hydrateAddressesIfOwner = async (user: UserAccount): Promise<UserAccount> => {
+    if (user.role !== 'owner') return user;
+    try {
+      const addresses = await getAddressesUser();
+      return { ...user, addresses };
+    } catch {
+      return user;
     }
-
-    const gmailUser = buildGmailUser(account, lang);
-    if (mode === 'register') {
-      onRegisterSuccess(gmailUser);
-    } else {
-      onLoginSuccess(gmailUser);
-    }
-    resetGmailPicker();
-    onCloseModal?.();
   };
 
-  const handleCustomGmailSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleGoogleCredentialLogin = async (credential: string) => {
+    if (!credential) return;
     setErrorMsg('');
-    const rawEmail = customGmailAddress.trim().toLowerCase();
-    const finalEmail = rawEmail.includes('@') ? rawEmail : `${rawEmail}@gmail.com`;
-
-    if (
-      !/^[^\s@]+@gmail\.com$/i.test(finalEmail) &&
-      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(finalEmail)
-    ) {
-      setErrorMsg(
-        lang === 'vi'
-          ? 'Vui lòng nhập địa chỉ Gmail hợp lệ (ví dụ: tenban@gmail.com).'
-          : 'Please enter a valid Gmail address (e.g., yourname@gmail.com).'
+    setIsSubmittingGoogle(true);
+    try {
+      const beUser = await googleLoginUser(credential);
+      const mappedUser = await hydrateAddressesIfOwner(
+        mapBackendUserToAccount(beUser)
       );
-      return;
+      if (mode === 'register') {
+        onRegisterSuccess(mappedUser);
+      } else {
+        onLoginSuccess(mappedUser);
+      }
+      onCloseModal?.();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : lang === 'vi'
+            ? 'Xác thực Google OAuth 2.0 thất bại. Vui lòng thử lại.'
+            : 'Google OAuth 2.0 authentication failed. Please try again.'
+      );
+    } finally {
+      setIsSubmittingGoogle(false);
     }
-
-    const derivedName =
-      customGmailName.trim() ||
-      finalEmail
-        .split('@')[0]
-        .replace(/[._-]+/g, ' ')
-        .replace(/\b\w/g, (l) => l.toUpperCase());
-
-    handleGmailAccountSelect({
-      fullName: derivedName,
-      email: finalEmail,
-      phone: customGmailPhone.trim() || '0337203332',
-    });
   };
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
-    const cleanId = loginIdentifier.trim().toLowerCase();
-    const normalizedPhoneId = cleanId.replace(/\s+/g, '');
+    const cleanId = loginIdentifier.trim();
 
     if (variant === 'modal') {
-      const validation = validateLoginInput(loginIdentifier, loginPassword);
+      const validation = validateLoginInput(cleanId, loginPassword);
       if (!validation.isValid) {
         setErrorMsg(lang === 'vi' ? validation.errorVi || '' : validation.errorEn || '');
         return;
@@ -173,102 +133,25 @@ export function useAuthFlows({
       return;
     }
 
-    if (cleanId.includes('@')) {
-      setIsSubmittingLogin(true);
-      try {
-        const beUser = await loginUser(cleanId, loginPassword);
-        const mappedUser = mapBackendUserToAccount(beUser, loginPassword);
-        onLoginSuccess(mappedUser);
-        onCloseModal?.();
-        return;
-      } catch (err) {
-        if (!isOfflineOrServerError(err)) {
-          setErrorMsg(
-            err instanceof Error
-              ? err.message
-              : lang === 'vi'
-                ? 'Thông tin đăng nhập hoặc mật khẩu không chính xác.'
-                : 'Invalid email/phone or password.'
-          );
-          return;
-        }
-      } finally {
-        setIsSubmittingLogin(false);
-      }
-    }
-
-    // Fallback offline demo khi Backend không chạy hoặc đăng nhập bằng SĐT demo
-    if (variant === 'modal') {
-      const matchedUser = findUserByIdentifier(registeredUsers, cleanId);
-      if (matchedUser) {
-        if (matchedUser.passwordHash !== loginPassword) {
-          setErrorMsg(
-            lang === 'vi'
-              ? 'Mật khẩu không chính xác. Vui lòng kiểm tra lại.'
-              : 'Incorrect password. Please try again.'
-          );
-          return;
-        }
-        onLoginSuccess(matchedUser);
-        onCloseModal?.();
-        return;
-      }
-
-      onLoginSuccess(
-        buildModalFallbackUser(cleanId, normalizedPhoneId, loginPassword, lang)
+    setIsSubmittingLogin(true);
+    try {
+      const beUser = await loginUser(cleanId, loginPassword);
+      const mappedUser = await hydrateAddressesIfOwner(
+        mapBackendUserToAccount(beUser)
       );
+      onLoginSuccess(mappedUser);
       onCloseModal?.();
-      return;
-    }
-
-    if (
-      (cleanId === CONTACT_INFO.email.toLowerCase() ||
-        normalizedPhoneId === '0337203332') &&
-      loginPassword === '123456'
-    ) {
-      handleGmailAccountSelect({
-        fullName: CONTACT_INFO.personName,
-        email: CONTACT_INFO.email,
-        phone: '0337203332',
-      });
-      return;
-    }
-
-    const matchedUser = findUserByIdentifier(registeredUsers, cleanId);
-    if (!matchedUser || matchedUser.passwordHash !== loginPassword) {
+    } catch (err) {
       setErrorMsg(
-        lang === 'vi'
-          ? 'Thông tin đăng nhập hoặc mật khẩu không chính xác.'
-          : 'Invalid email/phone or password.'
+        err instanceof Error
+          ? err.message
+          : lang === 'vi'
+            ? 'Thông tin đăng nhập hoặc mật khẩu không chính xác.'
+            : 'Invalid email/phone or password.'
       );
-      return;
+    } finally {
+      setIsSubmittingLogin(false);
     }
-    onLoginSuccess(matchedUser);
-  };
-
-  const handleDemoLogin = () => {
-    setErrorMsg('');
-    const demoUser = registeredUsers[0] || {
-      id: 'user-demo-owner',
-      fullName: 'Nguyễn Minh Anh',
-      email: 'minhanh@animora.vn',
-      phone: '0901234567',
-      passwordHash: '123456',
-      role: 'owner' as const,
-      createdAt: '2026-01-15',
-      addresses: [
-        {
-          id: 'addr-demo-1',
-          label: 'Nhà riêng',
-          recipientName: 'Nguyễn Minh Anh',
-          phone: '0901234567',
-          addressLine: '128 Nguyễn Trãi, Phường Bến Thành, Quận 1, TP. Hồ Chí Minh',
-          isDefault: true,
-        },
-      ],
-    };
-    onLoginSuccess(demoUser);
-    onCloseModal?.();
   };
 
   const handleRegisterSubmit = async (e: React.FormEvent) => {
@@ -298,50 +181,24 @@ export function useAuthFlows({
         email: cleanEmail,
         phone: cleanPhone,
         password: regPassword,
+        confirmPassword: regConfirmPassword,
       });
-      const mappedUser = mapBackendUserToAccount(beUser, regPassword);
+      const mappedUser = await hydrateAddressesIfOwner(
+        mapBackendUserToAccount(beUser)
+      );
       onRegisterSuccess(mappedUser);
       onCloseModal?.();
-      return;
     } catch (err) {
-      if (!isOfflineOrServerError(err)) {
-        setErrorMsg(
-          err instanceof Error
-            ? err.message
-            : lang === 'vi'
-              ? 'Đăng ký thất bại. Vui lòng kiểm tra lại thông tin.'
-              : 'Registration failed. Please check your details.'
-        );
-        return;
-      }
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : lang === 'vi'
+            ? 'Đăng ký thất bại. Vui lòng kiểm tra lại thông tin.'
+            : 'Registration failed. Please check your details.'
+      );
     } finally {
       setIsSubmittingRegister(false);
     }
-
-    // Fallback offline demo khi Backend không khả dụng
-    const exists =
-      findUserByIdentifier(registeredUsers, cleanEmail) ||
-      findUserByIdentifier(registeredUsers, cleanPhone);
-    if (exists) {
-      setErrorMsg(
-        lang === 'vi'
-          ? 'Email hoặc số điện thoại này đã được đăng ký.'
-          : 'This email or phone number is already registered.'
-      );
-      return;
-    }
-
-    const newUser = buildRegisteredUser({
-      fullName: cleanName,
-      email: cleanEmail,
-      phone: regPhone.trim(),
-      password: regPassword,
-      includeDefaultAddress: variant === 'modal',
-      lang,
-    });
-
-    onRegisterSuccess(newUser);
-    onCloseModal?.();
   };
 
   const handleSendOtp = async (e: React.FormEvent) => {
@@ -357,39 +214,27 @@ export function useAuthFlows({
       return;
     }
 
+    setIsSendingOtp(true);
     try {
       await forgotPasswordUser(cleanId);
       setForgotOtp('');
       setForgotStep(2);
       setSuccessBanner(
         lang === 'vi'
-          ? 'Yêu cầu đặt lại mật khẩu đã được gửi! Vui lòng kiểm tra Email để lấy mã/token xác thực.'
-          : 'Password reset request sent! Check your email for the verification code/token.'
+          ? 'Yêu cầu đặt lại mật khẩu đã được gửi! Vui lòng kiểm tra Email để lấy mã/liên kết đặt lại mật khẩu.'
+          : 'Password reset request sent! Check your email for the reset code or link.'
       );
-      return;
     } catch (err) {
-      if (!isOfflineOrServerError(err)) {
-        setErrorMsg(err instanceof Error ? err.message : 'Không tìm thấy tài khoản.');
-        return;
-      }
-    }
-
-    if (!hasKnownAccount(registeredUsers, cleanId)) {
       setErrorMsg(
-        lang === 'vi'
-          ? 'Không tìm thấy tài khoản với thông tin này.'
-          : 'No account found with this identifier.'
+        err instanceof Error
+          ? err.message
+          : lang === 'vi'
+            ? 'Không thể gửi yêu cầu đặt lại mật khẩu.'
+            : 'Failed to send password reset request.'
       );
-      return;
+    } finally {
+      setIsSendingOtp(false);
     }
-
-    setForgotOtp('');
-    setForgotStep(2);
-    setSuccessBanner(
-      lang === 'vi'
-        ? `Mã OTP đã được gửi! (Mã thử nghiệm: ${DEMO_OTP_CODE})`
-        : `OTP code sent! (Demo OTP: ${DEMO_OTP_CODE})`
-    );
   };
 
   const handleResetPassword = async (e: React.FormEvent) => {
@@ -399,8 +244,8 @@ export function useAuthFlows({
     if (!forgotOtp.trim() || !forgotNewPass.trim()) {
       setErrorMsg(
         lang === 'vi'
-          ? 'Vui lòng nhập mã OTP và mật khẩu mới.'
-          : 'Please enter the OTP code and new password.'
+          ? 'Vui lòng nhập mã xác thực và mật khẩu mới.'
+          : 'Please enter the reset token and new password.'
       );
       return;
     }
@@ -421,57 +266,32 @@ export function useAuthFlows({
       return;
     }
 
-    if (forgotIdentifier.includes('@') && forgotOtp.trim() !== DEMO_OTP_CODE) {
-      try {
-        await resetPasswordUser(forgotOtp.trim(), forgotNewPass, forgotConfirmPass);
-        setSuccessBanner(t.resetSuccessToast);
-        setLoginIdentifier(forgotIdentifier.trim());
-        setLoginPassword(forgotNewPass);
-        setForgotConfirmPass('');
-        setForgotNewPass('');
-        setForgotOtp('');
-        setMode('login');
-        onNavigate?.('login');
-        return;
-      } catch (err) {
-        if (!isOfflineOrServerError(err)) {
-          setErrorMsg(err instanceof Error ? err.message : 'Đặt lại mật khẩu thất bại.');
-          return;
-        }
-      }
-    }
-
-    if (forgotOtp.trim() !== DEMO_OTP_CODE) {
+    setIsResettingPassword(true);
+    try {
+      await resetPasswordUser(forgotOtp.trim(), forgotNewPass, forgotConfirmPass);
+      onResetPasswordSuccess?.(forgotIdentifier.trim(), forgotNewPass);
+      setSuccessBanner(t.resetSuccessToast);
+      setLoginIdentifier(forgotIdentifier.trim());
+      setLoginPassword('');
+      setForgotConfirmPass('');
+      setForgotNewPass('');
+      setForgotOtp('');
+      setMode('login');
+      onNavigate?.('login');
+    } catch (err) {
       setErrorMsg(
-        lang === 'vi'
-          ? `Mã xác thực OTP không chính xác (nhập ${DEMO_OTP_CODE}).`
-          : `Invalid OTP code (use ${DEMO_OTP_CODE}).`
+        err instanceof Error
+          ? err.message
+          : lang === 'vi'
+            ? 'Đặt lại mật khẩu thất bại. Vui lòng kiểm tra lại mã xác thực.'
+            : 'Password reset failed. Please verify your token.'
       );
-      return;
+    } finally {
+      setIsResettingPassword(false);
     }
-
-    onResetPasswordSuccess?.(forgotIdentifier.trim(), forgotNewPass);
-    setSuccessBanner(t.resetSuccessToast);
-    setLoginIdentifier(forgotIdentifier.trim());
-    setLoginPassword(forgotNewPass);
-    setForgotConfirmPass('');
-    setForgotNewPass('');
-    setForgotOtp('');
-    setMode('login');
-    onNavigate?.('login');
   };
 
   return {
-    gmailPickerOpen,
-    setGmailPickerOpen,
-    customGmailMode,
-    setCustomGmailMode,
-    customGmailName,
-    setCustomGmailName,
-    customGmailAddress,
-    setCustomGmailAddress,
-    customGmailPhone,
-    setCustomGmailPhone,
     resetGmailPicker,
     loginIdentifier,
     setLoginIdentifier,
@@ -482,6 +302,7 @@ export function useAuthFlows({
     rememberMe,
     setRememberMe,
     isSubmittingLogin,
+    isSubmittingGoogle,
     regName,
     setRegName,
     regEmail,
@@ -509,10 +330,10 @@ export function useAuthFlows({
     setForgotConfirmPass,
     forgotStep,
     setForgotStep,
-    handleGmailAccountSelect,
-    handleCustomGmailSubmit,
+    isSendingOtp,
+    isResettingPassword,
+    handleGoogleCredentialLogin,
     handleLoginSubmit,
-    handleDemoLogin,
     handleRegisterSubmit,
     handleSendOtp,
     handleResetPassword,

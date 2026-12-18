@@ -139,7 +139,7 @@ function ReminderQuickBookFormInner({
             required
             value={bookingCustomerName}
             onChange={(e) => setBookingCustomerName(e.target.value)}
-            placeholder={activePet.owner || 'Nguyễn Thảo Nhi'}
+            placeholder={activePet.owner || (lang === 'vi' ? 'Nguyễn Văn A' : 'Owner name')}
             className="form-input w-full"
           />
         </div>

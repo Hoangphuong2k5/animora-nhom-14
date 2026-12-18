@@ -70,13 +70,100 @@ export interface DailyCoverageAlert {
   impactedBookingsCount: number;
 }
 
+export const STAFF_COLOR_PALETTE: Array<{ color: string; bgLight: string }> = [
+  {
+    color: "#6B1F2E",
+    bgLight:
+      "bg-[#6B1F2E]/10 border-[#6B1F2E]/30 text-[#6B1F2E] dark:text-[#FF7F6B]",
+  },
+  {
+    color: "#2563EB",
+    bgLight:
+      "bg-blue-500/10 border-blue-500/30 text-blue-700 dark:text-blue-400",
+  },
+  {
+    color: "#10B981",
+    bgLight:
+      "bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-400",
+  },
+  {
+    color: "#EC4899",
+    bgLight:
+      "bg-pink-500/10 border-pink-500/30 text-pink-600 dark:text-pink-400",
+  },
+  {
+    color: "#0D9488",
+    bgLight:
+      "bg-teal-500/10 border-teal-500/30 text-teal-700 dark:text-teal-400",
+  },
+  {
+    color: "#D97706",
+    bgLight:
+      "bg-amber-500/10 border-amber-500/30 text-amber-700 dark:text-amber-400",
+  },
+  {
+    color: "#7C3AED",
+    bgLight:
+      "bg-violet-500/10 border-violet-500/30 text-violet-700 dark:text-violet-400",
+  },
+  {
+    color: "#0284C7",
+    bgLight:
+      "bg-sky-500/10 border-sky-500/30 text-sky-700 dark:text-sky-400",
+  },
+];
+
+export function mapDbStaffRoleToScheduleRole(
+  rawRole?: string | null
+): { role: StaffScheduleRole; roleLabel: string } {
+  const upper = String(rawRole || "").trim().toUpperCase();
+  if (upper === "BS" || upper === "VET" || upper === "DOCTOR") {
+    return { role: "vet", roleLabel: "Bác sĩ thú y" };
+  }
+  if (upper === "LT" || upper === "RECEPTIONIST") {
+    return { role: "receptionist", roleLabel: "Lễ tân" };
+  }
+  return { role: "care", roleLabel: "NV Chăm sóc" };
+}
+
+export function buildStaffScheduleProfilesFromRows(
+  rows: Array<{
+    user_id: number;
+    full_name: string;
+    staff_role?: string | null;
+    is_active?: boolean | number;
+  }>
+): StaffScheduleProfile[] {
+  const seen = new Set<string>();
+  const profiles: StaffScheduleProfile[] = [];
+  for (const row of rows) {
+    if (row.is_active === false || row.is_active === 0) continue;
+    const id = String(row.user_id);
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const { role, roleLabel } = mapDbStaffRoleToScheduleRole(row.staff_role);
+    const palette = STAFF_COLOR_PALETTE[profiles.length % STAFF_COLOR_PALETTE.length];
+    profiles.push({
+      id,
+      linkedExpertId: role !== "receptionist" ? id : undefined,
+      receptionistStaffId: role === "receptionist" ? id : undefined,
+      role,
+      roleLabel,
+      name: row.full_name || `Nhân sự #${id}`,
+      color: palette.color,
+      bgLight: palette.bgLight,
+    });
+  }
+  return profiles;
+}
+
 export const STAFF_PROFILES: StaffScheduleProfile[] = [
   {
     id: "st-1",
     linkedExpertId: "exp-vet-01",
     role: "vet",
     roleLabel: "Bác sĩ thú y",
-    name: "BS. Lê Huy Hoàng",
+    name: "BS. Nguyễn Văn Tuấn Anh",
     color: "#6B1F2E",
     bgLight:
       "bg-[#6B1F2E]/10 border-[#6B1F2E]/30 text-[#6B1F2E] dark:text-[#FF7F6B]",
@@ -86,7 +173,7 @@ export const STAFF_PROFILES: StaffScheduleProfile[] = [
     linkedExpertId: "exp-vet-03",
     role: "vet",
     roleLabel: "Bác sĩ thú y",
-    name: "BS. Nguyễn Thúc Hoàng Phương",
+    name: "BS. Ngô Phước Toàn",
     color: "#2563EB",
     bgLight:
       "bg-blue-500/10 border-blue-500/30 text-blue-700 dark:text-blue-400",
@@ -96,7 +183,7 @@ export const STAFF_PROFILES: StaffScheduleProfile[] = [
     linkedExpertId: "exp-vet-02",
     role: "vet",
     roleLabel: "Bác sĩ thú y",
-    name: "BS. Ngô Phước Toàn",
+    name: "BS. Phan Thị Đình Thùy",
     color: "#10B981",
     bgLight:
       "bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-400",
@@ -126,7 +213,7 @@ export const STAFF_PROFILES: StaffScheduleProfile[] = [
     receptionistStaffId: "rec-01",
     role: "receptionist",
     roleLabel: "Lễ tân",
-    name: "LT. Trần Ngọc Bảo Trâm",
+    name: "LT. Phan Thị Đình Thùy",
     color: "#D97706",
     bgLight:
       "bg-amber-500/10 border-amber-500/30 text-amber-700 dark:text-amber-400",
@@ -295,6 +382,7 @@ export function validateCustomShiftRange(params: {
   existingItems: ShiftSlot[];
   ignoreId?: string;
   refDate?: Date | null;
+  staffProfiles?: StaffScheduleProfile[];
 }): string | null {
   const {
     date,
@@ -305,11 +393,14 @@ export function validateCustomShiftRange(params: {
     existingItems,
     ignoreId,
     refDate,
+    staffProfiles,
   } = params;
 
   if (!date) return "Vui lòng chọn ngày làm việc.";
 
-  const staff = STAFF_PROFILES.find((s) => s.id === staffId);
+  const pool =
+    staffProfiles && staffProfiles.length > 0 ? staffProfiles : STAFF_PROFILES;
+  const staff = pool.find((s) => s.id === staffId);
   if (!staff) return "Không tìm thấy thông tin nhân sự.";
 
   if (isPastDateIso(date, refDate)) {
@@ -444,7 +535,7 @@ export const INITIAL_SHIFTS: ShiftSlot[] = [
     startTime: "08:30",
     endTime: "10:00",
     staffId: "st-1",
-    staffName: "BS. Lê Huy Hoàng",
+    staffName: "BS. Nguyễn Văn Tuấn Anh",
     staffRole: "vet",
     staffColor: "#6B1F2E",
     type: "booked",

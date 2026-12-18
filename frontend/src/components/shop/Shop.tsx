@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { ArrowRight, PawPrint } from 'lucide-react';
+import { ArrowRight, PawPrint, RefreshCw } from 'lucide-react';
 import { Product, ProductCategory, Language } from '@/types';
 import { isPublicShopProduct } from '@/data/shopData';
 import { ProductCard } from './ShopPage';
@@ -9,6 +9,9 @@ import { ProductCard } from './ShopPage';
 interface ShopProps {
   lang: Language;
   products: Product[];
+  isLoading?: boolean;
+  error?: string | null;
+  onRetry?: () => void;
   onAddToCart: (product: Product, quantity?: number, selectedSpec?: string) => boolean | void;
   onBuyNow?: (product: Product, quantity?: number, selectedSpec?: string) => void;
   onOpenDetail?: (slug?: string) => void;
@@ -17,6 +20,9 @@ interface ShopProps {
 export const Shop = ({
   lang,
   products,
+  isLoading = false,
+  error = null,
+  onRetry,
   onAddToCart,
   onBuyNow,
   onOpenDetail,
@@ -238,23 +244,86 @@ export const Shop = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
-            {filteredProducts.map((product) => (
-              <ProductCard
-                key={product.id}
-                product={product}
-                lang={lang}
-                isAdded={Boolean(addedItemIds[product.id])}
-                isWishlisted={Boolean(wishlistedIds[product.id])}
-                onToggleWishlist={toggleWishlist}
-                onAddToCartClick={handleAdd}
-                onBuyNowClick={(p: Product) =>
-                  onBuyNow ? onBuyNow(p, 1) : handleAdd(p)
-                }
-                onOpenProductDetail={openProductSlug}
-              />
-            ))}
-          </div>
+          {isLoading && filteredProducts.length === 0 ? (
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
+              {[0, 1, 2, 3].map((idx) => (
+                <div
+                  key={idx}
+                  className="rounded-[20px] border p-4 space-y-3 animate-pulse"
+                  style={{
+                    backgroundColor: 'var(--surface)',
+                    borderColor: 'var(--border)',
+                  }}
+                >
+                  <div
+                    className="aspect-square w-full rounded-2xl"
+                    style={{ backgroundColor: 'var(--surface-2)' }}
+                  />
+                  <div
+                    className="h-4 w-4/5 rounded-full"
+                    style={{ backgroundColor: 'var(--surface-2)' }}
+                  />
+                  <div
+                    className="h-5 w-1/2 rounded-full"
+                    style={{ backgroundColor: 'var(--surface-2)' }}
+                  />
+                </div>
+              ))}
+            </div>
+          ) : error && filteredProducts.length === 0 ? (
+            <div
+              className="rounded-3xl border p-8 text-center space-y-3"
+              style={{
+                backgroundColor: 'var(--surface)',
+                borderColor: 'var(--border)',
+              }}
+            >
+              <p className="text-sm font-bold text-red-600 dark:text-red-400">
+                {error}
+              </p>
+              {onRetry && (
+                <button
+                  type="button"
+                  onClick={onRetry}
+                  className="btn-primary px-5 py-2.5 rounded-full text-xs font-extrabold inline-flex items-center gap-2 cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>{lang === 'vi' ? 'Thử tải lại' : 'Retry'}</span>
+                </button>
+              )}
+            </div>
+          ) : filteredProducts.length === 0 ? (
+            <div
+              className="rounded-3xl border p-8 text-center text-sm font-semibold"
+              style={{
+                backgroundColor: 'var(--surface)',
+                borderColor: 'var(--border)',
+                color: 'var(--text-muted)',
+              }}
+            >
+              {lang === 'vi'
+                ? 'Hiện chưa có sản phẩm nào trong danh mục này.'
+                : 'No products found in this category yet.'}
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
+              {filteredProducts.map((product) => (
+                <ProductCard
+                  key={product.id}
+                  product={product}
+                  lang={lang}
+                  isAdded={Boolean(addedItemIds[product.id])}
+                  isWishlisted={Boolean(wishlistedIds[product.id])}
+                  onToggleWishlist={toggleWishlist}
+                  onAddToCartClick={handleAdd}
+                  onBuyNowClick={(p: Product) =>
+                    onBuyNow ? onBuyNow(p, 1) : handleAdd(p)
+                  }
+                  onOpenProductDetail={openProductSlug}
+                />
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </section>

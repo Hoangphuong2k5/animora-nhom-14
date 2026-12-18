@@ -195,7 +195,7 @@ export const ProductCard = ({
               : `Add ${displayName} to wishlist`
           }
           aria-pressed={isWishlisted}
-          className="absolute top-2.5 right-2.5 z-10 w-9 h-9 rounded-full flex items-center justify-center backdrop-blur-md transition-transform hover:scale-110 focus-visible:outline-2 focus-visible:outline-[#FF7F6B] shadow-xs cursor-pointer"
+          className="eco-no-blur absolute top-2.5 right-2.5 z-10 w-9 h-9 rounded-full flex items-center justify-center backdrop-blur-md transition-transform hover:scale-110 focus-visible:outline-2 focus-visible:outline-[#FF7F6B] shadow-xs cursor-pointer"
           style={{
             backgroundColor: 'rgba(255, 255, 255, 0.86)',
             border: '1px solid rgba(90, 30, 45, 0.12)',
@@ -327,7 +327,7 @@ export const ProductCard = ({
             {lang === 'vi' ? 'Hết hàng' : 'Out of stock'}
           </button>
         ) : (
-          <div className="flex flex-col @[235px]:flex-row items-stretch @[235px]:items-center gap-2">
+          <div className="flex flex-col @[235px]:flex-row items-stretch @[235px]:items-center gap-2 @[235px]:gap-1.5">
             <button
               type="button"
               data-testid={`add-to-cart-btn-${product.id}`}
@@ -349,7 +349,12 @@ export const ProductCard = ({
               ) : (
                 <>
                   <ShoppingBag className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">{lang === 'vi' ? 'Thêm vào giỏ' : 'Add to cart'}</span>
+                  <span className="truncate @[235px]:hidden @[285px]:inline">
+                    {lang === 'vi' ? 'Thêm vào giỏ' : 'Add to cart'}
+                  </span>
+                  <span className="hidden @[235px]:inline @[285px]:hidden truncate">
+                    {lang === 'vi' ? 'Thêm giỏ' : 'Add'}
+                  </span>
                 </>
               )}
             </button>
@@ -359,7 +364,7 @@ export const ProductCard = ({
               data-testid={`buy-now-btn-${product.id}`}
               aria-label={
                 lang === 'vi'
-                  ? `Mua hàng ${displayName}`
+                  ? `Mua ngay ${displayName}`
                   : `Buy ${displayName} now`
               }
               onClick={(e) => {
@@ -373,7 +378,7 @@ export const ProductCard = ({
               }}
               className="btn-shop-buy @[235px]:flex-1 min-w-0 cursor-pointer"
             >
-              <span className="truncate">{lang === 'vi' ? 'Mua hàng' : 'Buy now'}</span>
+              <span className="truncate">{lang === 'vi' ? 'Mua ngay' : 'Buy now'}</span>
             </button>
           </div>
         )}

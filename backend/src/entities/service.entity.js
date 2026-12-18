@@ -27,6 +27,7 @@ export const ServiceEntity = new EntitySchema({
     service_code: { type: 'nvarchar', length: 30, unique: true, nullable: false },
     service_name: { type: 'nvarchar', length: 200, nullable: false },
     description: { type: 'nvarchar', length: 2000, nullable: true },
+    thumbnail_url: { type: 'nvarchar', length: 500, nullable: true },
     service_kind: { type: 'nvarchar', length: 15, nullable: false }, // MEDICAL | CARE
     is_weight_based: { type: 'bit', default: false },
     duration_minutes: { type: 'int', nullable: false },

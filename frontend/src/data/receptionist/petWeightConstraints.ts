@@ -3,7 +3,7 @@ import {
   type AllowedPetSpecies,
   clampWeightTierForSpecies,
   normalizePetSpeciesToV15,
-} from "@/utils/servicePricingSync";
+} from "@/sync/servicePricingSync";
 
 export interface PetWeightSpeciesBound {
   species: AllowedPetSpecies;

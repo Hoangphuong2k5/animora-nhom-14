@@ -37,6 +37,8 @@ export function ExpertHeader() {
     allServices,
     markNotificationAsRead,
     markAllNotificationsRead,
+    isRefreshingNotifications,
+    refreshNotifications,
   } = useExpert();
   const { t, lang } = useExpertT();
 
@@ -153,9 +155,17 @@ export function ExpertHeader() {
           notifications={store.notifications}
           unreadCount={unreadCount}
           isOpen={showNotifications}
-          onToggle={() => setShowNotifications((prev) => !prev)}
+          onToggle={() => {
+            setShowNotifications((prev) => {
+              const next = !prev;
+              if (next) void refreshNotifications(false);
+              return next;
+            });
+          }}
           onClose={() => setShowNotifications(false)}
           onMarkAllRead={markAllNotificationsRead}
+          onRefresh={() => void refreshNotifications(true)}
+          isRefreshing={isRefreshingNotifications}
           onSelectNotification={(id, href) => {
             markNotificationAsRead(id);
             if (href) {

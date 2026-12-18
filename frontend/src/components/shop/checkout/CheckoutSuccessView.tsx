@@ -1,9 +1,11 @@
-import React from 'react';
-import { CheckCircle2, Package, ShoppingBag } from 'lucide-react';
+import React, { useState } from 'react';
+import { CheckCircle2, ExternalLink, Loader2, Package, QrCode, ShoppingBag } from 'lucide-react';
+import { toast } from 'sonner';
 import { Language } from '@/types';
-import { formatVnd } from '@/utils/cartLogic';
+import { formatVnd } from '@/policies/cartLogic';
 import { handleSpaLinkClick } from '@/utils/spaNavigation';
 import { SubmittedOrderInfo } from '@/hooks/shop/useCheckoutForm';
+import { createPayosPaymentLinkApi } from '@/services/animora/paymentApi';
 
 interface CheckoutSuccessViewProps {
   lang: Language;
@@ -19,6 +21,50 @@ export const CheckoutSuccessView = ({
   onNavigateUrl,
 }: CheckoutSuccessViewProps) => {
   const thankYouName = buyerName?.trim() || order.recipientName;
+  const isPayosPending = order.paymentMethod === 'bank';
+  const [openingPayos, setOpeningPayos] = useState(false);
+
+  const handleOpenPayos = async () => {
+    if (order.checkoutUrl) {
+      window.location.assign(order.checkoutUrl);
+      return;
+    }
+    if (!order.shopOrderId || openingPayos) return;
+    setOpeningPayos(true);
+    try {
+      const origin =
+        typeof window !== 'undefined'
+          ? window.location.origin
+          : 'http://localhost:3000';
+      const encodedCode = encodeURIComponent(order.orderCode || '');
+      const payosRes = await createPayosPaymentLinkApi({
+        shop_order_id: Number(order.shopOrderId),
+        return_url: `${origin}/payment-result?provider=payos&type=shop&orderId=${order.shopOrderId}&shopCode=${encodedCode}`,
+        cancel_url: `${origin}/payment-result?provider=payos&type=shop&cancel=true&orderId=${order.shopOrderId}&shopCode=${encodedCode}`,
+      });
+      const url = payosRes?.checkoutUrl || payosRes?.checkout_url;
+      if (url) {
+        window.location.assign(url);
+        return;
+      }
+      toast.error(
+        lang === 'vi'
+          ? 'Chưa nhận được liên kết PayOS. Vui lòng thử lại.'
+          : 'Could not retrieve PayOS checkout link. Please try again.'
+      );
+    } catch (err) {
+      toast.error(
+        err instanceof Error
+          ? err.message
+          : lang === 'vi'
+            ? 'Không thể kết nối cổng thanh toán PayOS lúc này.'
+            : 'Unable to connect to PayOS right now.'
+      );
+    } finally {
+      setOpeningPayos(false);
+    }
+  };
+
   return (
     <div
       data-testid="checkout-success"
@@ -48,7 +94,13 @@ export const CheckoutSuccessView = ({
               className="text-xs font-extrabold uppercase tracking-widest"
               style={{ color: 'var(--primary)' }}
             >
-              {lang === 'vi' ? 'ĐẶT HÀNG THÀNH CÔNG' : 'ORDER CONFIRMED'}
+              {isPayosPending
+                ? lang === 'vi'
+                  ? 'CHỜ THANH TOÁN PAYOS'
+                  : 'AWAITING PAYOS PAYMENT'
+                : lang === 'vi'
+                  ? 'ĐẶT HÀNG THÀNH CÔNG'
+                  : 'ORDER CONFIRMED'}
             </span>
             <h1
               className="font-heading text-2xl sm:text-4xl font-extrabold"
@@ -62,9 +114,13 @@ export const CheckoutSuccessView = ({
               className="text-sm sm:text-base font-medium"
               style={{ color: 'var(--text-muted)' }}
             >
-              {lang === 'vi'
-                ? `Mã đơn hàng ${order.orderCode} đang được đội ngũ Animora chuẩn bị đóng gói.`
-                : `Order ${order.orderCode} is being prepared by the Animora team.`}
+              {isPayosPending
+                ? lang === 'vi'
+                  ? `Đơn hàng ${order.orderCode} đã được tạo. Vui lòng hoàn tất thanh toán trên trang PayOS để Animora tiến hành đóng gói.`
+                  : `Order ${order.orderCode} has been created. Please complete payment on PayOS so Animora can pack your order.`
+                : lang === 'vi'
+                  ? `Mã đơn hàng ${order.orderCode} đang được đội ngũ Animora chuẩn bị đóng gói.`
+                  : `Order ${order.orderCode} is being prepared by the Animora team.`}
             </p>
           </div>
 
@@ -131,6 +187,53 @@ export const CheckoutSuccessView = ({
             </div>
           </div>
 
+          {isPayosPending && (order.checkoutUrl || order.shopOrderId) && (
+            <div
+              className="p-4 rounded-2xl border flex flex-col sm:flex-row items-center justify-between gap-3 text-left"
+              style={{
+                backgroundColor: 'var(--bg)',
+                borderColor: 'var(--primary)',
+              }}
+            >
+              <div className="flex items-center gap-3">
+                <QrCode className="w-7 h-7 shrink-0 text-[#FF7F6B]" />
+                <div className="text-xs sm:text-sm">
+                  <p className="font-extrabold" style={{ color: 'var(--text)' }}>
+                    {lang === 'vi'
+                      ? 'Thanh toán trực tuyến qua cổng PayOS'
+                      : 'Pay Online via PayOS Gateway'}
+                  </p>
+                  <p style={{ color: 'var(--text-muted)' }}>
+                    {lang === 'vi'
+                      ? 'Nếu trình duyệt chưa tự mở trang PayOS, hãy bấm nút bên cạnh để thanh toán ngay.'
+                      : 'If the PayOS page did not open automatically, click the button to pay now.'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={openingPayos}
+                onClick={handleOpenPayos}
+                className="btn-primary min-h-[42px] px-4 rounded-full text-xs font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-60"
+              >
+                {openingPayos ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <ExternalLink className="w-3.5 h-3.5" />
+                )}
+                <span>
+                  {openingPayos
+                    ? lang === 'vi'
+                      ? 'Đang mở PayOS...'
+                      : 'Opening PayOS...'
+                    : lang === 'vi'
+                      ? 'Thanh toán qua PayOS'
+                      : 'Pay via PayOS'}
+                </span>
+              </button>
+            </div>
+          )}
+
           <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
             <a
               href="/don-hang"
@@ -143,16 +246,16 @@ export const CheckoutSuccessView = ({
                 {lang === 'vi' ? 'Xem đơn hàng của tôi' : 'View my orders'}
               </span>
             </a>
-            <a
-              href="/cua-hang"
-              onClick={(e) => handleSpaLinkClick(e, '/cua-hang', onNavigateUrl)}
+            <button
+              type="button"
+              onClick={() => onNavigateUrl('/cua-hang')}
               className="btn-primary min-h-[48px] px-7 rounded-full text-sm font-bold inline-flex items-center justify-center gap-2 focus-visible:outline-2 focus-visible:outline-[#FF7F6B] cursor-pointer"
             >
               <ShoppingBag className="w-4 h-4" />
               <span>
                 {lang === 'vi' ? 'Tiếp tục mua sắm' : 'Continue shopping'}
               </span>
-            </a>
+            </button>
           </div>
         </div>
       </div>

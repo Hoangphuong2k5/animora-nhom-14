@@ -1,23 +1,34 @@
-import React, { useState } from 'react';
-import { Language, ShippingAddress, UserAccount } from '@/types';
-import { api, isBusinessConflictOrValidationError } from '@/services/animora/apiClient';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Language, UserAccount } from '@/types';
+import {
+  changePasswordUser,
+  createAddressUser,
+  deleteAddressUser,
+  getAddressesUser,
+  getProfileUser,
+  updateAddressUser,
+  updateProfileUser,
+} from '@/services/animora/authApi';
+import { mapBackendUserToAccount } from './authFlowHelpers';
 
 interface UseAccountManagementParams {
   lang: Language;
   currentUser: UserAccount | null;
   onUpdateUser: (updatedUser: UserAccount) => void;
+  onRequireRelogin?: () => void;
   setErrorMsg: (msg: string) => void;
   setSuccessBanner: (msg: string) => void;
 }
 
 /**
- * Shared account management hook (profile editing, shipping addresses CRUD,
- * and password change with currentPassInput verification).
+ * Shared account management hook backed by real `/users/profile`,
+ * `/users/addresses`, and `/auth/change-password` endpoints with immediate refetch on C/U/D.
  */
 export function useAccountManagement({
   lang,
   currentUser,
   onUpdateUser,
+  onRequireRelogin,
   setErrorMsg,
   setSuccessBanner,
 }: UseAccountManagementParams) {
@@ -34,11 +45,21 @@ export function useAccountManagement({
   const [addrRecipient, setAddrRecipient] = useState(currentUser?.fullName ?? '');
   const [addrPhone, setAddrPhone] = useState(currentUser?.phone ?? '');
   const [addrLine, setAddrLine] = useState('');
+  const [addrWard, setAddrWard] = useState('');
+  const [addrDistrict, setAddrDistrict] = useState('');
+  const [addrCity, setAddrCity] = useState('');
 
   // Password Change State
   const [currentPassInput, setCurrentPassInput] = useState('');
   const [newPassInput, setNewPassInput] = useState('');
   const [confirmNewPassInput, setConfirmNewPassInput] = useState('');
+
+  // Async loading & error states
+  const [isSavingProfile, setIsSavingProfile] = useState(false);
+  const [isLoadingAddresses, setIsLoadingAddresses] = useState(false);
+  const [isMutatingAddress, setIsMutatingAddress] = useState(false);
+  const [isChangingPassword, setIsChangingPassword] = useState(false);
+  const [addressesError, setAddressesError] = useState<string | null>(null);
 
   const userSyncKey = currentUser
     ? `${currentUser.id}|${currentUser.fullName}|${currentUser.email}|${currentUser.phone}`
@@ -56,10 +77,85 @@ export function useAccountManagement({
     }
   }
 
+  const refetchAddresses = useCallback(
+    async (baseUser: UserAccount) => {
+      if (baseUser.role !== 'owner') return baseUser.addresses;
+      setIsLoadingAddresses(true);
+      setAddressesError(null);
+      try {
+        const freshAddresses = await getAddressesUser();
+        onUpdateUser({
+          ...baseUser,
+          addresses: freshAddresses,
+        });
+        return freshAddresses;
+      } catch (err) {
+        setAddressesError(
+          err instanceof Error
+            ? err.message
+            : lang === 'vi'
+              ? 'Không thể tải danh sách địa chỉ từ máy chủ.'
+              : 'Unable to load addresses from server.'
+        );
+        return baseUser.addresses;
+      } finally {
+        setIsLoadingAddresses(false);
+      }
+    },
+    [lang, onUpdateUser]
+  );
+
+  // Hydrate addresses from BE when entering account screen for owner role
+  const currentUserId = currentUser?.id;
+  const currentUserRole = currentUser?.role;
+  useEffect(() => {
+    if (!currentUserId || currentUserRole !== 'owner') return;
+    let cancelled = false;
+    const load = async () => {
+      setIsLoadingAddresses(true);
+      setAddressesError(null);
+      try {
+        const fresh = await getAddressesUser();
+        if (!cancelled && currentUser) {
+          onUpdateUser({
+            ...currentUser,
+            addresses: fresh,
+          });
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setAddressesError(
+            err instanceof Error
+              ? err.message
+              : lang === 'vi'
+                ? 'Không thể tải danh sách địa chỉ.'
+                : 'Unable to load addresses.'
+          );
+        }
+      } finally {
+        if (!cancelled) {
+          setIsLoadingAddresses(false);
+        }
+      }
+    };
+    void load();
+    return () => {
+      cancelled = true;
+    };
+    // Only re-fetch when user ID or role changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentUserId, currentUserRole]);
+
+  const handleRetryAddresses = useCallback(() => {
+    if (!currentUser) return;
+    void refetchAddresses(currentUser);
+  }, [currentUser, refetchAddresses]);
+
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentUser) return;
     setErrorMsg('');
+    setSuccessBanner('');
 
     if (editName.trim().length < 2) {
       setErrorMsg(
@@ -70,160 +166,177 @@ export function useAccountManagement({
       return;
     }
 
-    if (!editEmail.trim() || !editPhone.trim()) {
+    const cleanPhone = editPhone.trim().replace(/\s+/g, '');
+    if (cleanPhone && !/^(0|\+84)[3|5|7|8|9][0-9]{8}$/.test(cleanPhone)) {
       setErrorMsg(
         lang === 'vi'
-          ? 'Vui lòng điền đầy đủ thông tin hồ sơ.'
-          : 'Please fill in all profile fields.'
+          ? 'Số điện thoại không đúng định dạng Việt Nam (10 số).'
+          : 'Invalid 10-digit Vietnamese phone number.'
       );
       return;
     }
 
+    setIsSavingProfile(true);
     try {
-      await api('/customers/me', {
-        method: 'PUT',
-        body: JSON.stringify({
-          full_name: editName.trim(),
-          phone: editPhone.trim(),
-        }),
+      await updateProfileUser({
+        fullName: editName.trim(),
+        ...(cleanPhone ? { phone: cleanPhone } : {}),
       });
+      const freshProfile = await getProfileUser();
+      const mapped = mapBackendUserToAccount(freshProfile);
+      mapped.addresses = currentUser.addresses;
+      onUpdateUser(mapped);
+      setSuccessBanner(
+        lang === 'vi'
+          ? 'Đã cập nhật thông tin cá nhân thành công!'
+          : 'Personal profile updated successfully!'
+      );
     } catch (err) {
-      if (isBusinessConflictOrValidationError(err)) {
-        setErrorMsg(err.message);
-        return;
-      }
-      // Fallback local khi chạy Dev Mode không có phiên Backend
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : lang === 'vi'
+            ? 'Không thể lưu thông tin hồ sơ. Vui lòng thử lại.'
+            : 'Failed to save profile. Please try again.'
+      );
+    } finally {
+      setIsSavingProfile(false);
     }
-
-    onUpdateUser({
-      ...currentUser,
-      fullName: editName.trim(),
-      email: editEmail.trim(),
-      phone: editPhone.trim(),
-    });
-    setSuccessBanner(
-      lang === 'vi'
-        ? 'Đã cập nhật thông tin cá nhân thành công!'
-        : 'Personal profile updated successfully!'
-    );
   };
 
   const handleAddAddress = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentUser) return;
     setErrorMsg('');
+    setSuccessBanner('');
 
-    if (!addrRecipient.trim() || !addrPhone.trim() || !addrLine.trim()) {
+    if (
+      !addrRecipient.trim() ||
+      !addrPhone.trim() ||
+      !addrLine.trim() ||
+      !addrCity.trim()
+    ) {
       setErrorMsg(
         lang === 'vi'
-          ? 'Vui lòng điền đầy đủ người nhận, số điện thoại và địa chỉ.'
-          : 'Please complete recipient name, phone, and address line.'
+          ? 'Vui lòng điền đầy đủ người nhận, số điện thoại, địa chỉ đường/phố và Tỉnh/Thành phố.'
+          : 'Please complete recipient name, phone, street address, and city.'
       );
       return;
     }
 
-    const resolvedCity =
-      addrLine.split(',').pop()?.trim() || 'TP. Hồ Chí Minh';
-    let createdId = 'addr-' + Date.now();
+    setIsMutatingAddress(true);
     try {
-      const created = await api<{ id?: number | string }>('/customers/me/addresses', {
-        method: 'POST',
-        body: JSON.stringify({
-          label: addrLabel.trim() || (lang === 'vi' ? 'Nhà riêng' : 'Home'),
-          recipient_name: addrRecipient.trim(),
-          phone: addrPhone.trim(),
-          address_line: addrLine.trim(),
-          city: resolvedCity,
-          is_default: currentUser.addresses.length === 0,
-        }),
+      await createAddressUser({
+        addressLabel: addrLabel.trim() || (lang === 'vi' ? 'Nhà riêng' : 'Home'),
+        receiverName: addrRecipient.trim(),
+        phone: addrPhone.trim().replace(/\s+/g, ''),
+        streetAddress: addrLine.trim(),
+        ...(addrWard.trim() ? { ward: addrWard.trim() } : {}),
+        ...(addrDistrict.trim() ? { district: addrDistrict.trim() } : {}),
+        city: addrCity.trim(),
+        isDefault: currentUser.addresses.length === 0,
       });
-      if (created?.id) createdId = String(created.id);
+
+      const freshAddresses = await getAddressesUser();
+      onUpdateUser({
+        ...currentUser,
+        addresses: freshAddresses,
+      });
+      setAddrLabel('');
+      setAddrLine('');
+      setAddrWard('');
+      setAddrDistrict('');
+      setAddrCity('');
+      setShowAddAddress(false);
+      setSuccessBanner(
+        lang === 'vi' ? 'Đã thêm địa chỉ giao hàng mới!' : 'New delivery address added!'
+      );
     } catch (err) {
-      if (isBusinessConflictOrValidationError(err)) {
-        setErrorMsg(err.message);
-        return;
-      }
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : lang === 'vi'
+            ? 'Không thể thêm địa chỉ mới. Vui lòng thử lại.'
+            : 'Failed to add address. Please try again.'
+      );
+    } finally {
+      setIsMutatingAddress(false);
     }
-
-    const newAddr: ShippingAddress = {
-      id: createdId,
-      label: addrLabel.trim() || (lang === 'vi' ? 'Nhà riêng' : 'Home'),
-      recipientName: addrRecipient.trim(),
-      phone: addrPhone.trim(),
-      addressLine: addrLine.trim(),
-      city: resolvedCity,
-      isDefault: currentUser.addresses.length === 0,
-    };
-
-    onUpdateUser({
-      ...currentUser,
-      addresses: [...currentUser.addresses, newAddr],
-    });
-    setAddrLabel('');
-    setAddrLine('');
-    setShowAddAddress(false);
-    setSuccessBanner(
-      lang === 'vi' ? 'Đã thêm địa chỉ giao hàng mới!' : 'New delivery address added!'
-    );
   };
 
   const handleSetDefaultAddress = async (addrId: string) => {
     if (!currentUser) return;
-    if (/^\d+$/.test(addrId)) {
-      try {
-        await api(`/customers/me/addresses/${addrId}`, {
-          method: 'PUT',
-          body: JSON.stringify({ is_default: true }),
-        });
-      } catch {
-        // fallback local
-      }
+    setErrorMsg('');
+    setSuccessBanner('');
+    setIsMutatingAddress(true);
+    try {
+      await updateAddressUser(addrId, { isDefault: true });
+      const freshAddresses = await getAddressesUser();
+      onUpdateUser({
+        ...currentUser,
+        addresses: freshAddresses,
+      });
+      setSuccessBanner(
+        lang === 'vi'
+          ? 'Đã cập nhật địa chỉ mặc định!'
+          : 'Default address updated!'
+      );
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : lang === 'vi'
+            ? 'Không thể đặt địa chỉ mặc định.'
+            : 'Failed to update default address.'
+      );
+    } finally {
+      setIsMutatingAddress(false);
     }
-    onUpdateUser({
-      ...currentUser,
-      addresses: currentUser.addresses.map((a) => ({
-        ...a,
-        isDefault: a.id === addrId,
-      })),
-    });
   };
 
   const handleDeleteAddress = async (addrId: string) => {
     if (!currentUser) return;
-    if (/^\d+$/.test(addrId)) {
-      try {
-        await api(`/customers/me/addresses/${addrId}`, {
-          method: 'DELETE',
-        });
-      } catch {
-        // fallback local
-      }
+    setErrorMsg('');
+    setSuccessBanner('');
+    setIsMutatingAddress(true);
+    try {
+      await deleteAddressUser(addrId);
+      const freshAddresses = await getAddressesUser();
+      onUpdateUser({
+        ...currentUser,
+        addresses: freshAddresses,
+      });
+      setSuccessBanner(
+        lang === 'vi' ? 'Đã xóa địa chỉ giao hàng!' : 'Delivery address deleted!'
+      );
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : lang === 'vi'
+            ? 'Không thể xóa địa chỉ.'
+            : 'Failed to delete address.'
+      );
+    } finally {
+      setIsMutatingAddress(false);
     }
-    onUpdateUser({
-      ...currentUser,
-      addresses: currentUser.addresses.filter((a) => a.id !== addrId),
-    });
   };
 
   const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentUser) return;
     setErrorMsg('');
+    setSuccessBanner('');
 
-    const isOAuthAccount = currentUser.passwordHash === 'gmail-oauth-verified';
-    const isBackendSessionUser =
-      currentUser.passwordHash === 'backend-authenticated' ||
-      currentUser.passwordHash === 'server-session';
+    const isOAuthOnly = Boolean(
+      currentUser.isOAuth && currentUser.hasPassword === false
+    );
 
-    if (
-      !isOAuthAccount &&
-      !isBackendSessionUser &&
-      currentUser.passwordHash !== currentPassInput
-    ) {
+    if (!isOAuthOnly && !currentPassInput.trim()) {
       setErrorMsg(
         lang === 'vi'
-          ? 'Mật khẩu hiện tại không đúng.'
-          : 'Current password is incorrect.'
+          ? 'Vui lòng nhập mật khẩu hiện tại.'
+          : 'Please enter your current password.'
       );
       return;
     }
@@ -246,32 +359,33 @@ export function useAccountManagement({
       return;
     }
 
+    setIsChangingPassword(true);
     try {
-      await api('/customers/me/password', {
-        method: 'PUT',
-        body: JSON.stringify({
-          currentPassword: currentPassInput,
-          newPassword: newPassInput,
-          confirmPassword: confirmNewPassInput,
-        }),
-      });
+      await changePasswordUser(
+        currentPassInput,
+        newPassInput,
+        confirmNewPassInput
+      );
+      setCurrentPassInput('');
+      setNewPassInput('');
+      setConfirmNewPassInput('');
+      setSuccessBanner(
+        lang === 'vi'
+          ? 'Đổi mật khẩu thành công! Vui lòng đăng nhập lại với mật khẩu mới.'
+          : 'Password changed successfully! Please sign in again with your new password.'
+      );
+      onRequireRelogin?.();
     } catch (err) {
-      if (isBusinessConflictOrValidationError(err)) {
-        setErrorMsg(err.message);
-        return;
-      }
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : lang === 'vi'
+            ? 'Đổi mật khẩu thất bại. Vui lòng kiểm tra lại mật khẩu hiện tại.'
+            : 'Failed to change password. Please verify your current password.'
+      );
+    } finally {
+      setIsChangingPassword(false);
     }
-
-    onUpdateUser({
-      ...currentUser,
-      passwordHash: isBackendSessionUser ? currentUser.passwordHash : newPassInput,
-    });
-    setCurrentPassInput('');
-    setNewPassInput('');
-    setConfirmNewPassInput('');
-    setSuccessBanner(
-      lang === 'vi' ? 'Đổi mật khẩu thành công!' : 'Password changed successfully!'
-    );
   };
 
   return {
@@ -293,12 +407,24 @@ export function useAccountManagement({
     setAddrPhone,
     addrLine,
     setAddrLine,
+    addrWard,
+    setAddrWard,
+    addrDistrict,
+    setAddrDistrict,
+    addrCity,
+    setAddrCity,
     currentPassInput,
     setCurrentPassInput,
     newPassInput,
     setNewPassInput,
     confirmNewPassInput,
     setConfirmNewPassInput,
+    isSavingProfile,
+    isLoadingAddresses,
+    isMutatingAddress,
+    isChangingPassword,
+    addressesError,
+    handleRetryAddresses,
     handleSaveProfile,
     handleAddAddress,
     handleSetDefaultAddress,

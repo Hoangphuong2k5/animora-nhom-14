@@ -1,4 +1,4 @@
-import { SSR_REFERENCE_DATE, getSafeNow } from '../utils/safeNow';
+import { SSR_REFERENCE_DATE, getSafeNow } from '@/utils/safeNow';
 export { SSR_REFERENCE_DATE, getSafeNow };
 import { Language, Pet, PetSpecies, Gender } from '@/types';
 
@@ -504,9 +504,14 @@ export function formatAgeWithDob(
   lang: Language
 ): { ageLabel: string; dobLabel: string } {
   const ageLabel = lang === 'en' && ageEn ? ageEn : ageVi;
-  const dobFormatted = formatDisplayDate(birthDate, lang);
-  const dobLabel =
-    lang === 'vi' ? `Sinh: ${dobFormatted}` : `DOB: ${dobFormatted}`;
+  const dobFormatted = birthDate ? formatDisplayDate(birthDate, lang) : '';
+  const dobLabel = dobFormatted
+    ? lang === 'vi'
+      ? `Sinh: ${dobFormatted}`
+      : `DOB: ${dobFormatted}`
+    : lang === 'vi'
+      ? 'Chưa rõ ngày sinh'
+      : 'DOB not set';
   return { ageLabel, dobLabel };
 }
 
@@ -555,7 +560,7 @@ export function createInitialPetProfiles(
       neutered: true,
       vaccinated: true,
       nextCheckupDate: offsetDaysIso(9, baseDate),
-      owner: 'Nguyễn Thảo Nhi',
+      owner: 'Phan Thị Đình Thùy',
     },
     {
       id: 'pet-2',

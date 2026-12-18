@@ -31,7 +31,7 @@ const FILTER_OPTIONS: { id: InvoiceFilterKind; label: string }[] = [
   { id: "service", label: "Dịch vụ" },
   { id: "rx", label: "Đơn thuốc BS" },
   { id: "cash", label: "Tiền mặt" },
-  { id: "digital", label: "CK / QR" },
+  { id: "digital", label: "Chuyển khoản" },
 ];
 
 export function InvoiceListPanel({
@@ -53,7 +53,7 @@ export function InvoiceListPanel({
   }, [invoices, filter]);
 
   const { currentPage, setCurrentPage, totalPages, paginatedItems } =
-    usePagination(filtered, 6);
+    usePagination(filtered, 5);
 
   const totalFilteredAmount = useMemo(
     () => filtered.reduce((sum, inv) => sum + (inv.finalAmount || 0), 0),
@@ -302,6 +302,17 @@ export function InvoiceListPanel({
                       {selectedInvoice.originalPrice.toLocaleString("vi-VN")}đ
                     </span>
                   </div>
+
+                  {(selectedInvoice.prescriptionTotal ?? 0) > 0 && (
+                    <div className="flex items-center justify-between gap-2 text-sky-700 dark:text-sky-300">
+                      <span className="inline-flex items-center gap-1 font-medium">
+                        <Pill className="w-3 h-3" /> Tiền đơn thuốc bác sĩ
+                      </span>
+                      <span className="font-mono font-bold whitespace-nowrap">
+                        {(selectedInvoice.prescriptionTotal ?? 0).toLocaleString("vi-VN")}đ
+                      </span>
+                    </div>
+                  )}
 
                   {selectedInvoice.weightDifferenceAmount !== 0 && (
                     <div className="flex items-center justify-between gap-2 text-amber-700 dark:text-amber-300">

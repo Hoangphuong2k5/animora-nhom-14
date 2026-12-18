@@ -20,14 +20,18 @@ import {
   AccordionTrigger,
 } from '@/components/ui/accordion';
 import type { Booking, Language, UserAccount } from '@/types';
-import { CONTACT_INFO } from '@/constants/contact.constant';
+import { useLiveClinicSettings } from '@/hooks/portal/useLiveClinicSettings';
 import {
   ServiceEntity,
   formatServicePrice,
+  resolveServiceImage,
   resolveServicePaymentTiming,
 } from '@/data/servicesData';
+import type {
+  LiveServiceEntity,
+  SpeciesCode,
+} from '@/services/animora/serviceApi';
 import { useSyncedActiveServices } from '@/hooks/booking/useSyncedActiveServices';
-import { getServiceRatingSummary } from '@/utils/serviceReviewHelpers';
 import { ServiceIcon } from '../shared/ServiceIcon';
 import { ServiceDetailPriceCard } from './ServiceDetailPriceCard';
 import { ServiceDetailSidebar } from './ServiceDetailSidebar';
@@ -36,13 +40,13 @@ import { ServiceSpecialistStrip } from './ServiceSpecialistStrip';
 
 interface ServiceDetailViewProps {
   lang: Language;
-  activeService: ServiceEntity;
+  activeService: ServiceEntity & Partial<LiveServiceEntity>;
   bookings?: Booking[];
   currentUser?: UserAccount | null;
   onUpdateBooking?: (updated: Booking) => void;
   onShowToast?: (text: string) => void;
   onBackToList: (e?: React.MouseEvent) => void;
-  onBookFromDetail: (srv: ServiceEntity) => void;
+  onBookFromDetail: (srv: ServiceEntity, doctorId?: string) => void;
   onOpenServiceDetail: (slug: string, e?: React.MouseEvent) => void;
 }
 
@@ -58,12 +62,15 @@ export const ServiceDetailView = ({
   onOpenServiceDetail,
 }: ServiceDetailViewProps) => {
   const isVi = lang === 'vi';
+  const liveSettings = useLiveClinicSettings();
+  const [selectedSpecies, setSelectedSpecies] = useState<SpeciesCode>('DOG');
   const [selectedWeightIdx, setSelectedWeightIdx] = useState(0);
 
-  // Reset weight selection whenever switching between services
+  // Reset species & weight selection whenever switching between services
   const [prevSlug, setPrevSlug] = useState(activeService.slug);
   if (prevSlug !== activeService.slug) {
     setPrevSlug(activeService.slug);
+    setSelectedSpecies('DOG');
     setSelectedWeightIdx(0);
   }
 
@@ -73,13 +80,68 @@ export const ServiceDetailView = ({
     [activeServices, activeService.slug]
   );
 
-  const serviceRating = useMemo(
-    () => getServiceRatingSummary(activeService.slug, bookings),
-    [activeService.slug, bookings]
-  );
+  const serviceRating = useMemo(() => {
+    const liveReviews = Array.isArray(activeService.reviews)
+      ? activeService.reviews
+      : [];
+    const distribution: Record<1 | 2 | 3 | 4 | 5, number> = {
+      5: 0,
+      4: 0,
+      3: 0,
+      2: 0,
+      1: 0,
+    };
+    for (const r of liveReviews) {
+      distribution[r.serviceRating] = (distribution[r.serviceRating] || 0) + 1;
+    }
+    const totalCount =
+      liveReviews.length > 0
+        ? liveReviews.length
+        : Number(activeService.reviewCount ?? 0);
+    if (liveReviews.length === 0 && totalCount > 0) {
+      distribution[5] = totalCount;
+    }
+    const averageRating =
+      liveReviews.length > 0
+        ? Number(
+            (
+              liveReviews.reduce((acc, r) => acc + r.serviceRating, 0) /
+              liveReviews.length
+            ).toFixed(1)
+          )
+        : totalCount > 0
+          ? Number(activeService.ratingAvg ?? 5)
+          : 0;
+    return {
+      averageRating,
+      totalCount,
+      distribution,
+    };
+  }, [activeService.reviews, activeService.reviewCount, activeService.ratingAvg]);
+
+  const activeSpeciesPriceRows = useMemo(() => {
+    const raw = activeService.speciesPrices;
+    if (Array.isArray(raw) && raw.length > 0) {
+      const presentCodes = new Set(raw.map((p) => p.species_code));
+      const effectiveCode: SpeciesCode = presentCodes.has(selectedSpecies)
+        ? selectedSpecies
+        : raw[0].species_code;
+      const rows = raw
+        .filter((p) => p.species_code === effectiveCode)
+        .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
+      if (rows.length > 0) {
+        return rows.map((r) => ({
+          weightRangeVi: r.tier_name || `${r.species_name || effectiveCode} (Đồng giá)`,
+          weightRangeEn: r.tier_name || `${effectiveCode} (Flat rate)`,
+          price: Number(r.price),
+        }));
+      }
+    }
+    return activeService.priceTable;
+  }, [activeService.speciesPrices, activeService.priceTable, selectedSpecies]);
 
   const selectedWeightRow =
-    activeService.priceTable[selectedWeightIdx] ?? activeService.priceTable[0];
+    activeSpeciesPriceRows[selectedWeightIdx] ?? activeSpeciesPriceRows[0];
   const activePriceFormatted = formatServicePrice(
     selectedWeightRow?.price ?? activeService.priceFrom
   );
@@ -158,16 +220,36 @@ export const ServiceDetailView = ({
         >
           <div className="flex flex-col md:flex-row md:items-start gap-5 sm:gap-6">
             <div
-              className="w-18 h-18 sm:w-22 sm:h-22 rounded-[22px] flex items-center justify-center shrink-0 shadow-md"
+              className="relative w-full md:w-[300px] lg:w-[340px] aspect-[16/10] rounded-[20px] overflow-hidden shrink-0 border shadow-md"
               style={{
-                backgroundColor: 'var(--primary)',
-                color: 'var(--on-primary)',
+                backgroundColor: 'var(--surface-2)',
+                borderColor: 'var(--border)',
               }}
             >
-              <ServiceIcon
-                type={activeService.icon}
-                className="w-9 h-9 sm:w-11 sm:h-11"
+              <img
+                src={resolveServiceImage(activeService)}
+                alt={activeService.name[lang]}
+                className="w-full h-full object-cover"
               />
+              <div
+                className="absolute inset-0 pointer-events-none"
+                style={{
+                  background:
+                    'linear-gradient(180deg, rgba(16,8,10,0.02) 45%, rgba(16,8,10,0.42) 100%)',
+                }}
+              />
+              <div
+                className="absolute bottom-3 left-3 w-11 h-11 rounded-2xl flex items-center justify-center shadow-md border border-white/25"
+                style={{
+                  backgroundColor: 'var(--primary)',
+                  color: 'var(--on-primary)',
+                }}
+              >
+                <ServiceIcon
+                  type={activeService.icon}
+                  className="w-5 h-5"
+                />
+              </div>
             </div>
 
             <div className="space-y-3 flex-1 min-w-0">
@@ -283,7 +365,7 @@ export const ServiceDetailView = ({
                   color: 'var(--on-primary)',
                 }}
               >
-                ₫
+                đ
               </span>
               <div>
                 <span
@@ -353,11 +435,11 @@ export const ServiceDetailView = ({
             </a>
 
             <a
-              href={CONTACT_INFO.phoneHref}
+              href={liveSettings.phoneHref}
               className="btn-secondary min-h-[48px] px-5 py-3 text-sm font-bold inline-flex items-center gap-2 cursor-pointer"
             >
               <Phone className="w-4 h-4" />
-              <span>{CONTACT_INFO.phoneDisplay}</span>
+              <span>{liveSettings.clinic.hotline}</span>
             </a>
           </div>
         </div>
@@ -398,7 +480,7 @@ export const ServiceDetailView = ({
             {/* Overview */}
             <section
               id="overview"
-              className="rounded-[24px] border p-6 sm:p-8 space-y-4 scroll-mt-28"
+              className="rounded-[24px] border p-6 sm:p-8 space-y-4 scroll-mt-36"
               style={{
                 backgroundColor: 'var(--surface)',
                 borderColor: 'var(--border)',
@@ -431,7 +513,7 @@ export const ServiceDetailView = ({
             {/* Included */}
             <section
               id="included"
-              className="rounded-[24px] border p-6 sm:p-8 space-y-5 scroll-mt-28"
+              className="rounded-[24px] border p-6 sm:p-8 space-y-5 scroll-mt-36"
               style={{
                 backgroundColor: 'var(--surface)',
                 borderColor: 'var(--border)',
@@ -468,7 +550,7 @@ export const ServiceDetailView = ({
             {/* Process Timeline */}
             <section
               id="process"
-              className="rounded-[24px] border p-6 sm:p-8 space-y-6 scroll-mt-28"
+              className="rounded-[24px] border p-6 sm:p-8 space-y-6 scroll-mt-36"
               style={{
                 backgroundColor: 'var(--surface)',
                 borderColor: 'var(--border)',
@@ -522,6 +604,11 @@ export const ServiceDetailView = ({
             <ServiceDetailPriceCard
               lang={lang}
               activeService={activeService}
+              selectedSpecies={selectedSpecies}
+              onSelectSpecies={(sp) => {
+                setSelectedSpecies(sp);
+                setSelectedWeightIdx(0);
+              }}
               selectedWeightIdx={selectedWeightIdx}
               onSelectWeightIdx={setSelectedWeightIdx}
             />
@@ -532,7 +619,9 @@ export const ServiceDetailView = ({
               bookings={bookings}
               variant="service-team"
               categoryFilter={activeService.category}
-              onBookService={() => onBookFromDetail(activeService)}
+              onBookService={(_slug, doctorId) =>
+                onBookFromDetail(activeService, doctorId)
+              }
               bookServiceSlugOverride={activeService.slug}
             />
 
@@ -585,7 +674,7 @@ export const ServiceDetailView = ({
             {/* FAQ Accordion */}
             <section
               id="faq"
-              className="rounded-[24px] border p-6 sm:p-8 space-y-5 scroll-mt-28"
+              className="rounded-[24px] border p-6 sm:p-8 space-y-5 scroll-mt-36"
               style={{
                 backgroundColor: 'var(--surface)',
                 borderColor: 'var(--border)',
@@ -655,8 +744,13 @@ export const ServiceDetailView = ({
         </h2>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
           {relatedServices.map((rel) => {
+            const relLive = rel as ServiceEntity & Partial<LiveServiceEntity>;
             const relPrice = formatServicePrice(rel.priceFrom);
-            const relRating = getServiceRatingSummary(rel.slug, bookings);
+            const relTotal = Number(relLive.reviewCount ?? 0);
+            const relRating = {
+              averageRating: relTotal > 0 ? Number(relLive.ratingAvg ?? 5) : 0,
+              totalCount: relTotal,
+            };
             return (
               <a
                 key={rel.slug}
@@ -732,7 +826,7 @@ export const ServiceDetailView = ({
 
       {/* 6. Mobile Sticky Bottom Booking Bar (synced with selected weight tier) */}
       <div
-        className="lg:hidden fixed bottom-0 inset-x-0 z-40 border-t px-4 py-3 flex items-center justify-between gap-4"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-40 border-t px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] flex items-center justify-between gap-4"
         style={{
           backgroundColor: 'var(--surface)',
           borderColor: 'var(--border)',

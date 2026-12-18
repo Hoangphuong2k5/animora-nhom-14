@@ -1,5 +1,5 @@
 import React, { useRef } from 'react';
-import { Check, ShieldCheck, ShoppingBag } from 'lucide-react';
+import { Check, Loader2, ShieldCheck, ShoppingBag } from 'lucide-react';
 import { CartItem, Language, PageId, Product, ShippingAddress, UserAccount } from '@/types';
 import { useCheckoutForm, type CheckoutFormErrors } from '@/hooks/shop/useCheckoutForm';
 import { handleSpaLinkClick } from '@/utils/spaNavigation';
@@ -29,10 +29,11 @@ interface CheckoutPageProps {
     recipientName: string;
     phone: string;
     address: string;
+    fulfillmentMethod?: 'delivery' | 'pickup';
     paymentMethod: 'cod' | 'bank';
     note: string;
     total: number;
-  }) => void;
+  }) => Promise<{ ok: boolean; shopOrderId?: number; orderCode?: string; checkoutUrl?: string; redirecting?: boolean; error?: string } | void> | void;
   onUpdateUser?: (updatedUser: UserAccount) => void;
   onShowToast?: (text: string) => void;
   onNavigate: (page: PageId) => void;
@@ -86,6 +87,7 @@ export const CheckoutPage = ({
     address,
     paymentMethod,
     errors,
+    isSubmitting,
     submittedOrder,
     summary,
     setRecipientName,
@@ -301,9 +303,11 @@ export const CheckoutPage = ({
             cart={cart}
             isBuyNowMode={isBuyNowMode}
             fulfillmentMethod={fulfillmentMethod}
+            paymentMethod={paymentMethod}
             products={products}
             currentUser={currentUser}
             summary={summary}
+            isSubmitting={isSubmitting}
             errorTextColor={errorTextColor}
             onUpdateItemQuantity={onUpdateItemQuantity}
             onApplyCoupon={onApplyCoupon}
@@ -317,13 +321,36 @@ export const CheckoutPage = ({
         lang={lang}
         total={summary.total}
         formId="checkout-order-form"
+        disabled={isSubmitting}
         subtitle={
           lang === 'vi'
             ? `Tổng thanh toán (${summary.totalQuantity} sản phẩm)`
             : `Total (${summary.totalQuantity} ${summary.totalQuantity === 1 ? 'item' : 'items'})`
         }
-        ctaIcon={<ShieldCheck className="w-4 h-4" />}
-        ctaLabel={lang === 'vi' ? 'Đặt hàng ngay' : 'Place order'}
+        ctaIcon={
+          isSubmitting ? (
+            <Loader2 className="w-4 h-4 animate-spin" />
+          ) : (
+            <ShieldCheck className="w-4 h-4" />
+          )
+        }
+        ctaLabel={
+          isSubmitting
+            ? paymentMethod === 'bank'
+              ? lang === 'vi'
+                ? 'Đang chuyển PayOS...'
+                : 'Opening PayOS...'
+              : lang === 'vi'
+                ? 'Đang xử lý...'
+                : 'Placing...'
+            : paymentMethod === 'bank'
+              ? lang === 'vi'
+                ? 'Thanh toán PayOS'
+                : 'Pay via PayOS'
+              : lang === 'vi'
+                ? 'Đặt hàng ngay'
+                : 'Place order'
+        }
         testIds={{
           bar: 'checkout-mobile-bottom-bar',
           total: 'checkout-mobile-total',

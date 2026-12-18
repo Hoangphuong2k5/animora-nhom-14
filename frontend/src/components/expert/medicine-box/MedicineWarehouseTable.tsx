@@ -2,21 +2,16 @@
 
 import React from "react";
 import {
-  AlertTriangle,
   Ban,
   Pill,
   Plus,
   Search,
-  ShieldCheck,
   Sparkles,
   Syringe,
   TrendingDown,
 } from "lucide-react";
-import type {
-  MedicineBoxCategory,
-  MedicineBoxItem,
-  MedicineBoxRequestType,
-} from "@/types/expert.type";
+import type { MedicineBoxCategory, MedicineBoxItem } from "@/types/expert.type";
+import { TablePagination, usePagination } from "@/components/ui/table-pagination";
 
 export type WarehouseFilter = "all" | "my_used" | "low" | "safe";
 export type CategoryFilter = "all" | MedicineBoxCategory;
@@ -38,7 +33,7 @@ interface MedicineWarehouseTableProps {
     safeWarehouseCount: number;
   };
   onOpenUsage: (item: MedicineBoxItem) => void;
-  onOpenRequest: (type: MedicineBoxRequestType, item: MedicineBoxItem) => void;
+  onOpenRequest: (type: "add" | "discontinue", item: MedicineBoxItem) => void;
 }
 
 export function MedicineWarehouseTable({
@@ -54,6 +49,13 @@ export function MedicineWarehouseTable({
   onOpenUsage,
   onOpenRequest,
 }: MedicineWarehouseTableProps) {
+  const {
+    paginatedItems,
+    currentPage,
+    setCurrentPage,
+    totalPages,
+  } = usePagination(filteredItems, 5);
+
   return (
     <div className="rounded-3xl border border-zinc-200/80 dark:border-border bg-white/80 dark:bg-card/80 backdrop-blur-md p-4 sm:p-5 space-y-3">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
@@ -62,7 +64,10 @@ export function MedicineWarehouseTable({
           <input
             type="text"
             value={search}
-            onChange={(e) => onChangeSearch(e.target.value)}
+            onChange={(e) => {
+              onChangeSearch(e.target.value);
+              setCurrentPage(1);
+            }}
             placeholder="Tìm tên thuốc, vắc-xin, hoạt chất hoặc mã..."
             className="w-full h-9.5 pl-9 pr-3 rounded-xl border border-zinc-200 dark:border-border bg-zinc-50 dark:bg-muted/40 text-xs text-zinc-900 dark:text-foreground focus:outline-none focus:border-[#6B1F2E]"
           />
@@ -71,7 +76,10 @@ export function MedicineWarehouseTable({
         <div className="inline-flex flex-wrap items-center gap-1 rounded-xl bg-zinc-100/80 dark:bg-muted/50 p-1 border border-zinc-200/70 dark:border-border/60 text-xs w-fit">
           <button
             type="button"
-            onClick={() => onChangeCategoryFilter("all")}
+            onClick={() => {
+              onChangeCategoryFilter("all");
+              setCurrentPage(1);
+            }}
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold cursor-pointer transition-colors ${
               categoryFilter === "all"
                 ? "bg-[#6B1F2E] text-white shadow-xs"
@@ -82,7 +90,10 @@ export function MedicineWarehouseTable({
           </button>
           <button
             type="button"
-            onClick={() => onChangeCategoryFilter("medicine")}
+            onClick={() => {
+              onChangeCategoryFilter("medicine");
+              setCurrentPage(1);
+            }}
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold cursor-pointer transition-colors ${
               categoryFilter === "medicine"
                 ? "bg-teal-700 text-white shadow-xs"
@@ -94,7 +105,10 @@ export function MedicineWarehouseTable({
           </button>
           <button
             type="button"
-            onClick={() => onChangeCategoryFilter("vaccine")}
+            onClick={() => {
+              onChangeCategoryFilter("vaccine");
+              setCurrentPage(1);
+            }}
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold cursor-pointer transition-colors ${
               categoryFilter === "vaccine"
                 ? "bg-indigo-600 text-white shadow-xs"
@@ -129,7 +143,10 @@ export function MedicineWarehouseTable({
             <button
               key={f.id}
               type="button"
-              onClick={() => onChangeWarehouseFilter(f.id)}
+              onClick={() => {
+                onChangeWarehouseFilter(f.id);
+                setCurrentPage(1);
+              }}
               className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer transition-colors ${
                 warehouseFilter === f.id
                   ? "bg-white dark:bg-card text-[#6B1F2E] dark:text-[#FF7F6B] shadow-xs"
@@ -168,14 +185,14 @@ export function MedicineWarehouseTable({
             </tr>
           </thead>
           <tbody className="divide-y divide-zinc-100 dark:divide-border/60">
-            {filteredItems.length === 0 ? (
+            {paginatedItems.length === 0 ? (
               <tr>
                 <td colSpan={6} className="py-10 text-center text-zinc-400">
                   Không tìm thấy thuốc hoặc vắc-xin nào phù hợp bộ lọc.
                 </td>
               </tr>
             ) : (
-              filteredItems.map((it) => {
+              paginatedItems.map((it) => {
                 const isEmptyWarehouse = it.warehouseStock <= 0;
                 const isLowWarehouse =
                   it.warehouseStock > 0 &&
@@ -214,12 +231,6 @@ export function MedicineWarehouseTable({
                             </>
                           )}
                         </span>
-                        {it.requiresPrescription && !it.isHidden && (
-                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[9px] font-extrabold bg-[#6B1F2E]/10 text-[#6B1F2E] dark:bg-[#FF7F6B]/20 dark:text-[#FF7F6B] shrink-0">
-                            <ShieldCheck className="w-2.5 h-2.5" />
-                            Cần đơn BS
-                          </span>
-                        )}
                         {it.isHidden && (
                           <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-extrabold bg-zinc-200 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300 shrink-0">
                             Ngừng KD
@@ -295,39 +306,27 @@ export function MedicineWarehouseTable({
                           : isEmptyWarehouse
                           ? "Hết tồn kho (0)"
                           : isLowWarehouse
-                          ? `Sắp hết (<${it.minShelfThreshold})`
+                          ? "Sắp hết (<5)"
                           : "Đủ tồn kho"}
                       </span>
                     </td>
 
                     <td className="py-3.5 px-4 text-right whitespace-nowrap align-middle">
                       <div className="inline-flex items-center justify-end gap-1.5 flex-nowrap">
-                        {!it.isHidden && isEmptyWarehouse ? (
-                          <button
-                            type="button"
-                            onClick={() => onOpenRequest("add", it)}
-                            title="Kho chung đã hết hàng (chặn xuất âm) — bấm để báo Quản lý nhập bổ sung ngay"
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors bg-rose-600 hover:bg-rose-700 text-white cursor-pointer"
-                          >
-                            <AlertTriangle className="w-3 h-3 shrink-0" />
-                            <span>Hết hàng · Báo QL</span>
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            disabled={Boolean(it.isHidden)}
-                            onClick={() => onOpenUsage(it)}
-                            title="Ghi nhận thuốc dùng tại phòng khám (trừ kho chung, chặn xuất âm)"
-                            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors ${
-                              it.isHidden
-                                ? "bg-zinc-100 dark:bg-muted text-zinc-400 cursor-not-allowed"
-                                : "bg-[#6B1F2E] hover:bg-[#521723] text-white cursor-pointer"
-                            }`}
-                          >
-                            <TrendingDown className="w-3 h-3 text-[#FF7F6B] shrink-0" />
-                            <span>Xuất dùng</span>
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          disabled={Boolean(it.isHidden)}
+                          onClick={() => onOpenUsage(it)}
+                          title="Ghi nhận thuốc dùng tại phòng khám (trừ kho chung, chặn xuất âm)"
+                          className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors ${
+                            it.isHidden
+                              ? "bg-zinc-100 dark:bg-muted text-zinc-400 cursor-not-allowed"
+                              : "bg-[#6B1F2E] hover:bg-[#521723] text-white cursor-pointer"
+                          }`}
+                        >
+                          <TrendingDown className="w-3 h-3 text-[#FF7F6B] shrink-0" />
+                          <span>Xuất dùng</span>
+                        </button>
                         <button
                           type="button"
                           disabled={Boolean(it.isHidden)}
@@ -365,6 +364,13 @@ export function MedicineWarehouseTable({
           </tbody>
         </table>
       </div>
+
+      <TablePagination
+        currentPage={currentPage}
+        totalPages={totalPages}
+        onPageChange={setCurrentPage}
+        tone="manager"
+      />
     </div>
   );
 }

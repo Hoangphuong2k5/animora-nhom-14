@@ -1,15 +1,5 @@
-import type { BookingWeightRangeId } from "@/types";
-
-export const RECEPTIONIST_STORAGE_KEYS = {
-  walkInCustomers: "animora_receptionist_customers_v1",
-  walkInPets: "animora_receptionist_pets_v1",
-  auditLogs: "animora_receptionist_audit_logs_v1",
-  manualLedgers: "animora_receptionist_manual_ledgers_v1",
-  invoices: "animora_receptionist_invoices_v1",
-  leaveRequests: "animora_receptionist_leave_requests_v1",
-  notifications: "animora_receptionist_notifications_v1",
-  paidPrescriptionIds: "animora_receptionist_paid_rx_v1",
-} as const;
+import type { Booking, BookingWeightRangeId } from "@/types";
+import type { Prescription } from "@/types/expert.type";
 
 export const RECEPTIONIST_SYNC_EVENT = "animora_receptionist_sync";
 
@@ -162,6 +152,9 @@ export interface ServiceInvoiceRecord {
   declaredWeightKg?: number;
   actualWeightKg?: number;
   weightDifferenceAmount: number;
+  prescriptionTotal?: number;
+  alreadyPaidService?: number;
+  collectedNow?: number;
   finalAmount: number;
   issuedBy: string;
   issuedAt: string;
@@ -217,6 +210,8 @@ export interface WeightPriceAdjustmentQuote {
   newWeightKg: number;
   oldWeightRange: BookingWeightRangeId;
   newWeightRange: BookingWeightRangeId;
+  oldTierLabel?: string;
+  newTierLabel?: string;
   oldPrice: number;
   newPrice: number;
   differenceAmount: number;
@@ -261,142 +256,45 @@ export function createAuditLogEntry(params: {
   };
 }
 
-// ============================================================================
-// SEED DATA KHỞI TẠO CHO QUẦY LỄ TÂN
-// ============================================================================
+export interface ResolvedPrescriptionItemLine {
+  medicineId: string;
+  shopProductId: string;
+  name: string;
+  dosage: string;
+  days: number;
+  instruction: string;
+  quantity: number;
+  unitPrice: number;
+  lineTotal: number;
+  currentStock: number;
+  hasEnoughStock: boolean;
+}
 
-export const INITIAL_WALK_IN_CUSTOMERS: WalkInCustomerRecord[] = [
-  {
-    id: "cus-walkin-1",
-    fullName: "Phan Thị Đinh Thùy",
-    phone: "0337203332",
-    email: "phanthidinhthuy6@gmail.com",
-    isWalkInGuest: false,
-    hasWebAccount: true,
-    webAccountMethod: "password",
-    createdBy: "Hệ thống",
-    createdAt: "2026-01-15T08:00:00.000Z",
-  },
-  {
-    id: "cus-walkin-2",
-    fullName: "Nguyễn Minh Anh",
-    phone: "0901234567",
-    email: "minhanh.ng@gmail.com",
-    isWalkInGuest: false,
-    hasWebAccount: true,
-    webAccountMethod: "password",
-    createdBy: "Hệ thống",
-    createdAt: "2026-02-04T09:00:00.000Z",
-  },
-  {
-    id: "cus-walkin-3",
-    fullName: "Cô Nguyễn Thị Bạch Tuyết",
-    phone: "0915888999",
-    isWalkInGuest: true,
-    hasWebAccount: false,
-    createdBy: "LT. Trần Ngọc Bảo Trâm",
-    createdAt: "2026-11-20T08:30:00.000Z",
-  },
-  {
-    id: "cus-walkin-4",
-    fullName: "Chú Lê Văn Hòa",
-    phone: "0984111222",
-    isWalkInGuest: true,
-    hasWebAccount: false,
-    createdBy: "LT. Trần Ngọc Bảo Trâm",
-    createdAt: "2026-11-21T09:15:00.000Z",
-  },
-];
+export interface CounterBookingPrescriptionSummary {
+  prescription: Prescription;
+  vetName: string;
+  lines: ResolvedPrescriptionItemLine[];
+  totalAmount: number;
+  allInStock: boolean;
+  isPaidAtCounter: boolean;
+}
 
-export const INITIAL_WALK_IN_PETS: WalkInPetRecord[] = [
-  {
-    id: "wpet-1",
-    customerId: "cus-walkin-3",
-    ownerName: "Cô Nguyễn Thị Bạch Tuyết",
-    ownerPhone: "0915888999",
-    name: "Lu",
-    species: "Chó",
-    breed: "Poodle",
-    gender: "Đực",
-    age: "2 tuổi",
-    weightKg: 4.5,
-    allergies: "Sợ tiếng máy sấy lớn (Do khách khai)",
-    behaviorNote: "Hiền, thích được gãi cổ",
-    neutered: true,
-    declarationSource: "customer_declared",
-    lockedByVet: false,
-    isHidden: false,
-    createdBy: "LT. Trần Ngọc Bảo Trâm",
-    createdAt: "2026-11-20T08:31:00.000Z",
-  },
-  {
-    id: "wpet-2",
-    customerId: "cus-walkin-4",
-    ownerName: "Chú Lê Văn Hòa",
-    ownerPhone: "0984111222",
-    name: "Mướp",
-    species: "Mèo",
-    breed: "Mèo Ta",
-    gender: "Cái",
-    age: "1 tuổi",
-    weightKg: 3.8,
-    allergies: "Dị ứng cá biển (Do khách khai)",
-    declarationSource: "customer_declared",
-    lockedByVet: false,
-    isHidden: false,
-    createdBy: "LT. Trần Ngọc Bảo Trâm",
-    createdAt: "2026-11-21T09:16:00.000Z",
-  },
-  {
-    id: "wpet-3",
-    customerId: "cus-walkin-2",
-    ownerName: "Nguyễn Minh Anh",
-    ownerPhone: "0901234567",
-    name: "Cà Phê",
-    species: "Mèo",
-    breed: "Mèo Anh lông ngắn",
-    gender: "Đực",
-    age: "2.5 tuổi",
-    weightKg: 4.9,
-    allergies: "Không ghi nhận",
-    behaviorNote: "Hiền, dễ hợp tác khi khám",
-    neutered: true,
-    declarationSource: "vet_locked",
-    lockedByVet: true,
-    isHidden: true,
-    hiddenAt: "2026-11-12T09:30:00.000Z",
-    hiddenReason: "Khách tạm gửi bé cho người thân chăm sóc dài ngày",
-    createdBy: "Hệ thống",
-    createdAt: "2026-02-04T09:10:00.000Z",
-  },
-];
+/**
+ * Kiểm tra lịch hẹn đã quá 15 phút sau giờ hẹn mà chưa check-in (Mục 5 v1.4).
+ * Không áp dụng cho đơn "Làm ngay tại quầy" (walk_in_now).
+ */
+export function isBookingOverdue15Min(
+  booking: Booking,
+  now: Date = new Date()
+): boolean {
+  if (booking.bookingMode === "walk_in_now") return false;
+  const status = booking.status || "Mới";
+  if (status !== "Mới" && status !== "Đã xác nhận") return false;
 
-export const INITIAL_RECEPTIONIST_AUDIT_LOGS: ReceptionistAuditLogEntry[] = [
-  {
-    id: "aud-seed-1",
-    action: "customer_create",
-    actionLabel: "Tạo hồ sơ khách vãng lai",
-    actorId: "rec-01",
-    actorName: "LT. Trần Ngọc Bảo Trâm",
-    targetCode: "cus-walkin-3",
-    customerName: "Cô Nguyễn Thị Bạch Tuyết",
-    customerPhone: "0915888999",
-    beforeState: "Chưa có hồ sơ khách",
-    afterState:
-      "Khách vãng lai: Cô Nguyễn Thị Bạch Tuyết (0915 888 999) • Không mật khẩu",
-    createdAt: "2026-11-20T08:30:00.000Z",
-  },
-  {
-    id: "aud-seed-2",
-    action: "pet_create",
-    actionLabel: "Tạo hồ sơ thú cưng nhanh (Khách vãng lai)",
-    actorId: "rec-01",
-    actorName: "LT. Trần Ngọc Bảo Trâm",
-    targetCode: "wpet-1",
-    customerName: "Cô Nguyễn Thị Bạch Tuyết",
-    customerPhone: "0915888999",
-    beforeState: "Chưa có hồ sơ thú cưng",
-    afterState: "Bé Lu (Chó • 4.5kg [Do khách khai])",
-    createdAt: "2026-11-20T08:31:00.000Z",
-  },
-];
+  const startStr = (booking.startTime || booking.timeSlot || "09:00")
+    .split(" - ")[0]
+    .trim();
+  const apptDt = new Date(`${booking.date}T${startStr}:00`);
+  if (Number.isNaN(apptDt.getTime())) return false;
+  return now.getTime() - apptDt.getTime() > 15 * 60 * 1000;
+}

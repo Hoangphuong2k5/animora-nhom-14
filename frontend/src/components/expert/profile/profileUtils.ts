@@ -1,4 +1,4 @@
-import { SEED_EXPERTS, stripExpertPrefix } from "@/data/expertPortalData";
+import { stripExpertPrefix } from "@/data/expertPortalData";
 import { ExpertProfile } from "@/types/expert.type";
 
 export const MAX_SPECIALTIES = 6;
@@ -55,10 +55,6 @@ export function resolveYearsOfExperience(profile: ExpertProfile): number {
     !Number.isNaN(profile.yearsOfExperience)
   ) {
     return profile.yearsOfExperience;
-  }
-  const seedExp = SEED_EXPERTS[profile.id]?.yearsOfExperience;
-  if (typeof seedExp === "number") {
-    return seedExp;
   }
   const bioMatch = profile.bio?.match(/(\d+)\s*năm/i);
   if (bioMatch) {

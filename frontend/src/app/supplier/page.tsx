@@ -1,10 +1,13 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertCircle,
   Check,
   CheckCircle2,
   ClipboardCheck,
+  Loader2,
+  RefreshCw,
   Search,
   Truck,
   X,
@@ -12,34 +15,27 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import {
-  MANAGER_STORAGE_KEYS,
   PO_STATUS_LABEL,
   type PurchaseOrder,
+  type PurchaseOrderLogEntry,
+  type PurchaseOrderLogEventType,
   type PurchaseOrderStatus,
-  SEED_PURCHASE_ORDERS,
   formatVnd,
-  migrateLegacySeedPurchaseOrders,
   poTotal,
-  todayIso,
-  useManagerStore,
 } from "@/data/managerOpsData";
 import {
-  SUPPLIER_SYNC_EVENT,
-  type SupplierCatalogMeta,
-  type SupplierOfferingItem,
-  loadShopProductsForSupplier,
-  loadSupplierCatalogMeta,
-  loadSupplierOfferings,
-  useActiveSupplierFilter,
-} from "@/data/supplierPortalData";
-import { pushManagerNotification } from "@/utils/clinicalSync";
-import { formatDateDdMmYyyy } from "@/utils/dateFormat";
-import { canSupplierStartDelivery } from "@/utils/shopInventoryPolicy";
-import {
-  appendPoLog,
-  createPoLogEntry,
-  getNextPoBatchNumber,
-} from "@/utils/poLifecycleLog";
+  fetchSupplierProductsApi,
+  fetchSupplierProfileApi,
+  fetchSupplierPurchaseOrdersApi,
+  respondSupplierPurchaseOrderApi,
+  shipSupplierPurchaseOrderApi,
+  type SupplierPoHistoryRow,
+  type SupplierPoRow,
+  type SupplierProductRow,
+  type SupplierProfileRow,
+} from "@/services/animora/supplierApi";
+import { formatDateDdMmYyyy, getTodayLocalIso } from "@/utils/dateFormat";
+import { canSupplierStartDelivery } from "@/policies/shopInventoryPolicy";
 import { PurchaseOrderDetailDrawer } from "@/components/manager/shop/tabs/PurchaseOrderDetailDrawer";
 import {
   Table,
@@ -75,84 +71,258 @@ const SUPPLIER_REJECT_PRESETS = [
   "Đơn giá nhập đã thay đổi, cần cập nhật báo giá",
 ] as const;
 
-export default function SupplierOrdersPage() {
-  const [activeSupplier] = useActiveSupplierFilter();
-  const [purchaseOrders, setPurchaseOrders] = useManagerStore<PurchaseOrder[]>(
-    MANAGER_STORAGE_KEYS.purchaseOrders,
-    SEED_PURCHASE_ORDERS
-  );
+function mapSqlPoStatus(
+  sqlStatus: string,
+  qlAcceptedAdjustmentAt?: string | null
+): PurchaseOrderStatus {
+  const s = String(sqlStatus || "").toUpperCase();
+  switch (s) {
+    case "DRAFT":
+      return "draft";
+    case "SENT":
+      return "sent";
+    case "SUPPLIER_CONFIRMED":
+      return "supplier_confirmed";
+    case "SUPPLIER_ADJUSTED":
+      return qlAcceptedAdjustmentAt ? "supplier_confirmed" : "supplier_adjusted";
+    case "SUPPLIER_REJECTED":
+    case "CANCELLED":
+      return "supplier_rejected";
+    case "SHIPPING":
+    case "DELIVERING":
+      return "delivering";
+    case "RECEIVED":
+      return "received_at_dock";
+    case "PARTIALLY_STOCKED":
+      return "received_partial";
+    case "STOCKED":
+      return "received";
+    case "CLOSED_SHORT":
+      return "closed_short";
+    default:
+      return "sent";
+  }
+}
 
-  useEffect(() => {
-    const migrated = migrateLegacySeedPurchaseOrders(purchaseOrders);
-    if (migrated.changed) {
-      setPurchaseOrders(migrated.migrated);
-    }
-  }, [purchaseOrders, setPurchaseOrders]);
+function mapSqlHistoryEntryToUi(
+  h: SupplierPoHistoryRow,
+  supplierName: string
+): PurchaseOrderLogEntry {
+  const newStatus = String(h.new_status || "").toUpperCase();
+  const oldStatus = String(h.old_status || "").toUpperCase();
+  const roleCode = String(h.changed_by_role || "").toUpperCase();
 
-  // Live supplier warehouse stock (synced with /supplier/catalog & imports)
-  const [catalogMeta, setCatalogMeta] = useState<
-    Record<string, SupplierCatalogMeta>
-  >({});
-  const [offerings, setOfferings] = useState<SupplierOfferingItem[]>([]);
+  let type: PurchaseOrderLogEventType = "sent";
+  let title = `${oldStatus || "MỚI"} → ${newStatus}`;
+  let actorRole: "manager" | "supplier" | "system" =
+    roleCode === "SUP" || roleCode === "SUPPLIER" ? "supplier" : "manager";
 
-  useEffect(() => {
-    const syncSupplierStock = () => {
-      const prods = loadShopProductsForSupplier();
-      setCatalogMeta(loadSupplierCatalogMeta(prods));
-      setOfferings(loadSupplierOfferings());
-    };
-    syncSupplierStock();
-    window.addEventListener(SUPPLIER_SYNC_EVENT, syncSupplierStock);
-    window.addEventListener("storage", syncSupplierStock);
-    return () => {
-      window.removeEventListener(SUPPLIER_SYNC_EVENT, syncSupplierStock);
-      window.removeEventListener("storage", syncSupplierStock);
-    };
-  }, []);
+  switch (newStatus) {
+    case "DRAFT":
+      type = "created_draft";
+      title = "Tạo đơn nháp nội bộ";
+      actorRole = "manager";
+      break;
+    case "SENT":
+      type = "sent";
+      title = "Quản lý gửi đơn đặt hàng tới NCC";
+      actorRole = "manager";
+      break;
+    case "SUPPLIER_CONFIRMED":
+      type = "supplier_confirmed";
+      title = "NCC xác nhận đủ số lượng đơn hàng";
+      actorRole = "supplier";
+      break;
+    case "SUPPLIER_ADJUSTED":
+      type = "supplier_confirmed";
+      if (oldStatus === "SUPPLIER_ADJUSTED") {
+        title = "Quản lý chấp nhận điều chỉnh của NCC";
+        actorRole = "manager";
+      } else {
+        title = "NCC đề xuất điều chỉnh số lượng / ngày giao";
+        actorRole = "supplier";
+      }
+      break;
+    case "SUPPLIER_REJECTED":
+      type = "supplier_rejected";
+      title = "NCC từ chối đơn đặt hàng";
+      actorRole = "supplier";
+      break;
+    case "CANCELLED":
+      type = "manager_cancelled";
+      title = "Quản lý hủy đơn đặt hàng";
+      actorRole = "manager";
+      break;
+    case "SHIPPING":
+    case "DELIVERING":
+      type =
+        oldStatus === "PARTIALLY_STOCKED" ? "backorder_delivering" : "delivering";
+      title =
+        oldStatus === "PARTIALLY_STOCKED"
+          ? "NCC xuất kho giao bù đợt tiếp theo"
+          : "NCC xuất kho giao hàng";
+      actorRole = "supplier";
+      break;
+    case "RECEIVED":
+      type = "received_at_dock";
+      title = "Kho Animora đã tiếp nhận kiện hàng";
+      actorRole = "manager";
+      break;
+    case "PARTIALLY_STOCKED":
+      type = "counted_short";
+      title = "Kiểm đếm thiếu — Chờ NCC giao bù";
+      actorRole = "manager";
+      break;
+    case "STOCKED":
+      type =
+        oldStatus === "PARTIALLY_STOCKED" ? "counted_backorder" : "counted_full";
+      title =
+        oldStatus === "PARTIALLY_STOCKED"
+          ? "Kiểm đếm & Nhập bù hoàn tất"
+          : "Kiểm đếm & Nhập kho hoàn tất";
+      actorRole = "manager";
+      break;
+    case "CLOSED_SHORT":
+      type = "closed_short";
+      title = "Kiểm đếm & Đóng đơn chốt theo thực nhận";
+      actorRole = "manager";
+      break;
+    default:
+      break;
+  }
 
-  const resolveLineSupplierStock = (
-    productId: string,
-    productName: string
-  ): { stock: number; discontinued: boolean } => {
-    const meta = catalogMeta[productId];
-    if (meta) {
-      return {
-        stock: meta.supplierStock,
-        discontinued: meta.supplyStatus === "discontinued",
-      };
-    }
-    const offer = offerings.find(
-      (o) =>
-        o.id === productId ||
-        o.name.trim().toLowerCase() === productName.trim().toLowerCase()
-    );
-    if (offer) {
-      return {
-        stock: offer.supplierStock,
-        discontinued: offer.supplyStatus === "discontinued",
-      };
-    }
-    return { stock: 250, discontinued: false };
+  return {
+    id: `po-hist-${h.po_history_id}`,
+    at: h.changed_at,
+    type,
+    actor:
+      h.changed_by_name ||
+      (actorRole === "supplier" ? supplierName : `User #${h.changed_by_user_id}`),
+    actorRole,
+    title,
+    summary: h.change_note || undefined,
   };
+}
 
-  const [statusFilter, setStatusFilter] = useState<
-    "all" | PurchaseOrderStatus
-  >("all");
+function mapSupplierPoRowToUi(row: SupplierPoRow): PurchaseOrder {
+  const sqlStatus = String(row.po_status || "").toUpperCase();
+  const uiStatus = mapSqlPoStatus(sqlStatus, row.ql_accepted_adjustment_at);
+  const supplierName = row.supplier_name || "Nhà cung cấp";
+  const hasCountedStatus =
+    sqlStatus === "PARTIALLY_STOCKED" ||
+    sqlStatus === "STOCKED" ||
+    sqlStatus === "CLOSED_SHORT";
+
+  const combinedNote = [row.supplier_note?.trim(), row.notes?.trim()]
+    .filter((v, idx, arr) => Boolean(v) && arr.indexOf(v) === idx)
+    .join(" · ");
+
+  return {
+    id: String(row.po_id),
+    code: row.po_code,
+    supplierName,
+    createdAt: (row.created_at || "").slice(0, 10),
+    sentAt: row.sent_at?.slice(0, 10),
+    expectedDate: (row.expected_delivery_date || row.created_at || "").slice(0, 10),
+    receivedAtDockAt: row.received_at?.slice(0, 10),
+    receivedAt: (row.stocked_at || row.received_at || undefined)?.slice(0, 10),
+    closedAt: sqlStatus === "CLOSED_SHORT" ? row.stocked_at?.slice(0, 10) : undefined,
+    supplierRespondedAt: row.supplier_responded_at?.slice(0, 10),
+    deliveringAt: row.shipped_at?.slice(0, 10),
+    status: uiStatus,
+    note: combinedNote || undefined,
+    lines: (row.items || []).map((item) => {
+      const goodQty = Number(item.received_good_quantity ?? 0);
+      const defQty = Number(item.received_defective_quantity ?? 0);
+      const isCounted = hasCountedStatus || goodQty > 0 || defQty > 0;
+      return {
+        productId: String(item.product_id),
+        productName: item.product_name,
+        quantity: Number(item.ordered_quantity ?? 0),
+        unitCost: Number(item.unit_cost ?? 0),
+        confirmedQuantity:
+          item.supplier_confirmed_quantity !== null &&
+          item.supplier_confirmed_quantity !== undefined
+            ? Number(item.supplier_confirmed_quantity)
+            : undefined,
+        receivedQuantity: isCounted ? goodQty : undefined,
+        receivedDefectiveQuantity: isCounted ? defQty : undefined,
+      };
+    }),
+    lifecycleLogs: (row.history || []).map((h) =>
+      mapSqlHistoryEntryToUi(h, supplierName)
+    ),
+  };
+}
+
+export default function SupplierOrdersPage() {
+  const [profile, setProfile] = useState<SupplierProfileRow | null>(null);
+  const [rawPos, setRawPos] = useState<SupplierPoRow[]>([]);
+  const [supplierProducts, setSupplierProducts] = useState<SupplierProductRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [mutatingPoId, setMutatingPoId] = useState<string | null>(null);
+
+  const [statusFilter, setStatusFilter] = useState<"all" | PurchaseOrderStatus>("all");
   const [timeFilter, setTimeFilter] = useState<
     "all" | "today" | "7d" | "30d" | "month"
   >("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
 
-  // Reject modal
   const [rejectTarget, setRejectTarget] = useState<PurchaseOrder | null>(null);
-  const [rejectPreset, setRejectPreset] = useState<string>(
-    SUPPLIER_REJECT_PRESETS[0]
-  );
+  const [rejectPreset, setRejectPreset] = useState<string>(SUPPLIER_REJECT_PRESETS[0]);
   const [rejectReason, setRejectReason] = useState<string>("");
   const [rejectReasonError, setRejectReasonError] = useState(false);
   const rejectTextareaRef = useRef<HTMLTextAreaElement>(null);
   const [selectedPOId, setSelectedPOId] = useState<string | null>(null);
+
+  const loadSupplierData = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [prof, poList, products] = await Promise.all([
+        fetchSupplierProfileApi(),
+        fetchSupplierPurchaseOrdersApi({ limit: 100 }),
+        fetchSupplierProductsApi({ limit: 200 }),
+      ]);
+      // GET /supplier/purchase-orders đã gộp sẵn items[] & history[] từ SQL — không gọi N+1 detail tránh 429
+      setProfile(prof);
+      setRawPos(poList);
+      setSupplierProducts(products);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Không thể tải danh sách đơn đặt hàng từ máy chủ."
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) void loadSupplierData();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [loadSupplierData]);
+
+  const purchaseOrders = useMemo(
+    () => rawPos.map(mapSupplierPoRowToUi),
+    [rawPos]
+  );
+
+  const productStockMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const p of supplierProducts) {
+      map.set(String(p.product_id), Number(p.stock_quantity ?? 0));
+    }
+    return map;
+  }, [supplierProducts]);
 
   const selectedPO = useMemo(
     () =>
@@ -162,18 +332,15 @@ export default function SupplierOrdersPage() {
     [purchaseOrders, selectedPOId]
   );
 
-  // SUP NEVER sees Manager's `draft` POs AND only sees their own supplier's POs
-  const scopedOrders = useMemo(() => {
-    return purchaseOrders.filter(
-      (po) =>
-        po.status !== "draft" &&
-        po.supplierName.toLowerCase() === activeSupplier.toLowerCase()
-    );
-  }, [purchaseOrders, activeSupplier]);
+  // Backend already enforces tenant isolation & excludes DRAFT POs
+  const scopedOrders = useMemo(
+    () => purchaseOrders.filter((po) => po.status !== "draft"),
+    [purchaseOrders]
+  );
 
   const filteredOrders = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const todayStr = todayIso();
+    const todayStr = getTodayLocalIso();
     const todayMs = new Date(`${todayStr}T00:00:00`).getTime();
     const monthPrefix = todayStr.slice(0, 7);
 
@@ -225,44 +392,38 @@ export default function SupplierOrdersPage() {
     return filteredOrders.slice(start, start + PAGE_SIZE);
   }, [filteredOrders, safePage]);
 
-  const handleConfirmPO = (po: PurchaseOrder) => {
+  const handleConfirmPO = async (po: PurchaseOrder) => {
     if (po.status !== "sent") {
       toast.error("Chỉ có thể xác nhận đơn hàng đang ở trạng thái Đã gửi NCC!");
       return;
     }
-    setPurchaseOrders((prev) =>
-      prev.map((item) =>
-        item.id === po.id
-          ? {
-              ...item,
-              status: "supplier_confirmed",
-              supplierRespondedAt: todayIso(),
-              lifecycleLogs: appendPoLog(
-                item,
-                createPoLogEntry({
-                  type: "supplier_confirmed",
-                  actor: item.supplierName,
-                  actorRole: "supplier",
-                  title: "NCC xác nhận đủ số lượng",
-                  summary: `Xác nhận đủ ${item.lines.length} mặt hàng · Chốt lịch giao ${formatDateDdMmYyyy(
-                    item.expectedDate
-                  )}`,
-                })
-              ),
-            }
-          : item
-      )
-    );
-    pushManagerNotification({
-      type: "stock",
-      title: `NCC xác nhận đơn ${po.code}`,
-      desc: `${po.supplierName} đã xác nhận đủ số lượng đơn ${po.code}.`,
-      href: `/manager/shop?tab=suppliers&po=${encodeURIComponent(po.code)}`,
-    });
-    toast.success(`Đã xác nhận đơn đặt hàng ${po.code} — bạn có thể xuất giao hàng!`);
+    if (po.lines.length === 0) {
+      toast.error("Đơn hàng chưa có chi tiết sản phẩm.");
+      return;
+    }
+    setMutatingPoId(po.id);
+    try {
+      await respondSupplierPurchaseOrderApi(po.id, {
+        items: po.lines.map((l) => ({
+          productId: Number(l.productId),
+          confirmedQuantity: l.quantity,
+        })),
+        supplierNote: "NCC xác nhận đủ số lượng và lịch giao dự kiến",
+      });
+      toast.success(
+        `Đã xác nhận đơn đặt hàng ${po.code} — bạn có thể xuất giao hàng!`
+      );
+      await loadSupplierData();
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Không thể xác nhận đơn hàng."
+      );
+    } finally {
+      setMutatingPoId(null);
+    }
   };
 
-  const handleStartDelivery = (po: PurchaseOrder) => {
+  const handleStartDelivery = async (po: PurchaseOrder) => {
     const check = canSupplierStartDelivery(po);
     if (!check.allowed) {
       toast.error(
@@ -270,74 +431,26 @@ export default function SupplierOrdersPage() {
       );
       return;
     }
-    const isBackorder = po.status === "received_partial";
-    const batchNo = getNextPoBatchNumber(po);
-    const remainingItems = po.lines
-      .map((l) => {
-        const expected = l.confirmedQuantity ?? l.quantity;
-        const handled =
-          (l.receivedQuantity ?? 0) + (l.receivedDefectiveQuantity ?? 0);
-        const rem = Math.max(0, expected - handled);
-        return {
-          productId: l.productId,
-          productName: l.productName,
-          remainingQty: rem,
-        };
-      })
-      .filter((i) => (i.remainingQty ?? 0) > 0);
-    const totalRemaining = remainingItems.reduce(
-      (s, i) => s + (i.remainingQty ?? 0),
-      0
-    );
-
-    setPurchaseOrders((prev) =>
-      prev.map((item) =>
-        item.id === po.id
-          ? {
-              ...item,
-              status: "delivering",
-              deliveringAt: todayIso(),
-              lifecycleLogs: appendPoLog(
-                item,
-                createPoLogEntry({
-                  type: isBackorder ? "backorder_delivering" : "delivering",
-                  actor: item.supplierName,
-                  actorRole: "supplier",
-                  batchNo,
-                  title: isBackorder
-                    ? `NCC xuất giao bù (Đợt ${batchNo})`
-                    : "NCC xuất giao hàng (Đợt 1)",
-                  summary: isBackorder
-                    ? `Đang vận chuyển giao bù ${totalRemaining} đơn vị còn thiếu tới kho Animora`
-                    : `Đang vận chuyển ${item.lines.length} mặt hàng tới kho Animora`,
-                  items:
-                    isBackorder && remainingItems.length > 0
-                      ? remainingItems
-                      : undefined,
-                })
-              ),
-            }
-          : item
-      )
-    );
-    pushManagerNotification({
-      type: "stock",
-      title: isBackorder
-        ? `Đơn ${po.code} đang giao bù Đợt ${batchNo} tới Animora`
-        : `Đơn ${po.code} đang giao tới Animora`,
-      desc: isBackorder
-        ? `${po.supplierName} đã xuất kho giao bù ${totalRemaining} đơn vị còn thiếu.`
-        : `${po.supplierName} đã xuất kho giao hàng tới phòng khám Animora.`,
-      href: `/manager/shop?tab=suppliers&po=${encodeURIComponent(po.code)}`,
-    });
-    toast.success(
-      isBackorder
-        ? `Đã chuyển đơn ${po.code} sang Đang giao bù Đợt ${batchNo}!`
-        : `Đã chuyển đơn ${po.code} sang trạng thái Đang giao hàng!`
-    );
+    setMutatingPoId(po.id);
+    try {
+      await shipSupplierPurchaseOrderApi(po.id, {
+        shippingNote:
+          po.status === "received_partial"
+            ? "NCC xuất kho giao bù phần còn thiếu tới Animora"
+            : "NCC xuất kho giao hàng tới phòng khám Animora",
+      });
+      toast.success(`Đã chuyển đơn ${po.code} sang trạng thái Đang giao hàng!`);
+      await loadSupplierData();
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Không thể cập nhật trạng thái giao hàng."
+      );
+    } finally {
+      setMutatingPoId(null);
+    }
   };
 
-  const handleConfirmReject = (e: React.FormEvent) => {
+  const handleConfirmReject = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!rejectTarget) return;
     if (rejectTarget.status !== "sent") {
@@ -357,58 +470,73 @@ export default function SupplierOrdersPage() {
       rejectPreset === "other"
         ? extra
         : extra
-        ? `${rejectPreset} — ${extra}`
-        : rejectPreset;
-    setPurchaseOrders((prev) =>
-      prev.map((item) =>
-        item.id === rejectTarget.id
-          ? {
-              ...item,
-              status: "supplier_rejected",
-              supplierRespondedAt: todayIso(),
-              note: `NCC từ chối: ${reason}`,
-              lifecycleLogs: appendPoLog(
-                item,
-                createPoLogEntry({
-                  type: "supplier_rejected",
-                  actor: item.supplierName,
-                  actorRole: "supplier",
-                  title: "NCC từ chối đơn hàng",
-                  summary: "Nhà cung cấp không thể đáp ứng đơn hàng này",
-                  note: reason,
-                })
-              ),
-            }
-          : item
-      )
-    );
-    pushManagerNotification({
-      type: "stock",
-      title: `NCC từ chối đơn ${rejectTarget.code}`,
-      desc: `${rejectTarget.supplierName}: ${reason}`,
-      href: `/manager/shop?tab=suppliers&po=${encodeURIComponent(
-        rejectTarget.code
-      )}`,
-    });
-    toast.error(`Đã từ chối đơn ${rejectTarget.code}.`);
-    setRejectTarget(null);
-    setRejectReason("");
+          ? `${rejectPreset} — ${extra}`
+          : rejectPreset;
+
+    setMutatingPoId(rejectTarget.id);
+    try {
+      await respondSupplierPurchaseOrderApi(rejectTarget.id, {
+        items: rejectTarget.lines.map((l) => ({
+          productId: Number(l.productId),
+          confirmedQuantity: 0,
+        })),
+        supplierNote: reason,
+      });
+      toast.success(`Đã gửi phản hồi từ chối đơn ${rejectTarget.code}.`);
+      setRejectTarget(null);
+      setRejectReason("");
+      await loadSupplierData();
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Không thể từ chối đơn hàng."
+      );
+    } finally {
+      setMutatingPoId(null);
+    }
   };
 
   return (
     <div className="space-y-6 animate-fade-in pb-12">
-      <div>
-        <h1 className="text-2xl font-heading font-extrabold text-zinc-900 dark:text-foreground flex items-center gap-2.5">
-          <ClipboardCheck className="w-6 h-6 text-teal-600 dark:text-teal-400" />
-          Tiếp Nhận &amp; Xử Lý Đơn Đặt Hàng
-        </h1>
-        <p className="text-xs text-zinc-500 mt-1">
-          Đang hiển thị đơn đặt hàng dành riêng cho đối tác{" "}
-          <strong className="text-zinc-800 dark:text-foreground">
-            {activeSupplier}
-          </strong>
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-heading font-extrabold text-zinc-900 dark:text-foreground flex items-center gap-2.5">
+            <ClipboardCheck className="w-6 h-6 text-teal-600 dark:text-teal-400" />
+            Tiếp Nhận &amp; Xử Lý Đơn Đặt Hàng
+          </h1>
+          <p className="text-xs text-zinc-500 mt-1">
+            Đang hiển thị đơn đặt hàng đồng bộ từ SQL Server dành riêng cho đối tác{" "}
+            <strong className="text-zinc-800 dark:text-foreground">
+              {profile?.supplier_name || "Nhà cung cấp"}
+            </strong>
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => void loadSupplierData()}
+          disabled={loading}
+          className="px-3.5 py-2 rounded-xl border border-zinc-200 dark:border-border bg-white dark:bg-card hover:bg-zinc-50 dark:hover:bg-muted text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer self-start sm:self-auto"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
+          <span>Làm mới</span>
+        </button>
       </div>
+
+      {error && (
+        <div className="p-4 rounded-2xl border border-rose-500/30 bg-rose-500/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-rose-700 dark:text-rose-300">
+          <div className="flex items-center gap-2 font-semibold">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{error}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void loadSupplierData()}
+            className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold cursor-pointer self-start sm:self-auto"
+          >
+            Thử lại
+          </button>
+        </div>
+      )}
 
       {/* Filter & Search */}
       {(() => {
@@ -419,49 +547,35 @@ export default function SupplierOrdersPage() {
           { id: "all", label: `Tất cả trạng thái (${scopedOrders.length})` },
           {
             id: "sent",
-            label: `Chờ xác nhận (${
-              scopedOrders.filter((p) => p.status === "sent").length
-            })`,
+            label: `Chờ xác nhận (${scopedOrders.filter((p) => p.status === "sent").length})`,
+          },
+          {
+            id: "supplier_adjusted",
+            label: `Chờ QL duyệt ĐC (${scopedOrders.filter((p) => p.status === "supplier_adjusted").length})`,
           },
           {
             id: "supplier_confirmed",
-            label: `Sẵn sàng giao (${
-              scopedOrders.filter((p) => p.status === "supplier_confirmed")
-                .length
-            })`,
+            label: `Sẵn sàng giao (${scopedOrders.filter((p) => p.status === "supplier_confirmed").length})`,
           },
           {
             id: "delivering",
-            label: `Đang giao (${
-              scopedOrders.filter((p) => p.status === "delivering").length
-            })`,
+            label: `Đang giao (${scopedOrders.filter((p) => p.status === "delivering").length})`,
           },
           {
             id: "received_at_dock",
-            label: `Đã tới kho (${
-              scopedOrders.filter((p) => p.status === "received_at_dock").length
-            })`,
+            label: `Đã tới kho (${scopedOrders.filter((p) => p.status === "received_at_dock").length})`,
           },
           {
             id: "received_partial",
-            label: `Giao bù (${
-              scopedOrders.filter((p) => p.status === "received_partial").length
-            })`,
+            label: `Giao bù (${scopedOrders.filter((p) => p.status === "received_partial").length})`,
           },
           {
             id: "received",
-            label: `Hoàn tất (${
-              scopedOrders.filter(
-                (p) => p.status === "received" || p.status === "closed_short"
-              ).length
-            })`,
+            label: `Hoàn tất (${scopedOrders.filter((p) => p.status === "received" || p.status === "closed_short").length})`,
           },
           {
             id: "supplier_rejected",
-            label: `Đã hủy / Từ chối (${
-              scopedOrders.filter((p) => p.status === "supplier_rejected")
-                .length
-            })`,
+            label: `Đã hủy / Từ chối (${scopedOrders.filter((p) => p.status === "supplier_rejected").length})`,
           },
         ];
 
@@ -526,10 +640,7 @@ export default function SupplierOrdersPage() {
                   <span className="block truncate">{activeStatusLabel}</span>
                 </SelectValue>
               </SelectTrigger>
-              <SelectContent
-                align="start"
-                className="w-auto min-w-[220px] rounded-2xl"
-              >
+              <SelectContent align="start" className="w-auto min-w-[220px] rounded-2xl">
                 {statusOptions.map((opt) => (
                   <SelectItem key={opt.id} value={opt.id}>
                     {opt.label}
@@ -542,9 +653,7 @@ export default function SupplierOrdersPage() {
               value={timeFilter}
               onValueChange={(val) => {
                 if (val) {
-                  setTimeFilter(
-                    val as "all" | "today" | "7d" | "30d" | "month"
-                  );
+                  setTimeFilter(val as "all" | "today" | "7d" | "30d" | "month");
                   setCurrentPage(1);
                 }
               }}
@@ -554,10 +663,7 @@ export default function SupplierOrdersPage() {
                   <span className="block truncate">{activeTimeLabel}</span>
                 </SelectValue>
               </SelectTrigger>
-              <SelectContent
-                align="start"
-                className="w-auto min-w-[180px] rounded-2xl"
-              >
+              <SelectContent align="start" className="w-auto min-w-[180px] rounded-2xl">
                 {timeOptions.map((opt) => (
                   <SelectItem key={opt.id} value={opt.id}>
                     {opt.label}
@@ -592,7 +698,7 @@ export default function SupplierOrdersPage() {
                 Số lượng
               </TableHead>
               <TableHead className="py-3 px-3 text-center text-zinc-500 uppercase tracking-wider font-semibold text-[11px]">
-                Trong kho
+                Tồn kho Animora
               </TableHead>
               <TableHead className="py-3 px-3 text-right text-zinc-500 uppercase tracking-wider font-semibold text-[11px]">
                 Tổng giá trị
@@ -609,7 +715,16 @@ export default function SupplierOrdersPage() {
             </TableRow>
           </TableHeader>
           <TableBody className="divide-y divide-zinc-100 dark:divide-border/60 text-zinc-700 dark:text-foreground/80">
-            {paginatedOrders.length === 0 ? (
+            {loading ? (
+              <TableRow>
+                <TableCell colSpan={8} className="py-12 text-center text-zinc-400">
+                  <span className="inline-flex items-center gap-2">
+                    <Loader2 className="w-4 h-4 animate-spin text-teal-600" />
+                    Đang tải đơn đặt hàng từ hệ thống...
+                  </span>
+                </TableCell>
+              </TableRow>
+            ) : paginatedOrders.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={8} className="py-12 text-center text-zinc-400">
                   Không có đơn nhập hàng nào phù hợp.
@@ -620,6 +735,7 @@ export default function SupplierOrdersPage() {
                 const statusLabel = PO_STATUS_LABEL[po.status] || po.status;
                 const canReview = po.status === "sent";
                 const deliveryCheck = canSupplierStartDelivery(po);
+                const isBusy = mutatingPoId === po.id;
 
                 return (
                   <TableRow
@@ -669,38 +785,18 @@ export default function SupplierOrdersPage() {
                     <TableCell className="py-3.5 px-3 text-center whitespace-nowrap">
                       <div className="space-y-1">
                         {po.lines.map((l, idx) => {
-                          const { stock, discontinued } =
-                            resolveLineSupplierStock(l.productId, l.productName);
-                          const needed = Math.max(
-                            0,
-                            (l.confirmedQuantity ?? l.quantity) -
-                              (l.receivedQuantity ?? 0) -
-                              (l.receivedDefectiveQuantity ?? 0)
-                          );
-                          const isOpenPo =
-                            po.status !== "received" &&
-                            po.status !== "closed_short" &&
-                            po.status !== "supplier_rejected";
-                          const isShort = isOpenPo && stock < needed;
+                          const stock = productStockMap.get(l.productId);
                           return (
                             <div key={idx} className="leading-snug">
-                              {discontinued ? (
-                                <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20">
-                                  Tạm ngưng
-                                </span>
-                              ) : (
-                                <span
-                                  className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-                                    stock <= 0 || isShort
-                                      ? "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/25"
-                                      : stock < 15
-                                      ? "bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/25"
-                                      : "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20"
-                                  }`}
-                                >
-                                  {stock} món
-                                </span>
-                              )}
+                              <span
+                                className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                                  (stock ?? 0) <= 5
+                                    ? "bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/25"
+                                    : "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20"
+                                }`}
+                              >
+                                {stock !== undefined ? `${stock} món` : "—"}
+                              </span>
                             </div>
                           );
                         })}
@@ -721,16 +817,17 @@ export default function SupplierOrdersPage() {
                           po.status === "received"
                             ? "bg-emerald-500/10 text-emerald-600 border-emerald-500/20"
                             : po.status === "received_at_dock"
-                            ? "bg-teal-500/10 text-teal-700 dark:text-teal-300 border-teal-500/25"
-                            : po.status === "received_partial"
-                            ? "bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/25"
-                            : po.status === "delivering" ||
-                              po.status === "supplier_confirmed"
-                            ? "bg-sky-500/10 text-sky-600 border-sky-500/25"
-                            : po.status === "supplier_rejected" ||
-                              po.status === "closed_short"
-                            ? "bg-rose-500/10 text-rose-600 border-rose-500/25"
-                            : "bg-zinc-100 text-zinc-600 dark:bg-muted border-border"
+                              ? "bg-teal-500/10 text-teal-700 dark:text-teal-300 border-teal-500/25"
+                              : po.status === "received_partial" ||
+                                  po.status === "supplier_adjusted"
+                                ? "bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/25"
+                                : po.status === "delivering" ||
+                                    po.status === "supplier_confirmed"
+                                  ? "bg-sky-500/10 text-sky-600 border-sky-500/25"
+                                  : po.status === "supplier_rejected" ||
+                                      po.status === "closed_short"
+                                    ? "bg-rose-500/10 text-rose-600 border-rose-500/25"
+                                    : "bg-zinc-100 text-zinc-600 dark:bg-muted border-border"
                         }`}
                       >
                         {statusLabel}
@@ -745,16 +842,18 @@ export default function SupplierOrdersPage() {
                           <>
                             <button
                               type="button"
-                              onClick={() => handleConfirmPO(po)}
-                              className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer"
+                              disabled={isBusy}
+                              onClick={() => void handleConfirmPO(po)}
+                              className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer"
                             >
                               <Check className="w-3 h-3" />
                               Xác nhận đơn
                             </button>
                             <button
                               type="button"
+                              disabled={isBusy}
                               onClick={() => setRejectTarget(po)}
-                              className="px-2 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-600 dark:text-rose-400 font-bold text-[11px] inline-flex items-center cursor-pointer"
+                              className="px-2 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 disabled:opacity-50 text-rose-600 dark:text-rose-400 font-bold text-[11px] inline-flex items-center cursor-pointer"
                               title="Từ chối đơn"
                             >
                               <XCircle className="w-3 h-3" />
@@ -765,8 +864,9 @@ export default function SupplierOrdersPage() {
                         {deliveryCheck.allowed && (
                           <button
                             type="button"
-                            onClick={() => handleStartDelivery(po)}
-                            className="px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer"
+                            disabled={isBusy}
+                            onClick={() => void handleStartDelivery(po)}
+                            className="px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer"
                           >
                             <Truck className="w-3 h-3" />
                             <span>
@@ -775,6 +875,12 @@ export default function SupplierOrdersPage() {
                                 : "Giao hàng"}
                             </span>
                           </button>
+                        )}
+
+                        {po.status === "supplier_adjusted" && (
+                          <span className="text-[11px] text-amber-600 dark:text-amber-400 font-semibold">
+                            Chờ QL duyệt điều chỉnh
+                          </span>
                         )}
 
                         {po.status === "delivering" && (
@@ -840,7 +946,7 @@ export default function SupplierOrdersPage() {
               Chọn lý do từ chối để bộ phận Quản lý Animora kịp thời điều phối nguồn hàng khác.
             </DialogDescription>
           </DialogHeader>
-          <form onSubmit={handleConfirmReject} className="space-y-3 text-xs pt-2">
+          <form onSubmit={(e) => void handleConfirmReject(e)} className="space-y-3 text-xs pt-2">
             <div className="space-y-1.5">
               <label className="font-bold text-foreground block">
                 Lý do từ chối <span className="text-rose-500">*</span>
@@ -868,14 +974,10 @@ export default function SupplierOrdersPage() {
                     >
                       <span
                         className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center shrink-0 ${
-                          selected
-                            ? "border-rose-500 bg-rose-500"
-                            : "border-zinc-400"
+                          selected ? "border-rose-500 bg-rose-500" : "border-zinc-400"
                         }`}
                       >
-                        {selected && (
-                          <span className="w-1.5 h-1.5 rounded-full bg-white" />
-                        )}
+                        {selected && <span className="w-1.5 h-1.5 rounded-full bg-white" />}
                       </span>
                       <span>
                         {isOther ? "Lý do khác (nhập chi tiết bên dưới)" : opt}
@@ -929,7 +1031,8 @@ export default function SupplierOrdersPage() {
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold cursor-pointer"
+                disabled={Boolean(mutatingPoId)}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white font-bold cursor-pointer"
               >
                 Xác nhận từ chối
               </button>
@@ -940,7 +1043,7 @@ export default function SupplierOrdersPage() {
 
       <PurchaseOrderDetailDrawer
         readOnly
-        readOnlyLabel="Nhật ký đối soát đồng bộ với kho Animora"
+        readOnlyLabel="Nhật ký đối soát đồng bộ từ SQL Server"
         po={selectedPO}
         onClose={() => setSelectedPOId(null)}
       />

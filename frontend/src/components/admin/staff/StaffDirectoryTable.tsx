@@ -3,11 +3,7 @@
 import React, { useMemo, useState } from "react";
 import { Search, ShieldCheck, Star } from "lucide-react";
 import { getTodayLocalIso } from "@/utils/dateFormat";
-import { isSundayDateIso } from "@/utils/expertPolicy";
-import {
-  countStaffMonthlyBookings,
-  readLiveBookingsSnapshot,
-} from "@/utils/clinicalSync";
+import { isSundayDateIso } from "@/policies/expertPolicy";
 import type { ReceptionistLeaveRequest } from "@/data/receptionistOpsData";
 import {
   Table,
@@ -25,6 +21,7 @@ interface StaffDirectoryTableProps {
   staffList: StaffItem[];
   expertStores: Record<string, ExpertStoreState>;
   recLeaveReqs?: ReceptionistLeaveRequest[];
+  servingTodayStaffIds?: Set<string>;
   onSelectStaff: (staff: StaffItem) => void;
 }
 
@@ -44,6 +41,7 @@ export function StaffDirectoryTable({
   staffList,
   expertStores,
   recLeaveReqs = [],
+  servingTodayStaffIds,
   onSelectStaff,
 }: StaffDirectoryTableProps) {
   const [searchQuery, setSearchQuery] = useState("");
@@ -52,11 +50,9 @@ export function StaffDirectoryTable({
   );
 
   const todayIso = useMemo(() => getTodayLocalIso(), []);
-  const currentMonthYm = todayIso.slice(0, 7);
   const isTodaySunday = useMemo(() => isSundayDateIso(todayIso), [todayIso]);
 
   const enrichedStaff = useMemo(() => {
-    const liveBookings = readLiveBookingsSnapshot();
     return staffList.map((st) => {
       let liveStatus: LiveStatusKind = isTodaySunday ? "sunday_off" : "on_duty";
 
@@ -83,25 +79,14 @@ export function StaffDirectoryTable({
           if (todayLeave) {
             liveStatus =
               todayLeave.leaveType === "emergency" ? "emergency_leave" : "leave";
-          } else {
-            const isServingToday = liveBookings.some(
-              (b) =>
-                String(b.date || "") === todayIso &&
-                String(b.doctorId || "") === st.linkedExpertId &&
-                (String(b.status || "") === "Đang làm" ||
-                  String(b.status || "") === "Đã đến")
-            );
-            if (isServingToday) {
-              liveStatus = "serving";
-            }
+          } else if (servingTodayStaffIds?.has(st.linkedExpertId)) {
+            liveStatus = "serving";
           }
         }
       }
 
       const monthlyCasesLive =
-        st.roleGroup === "receptionist"
-          ? null
-          : countStaffMonthlyBookings(st.id, currentMonthYm);
+        st.roleGroup === "receptionist" ? null : Number(st.monthlyCases ?? 0);
 
       return {
         ...st,
@@ -115,7 +100,7 @@ export function StaffDirectoryTable({
     recLeaveReqs,
     todayIso,
     expertStores,
-    currentMonthYm,
+    servingTodayStaffIds,
   ]);
 
   const filtered = useMemo(() => {
@@ -273,11 +258,23 @@ export function StaffDirectoryTable({
               >
                 <TableCell className="py-3.5 px-3">
                   <div className="flex items-center gap-3">
-                    <img
-                      src={st.avatar}
-                      alt={st.name}
-                      className="w-10 h-10 rounded-2xl object-cover border border-zinc-200 dark:border-border shrink-0"
-                    />
+                    {st.avatar ? (
+                      <img
+                        src={st.avatar}
+                        alt={st.name}
+                        className="w-10 h-10 rounded-2xl object-cover border border-zinc-200 dark:border-border shrink-0"
+                      />
+                    ) : (
+                      <div className="w-10 h-10 rounded-2xl bg-[#6B1F2E]/10 dark:bg-[#FF7F6B]/15 text-[#6B1F2E] dark:text-[#FF7F6B] border border-[#6B1F2E]/20 dark:border-[#FF7F6B]/30 flex items-center justify-center font-extrabold text-xs shrink-0">
+                        {st.name
+                          .split(" ")
+                          .filter(Boolean)
+                          .slice(-2)
+                          .map((p) => p[0])
+                          .join("")
+                          .toUpperCase()}
+                      </div>
+                    )}
                     <div>
                       <div className="font-bold text-zinc-900 dark:text-foreground text-sm">
                         {st.name}
@@ -312,19 +309,25 @@ export function StaffDirectoryTable({
                 </TableCell>
 
                 <TableCell className="py-3.5 px-3 text-center whitespace-nowrap">
-                  <div className="inline-flex items-center gap-1 font-extrabold text-amber-500">
-                    <Star className="w-3.5 h-3.5 fill-amber-500" />
-                    <span>{st.rating}</span>
-                    <span className="text-[10px] text-zinc-400 font-normal">
-                      ({st.reviewCount})
+                  {st.reviewCount > 0 ? (
+                    <div className="inline-flex items-center gap-1 font-extrabold text-amber-500">
+                      <Star className="w-3.5 h-3.5 fill-amber-500" />
+                      <span>{st.rating.toFixed(1)}</span>
+                      <span className="text-[10px] text-zinc-400 font-normal">
+                        ({st.reviewCount})
+                      </span>
+                    </div>
+                  ) : (
+                    <span className="text-[11px] text-zinc-400 font-medium">
+                      Chưa có
                     </span>
-                  </div>
+                  )}
                 </TableCell>
 
                 <TableCell className="py-3.5 px-3 text-center whitespace-nowrap">
                   {st.monthlyCasesLive === null ? (
                     <span className="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/10 text-amber-700 dark:text-amber-300">
-                      Trực quầy POS
+                      Trực quầy lễ tân
                     </span>
                   ) : (
                     <span className="font-bold text-zinc-900 dark:text-foreground">

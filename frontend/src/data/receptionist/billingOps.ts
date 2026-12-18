@@ -1,10 +1,12 @@
 import type { Booking, BookingStatus, BookingWeightRangeId } from "@/types";
+import type { ServiceEntity } from "@/data/servicesData";
+import type { WeightTierDTO } from "@/services/animora/serviceApi";
 import {
   estimateServicePrice,
-  mapWeightStringToRangeId,
+  getWeightRangeLabel,
   resolveServiceBySlugOrName,
 } from "@/data/serviceBookingData";
-import { PREFERRED_STAFF_SURCHARGE_RATE } from "@/utils/bookingPolicy";
+import { PREFERRED_STAFF_SURCHARGE_RATE } from "@/policies/bookingPolicy";
 import {
   createAuditLogEntry,
   type ManualRefundCompensationEntry,
@@ -58,12 +60,49 @@ export function resolveDeclaredWeightKg(booking: Booking): number {
   }
 }
 
+function resolveSpeciesCodeForTiers(species: string): "DOG" | "CAT" | "RABBIT" | "RODENT" {
+  const s = species.trim().toLowerCase();
+  if (s.includes("mèo") || s === "cat") return "CAT";
+  if (s.includes("thỏ") || s === "rabbit") return "RABBIT";
+  if (s.includes("chuột") || s.includes("hamster") || s === "rodent") return "RODENT";
+  return "DOG";
+}
+
+function resolveSqlWeightTierLabel(
+  weightTiers: WeightTierDTO[] | undefined,
+  species: string,
+  weightKg: number,
+  fallbackRange: BookingWeightRangeId
+): string {
+  if (Array.isArray(weightTiers) && weightTiers.length > 0) {
+    const code = resolveSpeciesCodeForTiers(species);
+    const matched = [...weightTiers]
+      .filter((t) => String(t.species_code || "").toUpperCase() === code)
+      .sort((a, b) => Number(a.min_weight_kg ?? 0) - Number(b.min_weight_kg ?? 0))
+      .reverse()
+      .find((t) => {
+        const minW = Number(t.min_weight_kg ?? 0);
+        const maxW =
+          t.max_weight_kg !== null && t.max_weight_kg !== undefined
+            ? Number(t.max_weight_kg)
+            : null;
+        return weightKg >= minW && (maxW === null || weightKg < maxW);
+      });
+    if (matched?.tier_name) return matched.tier_name;
+  }
+  return getWeightRangeLabel(fallbackRange, "vi");
+}
+
 /**
  * Mục 6: Hệ thống tự tính giá mới theo bảng giá và hạng cân. LT chỉ xác nhận, không nhập giá tay.
  */
 export function evaluateWeightPriceAdjustment(
   booking: Booking,
-  actualWeightKg: number
+  actualWeightKg: number,
+  options?: {
+    services?: ServiceEntity[];
+    weightTiers?: WeightTierDTO[];
+  }
 ): WeightPriceAdjustmentQuote {
   const speciesForWeight = resolveBookingSpeciesForWeight(booking);
   const weightCheck = validatePetWeightForSpecies(
@@ -83,6 +122,19 @@ export function evaluateWeightPriceAdjustment(
   const newWeightRange =
     weightCheck.weightRange ||
     mapValidatedWeightToRangeId(speciesForWeight, weightCheck.weightKg);
+  const oldTierLabel = resolveSqlWeightTierLabel(
+    options?.weightTiers,
+    speciesForWeight,
+    oldWeightKg,
+    oldWeightRange
+  );
+  const newTierLabel = resolveSqlWeightTierLabel(
+    options?.weightTiers,
+    speciesForWeight,
+    weightCheck.weightKg,
+    newWeightRange
+  );
+  const isUnchangedWeight = Math.abs(weightCheck.weightKg - oldWeightKg) < 0.001;
 
   const activeItems = (booking.items || []).filter(
     (it) => it.status !== "cancelled"
@@ -104,41 +156,80 @@ export function evaluateWeightPriceAdjustment(
           (it.basePrice || 0) + (it.preferredStaffSurcharge || 0)),
       0
     );
-    newPrice = activeItems.reduce((sum, it) => {
-      if (!it.weightBased) {
-        return (
-          sum +
-          (it.finalPrice ||
-            (it.basePrice || 0) + (it.preferredStaffSurcharge || 0))
+    if (isUnchangedWeight) {
+      newPrice = oldPrice;
+    } else {
+      newPrice = activeItems.reduce((sum, it) => {
+        const lineBookedTotal =
+          it.finalPrice ||
+          (it.basePrice || 0) + (it.preferredStaffSurcharge || 0);
+        if (!it.weightBased) {
+          return sum + lineBookedTotal;
+        }
+        const lineSrv = resolveServiceBySlugOrName(
+          it.serviceSlug || it.serviceName,
+          options?.services
         );
-      }
-      const lineSrv = resolveServiceBySlugOrName(
-        it.serviceSlug || it.serviceName
-      );
-      const nextBase = estimateServicePrice(
-        lineSrv,
-        newWeightRange,
-        booking.petType
-      );
-      const nextSurcharge = it.isPreferredStaff
-        ? Math.round(nextBase * PREFERRED_STAFF_SURCHARGE_RATE)
-        : 0;
-      return sum + nextBase + nextSurcharge;
-    }, 0);
+        const liveOldBase = estimateServicePrice(
+          lineSrv,
+          oldWeightRange,
+          speciesForWeight,
+          oldWeightKg
+        );
+        const liveNewBase = estimateServicePrice(
+          lineSrv,
+          newWeightRange,
+          speciesForWeight,
+          weightCheck.weightKg
+        );
+        if (liveNewBase === liveOldBase) {
+          return sum + lineBookedTotal;
+        }
+        const bookedBase = Number(it.basePrice || 0);
+        const bookedSurcharge = Number(it.preferredStaffSurcharge ?? 0);
+        if (bookedBase > 0) {
+          return sum + Math.max(0, lineBookedTotal + (liveNewBase - liveOldBase));
+        }
+        const nextSurcharge =
+          bookedSurcharge > 0
+            ? bookedSurcharge
+            : it.isPreferredStaff
+              ? Math.round(liveNewBase * PREFERRED_STAFF_SURCHARGE_RATE)
+              : 0;
+        return sum + liveNewBase + nextSurcharge;
+      }, 0);
+    }
   } else {
     const service = resolveServiceBySlugOrName(
-      booking.serviceSlug || booking.service
+      booking.serviceSlug || booking.service,
+      options?.services
     );
     serviceName = service.name.vi;
     dependsOnWeight = service.dependsOnWeight;
     oldPrice =
       booking.originalEstimatedPrice ||
-      (service.dependsOnWeight
-        ? estimateServicePrice(service, oldWeightRange, booking.petType)
-        : computeBookingEstimatedPriceSafe(booking));
-    newPrice = service.dependsOnWeight
-      ? estimateServicePrice(service, newWeightRange, booking.petType)
-      : oldPrice;
+      computeBookingEstimatedPriceSafe(booking) ||
+      estimateServicePrice(service, oldWeightRange, speciesForWeight, oldWeightKg);
+    if (isUnchangedWeight || !service.dependsOnWeight) {
+      newPrice = oldPrice;
+    } else {
+      const liveOldBase = estimateServicePrice(
+        service,
+        oldWeightRange,
+        speciesForWeight,
+        oldWeightKg
+      );
+      const liveNewBase = estimateServicePrice(
+        service,
+        newWeightRange,
+        speciesForWeight,
+        weightCheck.weightKg
+      );
+      newPrice =
+        liveNewBase === liveOldBase
+          ? oldPrice
+          : Math.max(0, oldPrice + (liveNewBase - liveOldBase));
+    }
   }
 
   const differenceAmount = newPrice - oldPrice;
@@ -181,6 +272,8 @@ export function evaluateWeightPriceAdjustment(
     newWeightKg: Number(actualWeightKg.toFixed(2)),
     oldWeightRange,
     newWeightRange,
+    oldTierLabel,
+    newTierLabel,
     oldPrice,
     newPrice,
     differenceAmount,

@@ -18,7 +18,9 @@ export const BookingStepperHeader = ({
     {
       step: 1 as const,
       titleVi: 'Lịch hẹn & Dịch vụ',
+      shortVi: 'Dịch vụ',
       titleEn: 'Service & Time',
+      shortEn: 'Service',
       subVi: 'Bé · Gói · Giờ',
       subEn: 'Pet · Service · Slot',
       Icon: CalendarDays,
@@ -26,7 +28,9 @@ export const BookingStepperHeader = ({
     {
       step: 2 as const,
       titleVi: 'Thông tin liên hệ',
+      shortVi: 'Liên hệ',
       titleEn: 'Your Details',
+      shortEn: 'Details',
       subVi: 'Chủ nuôi · Ghi chú',
       subEn: 'Owner · Notes',
       Icon: UserRound,
@@ -34,7 +38,9 @@ export const BookingStepperHeader = ({
     {
       step: 3 as const,
       titleVi: 'Xác nhận & Thanh toán',
+      shortVi: 'Xác nhận',
       titleEn: 'Review & Pay',
+      shortEn: 'Review',
       subVi: 'Kiểm tra · Hoàn tất',
       subEn: 'Review · Submit',
       Icon: ShieldCheck,
@@ -47,7 +53,7 @@ export const BookingStepperHeader = ({
         aria-label={isVi ? 'Các bước đặt lịch' : 'Booking steps'}
         className="grid grid-cols-3 gap-2 sm:gap-3"
       >
-        {steps.map(({ step, titleVi, titleEn, subVi, subEn, Icon }) => {
+        {steps.map(({ step, titleVi, shortVi, titleEn, shortEn, subVi, subEn, Icon }) => {
           const isCurrent = currentStep === step;
           const isFinished = currentStep > step;
           const canClick = step < currentStep;
@@ -106,7 +112,12 @@ export const BookingStepperHeader = ({
                           : 'var(--text-muted)',
                     }}
                   >
-                    {step}. {isVi ? titleVi : titleEn}
+                    <span className="sm:hidden">
+                      {step}. {isVi ? shortVi : shortEn}
+                    </span>
+                    <span className="hidden sm:inline">
+                      {step}. {isVi ? titleVi : titleEn}
+                    </span>
                   </span>
                   <span
                     className="hidden sm:block text-[10.5px] font-medium truncate mt-0.5"

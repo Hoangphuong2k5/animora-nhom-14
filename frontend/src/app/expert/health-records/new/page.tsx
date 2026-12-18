@@ -3,18 +3,42 @@
 import React, { useState, useMemo, Suspense } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ArrowLeft, ShieldCheck, Stethoscope } from "lucide-react";
+import { AlertTriangle, ArrowLeft, CheckCircle2, ShieldCheck, Stethoscope } from "lucide-react";
 import { useExpert } from "@/components/expert/ExpertProvider";
 import { VetRouteGuard } from "@/components/expert/VetOnly";
 import { ClinicalWorkflowHeader } from "@/components/expert/ClinicalWorkflowHeader";
 import { ExamVitalsAndSymptomsCard } from "@/components/expert/health-records/ExamVitalsAndSymptomsCard";
 import { ExamFollowUpScheduleCard } from "@/components/expert/health-records/ExamFollowUpScheduleCard";
 import { ExamHistoryReferenceSidebar } from "@/components/expert/health-records/ExamHistoryReferenceSidebar";
-import { DiseaseSeverity } from "@/types/expert.type";
-import { saveMedicalRecordAction } from "@/actions/expert.action";
+import { DiseaseSeverity, ExpertAppointment } from "@/types/expert.type";
 import { ROUTES } from "@/constants/config.constant";
 import { getTodayLocalIso } from "@/utils/dateFormat";
 import { toast } from "sonner";
+
+function pickBestAppointmentForPet(
+  appointments: ExpertAppointment[],
+  petId: string,
+  existingRecordApptIds: Set<string>
+): string {
+  if (!petId) return "";
+  const petAppts = appointments.filter(
+    (a) => a.petId === petId && a.status !== "cancelled"
+  );
+  if (petAppts.length === 0) return "";
+  const inProgress = petAppts.find((a) => a.status === "in_progress");
+  if (inProgress) return inProgress.id;
+  const upcomingNoRecord = petAppts.find(
+    (a) => a.status === "upcoming" && !existingRecordApptIds.has(a.id)
+  );
+  if (upcomingNoRecord) return upcomingNoRecord.id;
+  const upcoming = petAppts.find((a) => a.status === "upcoming");
+  if (upcoming) return upcoming.id;
+  const completedNoRecord = petAppts.find(
+    (a) => a.status === "completed" && !existingRecordApptIds.has(a.id)
+  );
+  if (completedNoRecord) return completedNoRecord.id;
+  return [...petAppts].sort((a, b) => b.startAt.localeCompare(a.startAt))[0]?.id || "";
+}
 
 function NewClinicalExamRecordContent() {
   const router = useRouter();
@@ -24,15 +48,22 @@ function NewClinicalExamRecordContent() {
 
   const {
     profile,
-    scopedPets,
     allPets,
     allOwners,
     store,
     addMedicalRecord,
-    addWeightLog,
+    updateMedicalRecord,
   } = useExpert();
 
-  const [showAllClinicPets, setShowAllClinicPets] = useState(false);
+  const existingRecordApptIds = useMemo(
+    () =>
+      new Set(
+        store.medicalRecords
+          .map((r) => r.appointmentId)
+          .filter((id): id is string => Boolean(id))
+      ),
+    [store.medicalRecords]
+  );
 
   const matchedQueryAppt = useMemo(
     () =>
@@ -42,43 +73,29 @@ function NewClinicalExamRecordContent() {
     [queryApptId, store.appointments]
   );
 
-  const defaultPetId =
+  const resolvedDefaultPetId =
     queryPetId ||
     matchedQueryAppt?.petId ||
     store.appointments[0]?.petId ||
-    scopedPets[0]?.id ||
     allPets[0]?.id ||
     "";
 
-  const [manualSelection, setManualSelection] = useState<{
-    expertId: string;
-    petId: string;
-  } | null>(null);
-  const [manualApptSelection, setManualApptSelection] = useState<{
-    expertId: string;
-    apptId: string;
-  } | null>(null);
+  const [manualPetId, setManualPetId] = useState<string | null>(null);
+  const [manualApptId, setManualApptId] = useState<string | null>(null);
 
-  const selectedPetId =
-    manualSelection && manualSelection.expertId === profile.id
-      ? manualSelection.petId
-      : defaultPetId;
-  const selectedApptId =
-    manualApptSelection && manualApptSelection.expertId === profile.id
-      ? manualApptSelection.apptId
-      : matchedQueryAppt
-      ? matchedQueryAppt.id
-      : "";
-
-  const availablePets = useMemo(() => {
-    if (showAllClinicPets) return allPets;
-    const scopedIds = new Set(scopedPets.map((p) => p.id));
-    if (selectedPetId && !scopedIds.has(selectedPetId)) {
-      const deepLinked = allPets.find((p) => p.id === selectedPetId);
-      if (deepLinked) return [deepLinked, ...scopedPets];
+  const selectedPetId = manualPetId ?? resolvedDefaultPetId;
+  const autoApptId = useMemo(() => {
+    if (matchedQueryAppt && matchedQueryAppt.petId === selectedPetId) {
+      return matchedQueryAppt.id;
     }
-    return scopedPets;
-  }, [showAllClinicPets, allPets, scopedPets, selectedPetId]);
+    return pickBestAppointmentForPet(
+      store.appointments,
+      selectedPetId,
+      existingRecordApptIds
+    );
+  }, [matchedQueryAppt, selectedPetId, store.appointments, existingRecordApptIds]);
+
+  const selectedApptId = manualApptId !== null ? manualApptId : autoApptId;
 
   const pet = useMemo(
     () => allPets.find((p) => p.id === selectedPetId),
@@ -93,44 +110,103 @@ function NewClinicalExamRecordContent() {
     [store.appointments, selectedApptId]
   );
 
-  const [weightKgOverride, setWeightKgOverride] = useState<number | null>(null);
-  const weightKg = weightKgOverride ?? pet?.weightKg ?? 5.0;
-  const setWeightKg = (val: number) => setWeightKgOverride(val);
-  const [temperatureC, setTemperatureC] = useState<number>(38.5);
-  const [symptoms, setSymptoms] = useState<string>(
-    matchedQueryAppt?.customerNote || ""
+  // Kiểm tra xem lịch hẹn đang chọn đã có Bệnh án SOAP trong SQL Server chưa (nếu có -> chế độ Cập nhật thay vì lỗi 409)
+  const existingRecordForAppt = useMemo(() => {
+    if (!selectedApptId) return undefined;
+    return store.medicalRecords.find((r) => r.appointmentId === selectedApptId);
+  }, [store.medicalRecords, selectedApptId]);
+
+  const formScopeKey = `${selectedApptId || "none"}::${existingRecordForAppt?.id || "new"}`;
+  const linkedSchedules = useMemo(
+    () =>
+      existingRecordForAppt
+        ? store.healthEntries.filter((h) => h.medicalRecordId === existingRecordForAppt.id)
+        : [],
+    [existingRecordForAppt, store.healthEntries]
   );
-  const [diagnosis, setDiagnosis] = useState<string>("");
-  const [severity, setSeverity] = useState<DiseaseSeverity>("mild");
-  const [note, setNote] = useState<string>("");
-  const [revisitDate, setRevisitDate] = useState<string>("");
-  const [nextVaccineDate, setNextVaccineDate] = useState<string>("");
-  const [nextDewormDate, setNextDewormDate] = useState<string>("");
+
+  const defaultFormValues = useMemo(() => {
+    if (existingRecordForAppt) {
+      const vac = linkedSchedules.find((h) => h.kind === "vaccine");
+      const dew = linkedSchedules.find((h) => h.kind === "deworm");
+      return {
+        weightKg: existingRecordForAppt.weightKg ?? pet?.weightKg ?? 5.0,
+        temperatureC: existingRecordForAppt.temperatureC || 38.5,
+        symptoms: existingRecordForAppt.symptoms || "",
+        diagnosis: existingRecordForAppt.diagnosis || "",
+        severity: (existingRecordForAppt.severity || "mild") as DiseaseSeverity,
+        note: existingRecordForAppt.note || "",
+        revisitDate: existingRecordForAppt.revisitDate || "",
+        nextVaccineDate: vac?.nextDueDate || "",
+        nextDewormDate: dew?.nextDueDate || "",
+      };
+    }
+    return {
+      weightKg: pet?.weightKg ?? 5.0,
+      temperatureC: 38.5,
+      symptoms: selectedAppt?.customerNote || "",
+      diagnosis: "",
+      severity: "mild" as DiseaseSeverity,
+      note: "",
+      revisitDate: "",
+      nextVaccineDate: "",
+      nextDewormDate: "",
+    };
+  }, [existingRecordForAppt, linkedSchedules, pet?.weightKg, selectedAppt?.customerNote]);
+
+  const [draftState, setDraftState] = useState<{
+    scopeKey: string;
+    patch: Partial<typeof defaultFormValues>;
+  }>({ scopeKey: "", patch: {} });
+
+  const activePatch = draftState.scopeKey === formScopeKey ? draftState.patch : {};
+  const weightKg = activePatch.weightKg ?? defaultFormValues.weightKg;
+  const temperatureC = activePatch.temperatureC ?? defaultFormValues.temperatureC;
+  const symptoms = activePatch.symptoms ?? defaultFormValues.symptoms;
+  const diagnosis = activePatch.diagnosis ?? defaultFormValues.diagnosis;
+  const severity = activePatch.severity ?? defaultFormValues.severity;
+  const note = activePatch.note ?? defaultFormValues.note;
+  const revisitDate = activePatch.revisitDate ?? defaultFormValues.revisitDate;
+  const nextVaccineDate = activePatch.nextVaccineDate ?? defaultFormValues.nextVaccineDate;
+  const nextDewormDate = activePatch.nextDewormDate ?? defaultFormValues.nextDewormDate;
+
+  const updateField = <K extends keyof typeof defaultFormValues>(
+    field: K,
+    value: (typeof defaultFormValues)[K]
+  ) => {
+    setDraftState((prev) => ({
+      scopeKey: formScopeKey,
+      patch: prev.scopeKey === formScopeKey ? { ...prev.patch, [field]: value } : { [field]: value },
+    }));
+  };
+
+  const setWeightKg = (val: number) => updateField("weightKg", val);
+  const setTemperatureC = (val: number) => updateField("temperatureC", val);
+  const setSymptoms = (val: string) => updateField("symptoms", val);
+  const setDiagnosis = (val: string) => updateField("diagnosis", val);
+  const setSeverity = (val: DiseaseSeverity) => updateField("severity", val);
+  const setNote = (val: string) => updateField("note", val);
+  const setRevisitDate = (val: string) => updateField("revisitDate", val);
+  const setNextVaccineDate = (val: string) => updateField("nextVaccineDate", val);
+  const setNextDewormDate = (val: string) => updateField("nextDewormDate", val);
   const [loading, setLoading] = useState<boolean>(false);
 
   const handleSelectPet = (newPetId: string) => {
-    setManualSelection({ expertId: profile.id, petId: newPetId });
-    setWeightKgOverride(null);
-    if (selectedApptId) {
-      const currentAppt = store.appointments.find((a) => a.id === selectedApptId);
-      if (currentAppt && currentAppt.petId !== newPetId) {
-        setManualApptSelection({ expertId: profile.id, apptId: "" });
-      }
-    }
+    setManualPetId(newPetId);
+    const nextAppt = pickBestAppointmentForPet(
+      store.appointments,
+      newPetId,
+      existingRecordApptIds
+    );
+    setManualApptId(nextAppt);
   };
 
   const handleSelectAppt = (newApptId: string) => {
-    setManualApptSelection({ expertId: profile.id, apptId: newApptId });
+    setManualApptId(newApptId);
     if (newApptId) {
       const matched = store.appointments.find((a) => a.id === newApptId);
-      if (matched) {
-        if (matched.petId !== selectedPetId) {
-          setManualSelection({ expertId: profile.id, petId: matched.petId });
-          setWeightKgOverride(null);
-        }
-        if (matched.customerNote && !symptoms.trim()) {
-          setSymptoms(matched.customerNote);
-        }
+      if (matched && matched.petId !== selectedPetId) {
+        setManualPetId(matched.petId);
       }
     }
   };
@@ -156,54 +232,72 @@ function NewClinicalExamRecordContent() {
       toast.error("Vui lòng chọn thú cưng cần khám!");
       return;
     }
+    if (!selectedApptId) {
+      toast.error(
+        "Vui lòng chọn một Ca khám thú y liên kết ở thanh phía trên trước khi lưu Bệnh án SOAP!"
+      );
+      return;
+    }
     if (!symptoms.trim()) {
       toast.error("Vui lòng nhập triệu chứng lâm sàng ghi nhận!");
       return;
     }
-    if (!diagnosis.trim()) {
-      toast.error("Vui lòng nhập kết luận chẩn đoán bệnh án!");
+    if (diagnosis.trim().length < 2) {
+      toast.error("Vui lòng nhập kết luận chẩn đoán bệnh án (tối thiểu 2 ký tự)!");
+      return;
+    }
+    if (!Number.isFinite(weightKg) || weightKg <= 0 || weightKg > 200) {
+      toast.error("Cân nặng thực tế phải lớn hơn 0 và nhỏ hơn 200 kg!");
+      return;
+    }
+    if (!Number.isFinite(temperatureC) || temperatureC < 30 || temperatureC > 45) {
+      toast.error("Thân nhiệt đo được phải nằm trong khoảng 30.0°C – 45.0°C!");
       return;
     }
 
     setLoading(true);
     try {
-      const res = await saveMedicalRecordAction({
+      const payload = {
+        id: existingRecordForAppt?.id || "",
         petId: selectedPetId,
-        appointmentId: selectedApptId || undefined,
+        appointmentId: selectedApptId,
+        expertId: profile.id,
+        date: getTodayLocalIso(),
         symptoms: symptoms.trim(),
         diagnosis: diagnosis.trim(),
         severity,
         weightKg,
         temperatureC,
         note: note.trim(),
+        planTreatment: note.trim(),
+        doctorAdvice: note.trim(),
         revisitDate: revisitDate || undefined,
         nextVaccineDate: nextVaccineDate || undefined,
         nextDewormDate: nextDewormDate || undefined,
-      });
+      };
 
-      if (res.success && res.data) {
-        addMedicalRecord(res.data);
-        addWeightLog({
-          petId: selectedPetId,
-          date: getTodayLocalIso(),
-          weightKg,
-        });
-        toast.success("Đã lưu phiếu khám bệnh án vào Sổ sức khỏe điện tử!");
+      const res = existingRecordForAppt
+        ? await updateMedicalRecord(existingRecordForAppt.id, payload)
+        : await addMedicalRecord(payload);
 
-        if (prescribeNext) {
-          const query = new URLSearchParams();
-          query.set("petId", selectedPetId);
-          if (selectedApptId) query.set("appointmentId", selectedApptId);
-          query.set("fromExam", "1");
-          router.push(`${ROUTES.EXPERT_PRESCRIPTIONS_NEW}?${query.toString()}`);
-        } else {
-          router.push(`${ROUTES.EXPERT_HEALTH_RECORDS}?petId=${selectedPetId}`);
-        }
-      } else {
-        toast.error(res.message || "Không thể lưu bệnh án.");
+      if (!res.ok) {
+        return;
       }
-    } catch {
-      toast.error("Đã xảy ra lỗi khi lưu bệnh án.");
+
+      const savedRecordId = res.data?.medical_record_id
+        ? String(res.data.medical_record_id)
+        : existingRecordForAppt?.id || "";
+
+      if (prescribeNext) {
+        const query = new URLSearchParams();
+        query.set("petId", selectedPetId);
+        if (selectedApptId) query.set("appointmentId", selectedApptId);
+        if (savedRecordId) query.set("medicalRecordId", savedRecordId);
+        query.set("fromExam", "1");
+        router.push(`${ROUTES.EXPERT_PRESCRIPTIONS_NEW}?${query.toString()}`);
+      } else {
+        router.push(`${ROUTES.EXPERT_HEALTH_RECORDS}?petId=${selectedPetId}`);
+      }
     } finally {
       setLoading(false);
     }
@@ -232,7 +326,7 @@ function NewClinicalExamRecordContent() {
             </h1>
             <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-extrabold border border-[#EBCFC6] dark:border-[#FF7F6B]/30 bg-[#FBE3E3] dark:bg-[#FF7F6B]/15 text-[#6B1F2E] dark:text-[#FF7F6B]">
               <Stethoscope className="w-3.5 h-3.5 text-[#FF7F6B]" />
-              <span>Hồ sơ Y khoa</span>
+              <span>{existingRecordForAppt ? "Chế độ Cập nhật SOAP" : "Lập Bệnh án Mới"}</span>
             </span>
           </div>
         </div>
@@ -253,18 +347,39 @@ function NewClinicalExamRecordContent() {
       {/* Shared 2-Stage Stepper + Compact 1-Row Patient Strip */}
       <ClinicalWorkflowHeader
         activeStage="exam"
-        pets={availablePets}
+        pets={allPets}
         owners={allOwners}
         appointments={store.appointments}
         selectedPetId={selectedPetId}
         onSelectPet={handleSelectPet}
         selectedApptId={selectedApptId}
         onSelectAppt={handleSelectAppt}
-        showAllClinicPets={showAllClinicPets}
-        onToggleShowAllClinicPets={setShowAllClinicPets}
-        scopedPetsCount={scopedPets.length}
-        allClinicPetsCount={allPets.length}
       />
+
+      {/* Link Status Banner */}
+      {!selectedApptId ? (
+        <div className="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/35 border border-amber-300 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
+          <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+          <div>
+            <div className="font-extrabold">Chưa chọn Ca khám liên kết cho bệnh án SOAP</div>
+            <p className="text-[11px] opacity-90 mt-0.5">
+              Theo quy chuẩn y khoa Animora, mỗi phiếu khám SOAP gắn 1–1 với một lịch hẹn khám thú y. Vui lòng chọn mã lịch hẹn ở góc phải thanh bệnh nhân phía trên.
+            </p>
+          </div>
+        </div>
+      ) : existingRecordForAppt ? (
+        <div className="p-3.5 rounded-2xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-900 dark:text-emerald-200 flex items-start gap-2.5">
+          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+          <div>
+            <div className="font-extrabold">
+              Ca khám {selectedAppt?.code} đã có Bệnh án {existingRecordForAppt.recordCode || `#${existingRecordForAppt.id}`}
+            </div>
+            <p className="text-[11px] opacity-90 mt-0.5">
+              Thông tin bệnh án đã được nạp tự động. Khi bạn bấm Lưu, hệ thống sẽ cập nhật trực tiếp bệnh án này &amp; đồng bộ lại lịch nhắc tiêm/tẩy giun/tái khám trên Sổ sức khỏe.
+            </p>
+          </div>
+        </div>
+      ) : null}
 
       {/* 8/4 Clinical SOAP Layout */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">

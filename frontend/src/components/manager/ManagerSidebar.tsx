@@ -32,6 +32,13 @@ export default function ManagerSidebar() {
       badge: null,
     },
     {
+      href: ROUTES.MANAGER_SHOP,
+      label: "Đơn hàng & Kho hàng",
+      icon: ShoppingBag,
+      exact: false,
+      badge: null,
+    },
+    {
       href: ROUTES.MANAGER_STAFF,
       label: "Nhân sự & Phê duyệt",
       icon: UserCheck,
@@ -60,13 +67,6 @@ export default function ManagerSidebar() {
       badge: null,
     },
     {
-      href: ROUTES.MANAGER_SHOP,
-      label: "Cửa hàng & Kho hàng",
-      icon: ShoppingBag,
-      exact: false,
-      badge: null,
-    },
-    {
       href: ROUTES.MANAGER_FINANCE,
       label: "Doanh thu & Tài chính",
       icon: TrendingUp,
@@ -85,7 +85,6 @@ export default function ManagerSidebar() {
   return (
     <PortalSidebar
       brandHref={ROUTES.MANAGER}
-      subtitle="Manager"
       menuItems={menuItems}
     />
   );

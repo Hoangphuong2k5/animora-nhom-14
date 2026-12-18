@@ -3,9 +3,9 @@
 import React from 'react';
 import {
   ArrowRight,
+  Calendar,
   CalendarClock,
   Clock,
-  LogIn,
   PawPrint,
   Phone,
   UtensilsCrossed,
@@ -42,7 +42,7 @@ export const GuestClinicInfoStrip = ({
     {
       icon: PawPrint,
       label: isVi ? '4 loài chuyên sâu' : '4 Supported Species',
-      value: isVi ? 'Chó · Mèo · Chuột · Thỏ' : 'Dogs · Cats · Rodents · Rabbits',
+      value: isVi ? 'Chó · Mèo · Thỏ · Chuột cảnh' : 'Dogs · Cats · Rabbits · Rodents',
     },
     {
       icon: Clock,
@@ -151,8 +151,8 @@ export const GuestClinicInfoStrip = ({
                 onClick={onOpenLoginForBooking}
                 className="btn-primary px-5 py-2.5 text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 shadow-sm cursor-pointer"
               >
-                <LogIn className="w-4 h-4" />
-                <span>{isVi ? 'Đăng nhập để đặt lịch' : 'Sign in to book'}</span>
+                <Calendar className="w-4 h-4" />
+                <span>{isVi ? 'Đặt lịch & xem giờ trống' : 'Book & check slots'}</span>
               </button>
             </div>
           </div>

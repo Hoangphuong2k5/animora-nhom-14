@@ -6,8 +6,7 @@ import type {
   Language,
   ReviewStaffRole,
 } from '@/types';
-import { resolveBookingStaffInfo } from '@/data/doctorsDirectory';
-import { syncCustomerReviewToExpertStore } from '@/utils/clinicalSync';
+import { createServiceReviewApi } from '@/services/animora/orderApi';
 
 export interface BookingReviewSubmitPayload {
   rating: 1 | 2 | 3 | 4 | 5;
@@ -28,8 +27,8 @@ interface UseBookingReviewDialogParams {
 }
 
 /**
- * Nguồn điều khiển duy nhất (SSOT) cho việc mở/đóng ReviewBookingDialog và gửi đánh giá
- * Bác sĩ / Nhân viên chăm sóc + Dịch vụ. Dùng chung giữa `/lich-hen` và `/dich-vu/[slug]`.
+ * Nguồn điều khiển duy nhất (SSOT) cho ReviewBookingDialog — gửi đánh giá dịch vụ trực tiếp tới
+ * Backend API (`POST /api/v1/reviews/services`) lưu vào SQL Server `dbo.service_reviews`.
  */
 export function useBookingReviewDialog({
   lang,
@@ -53,16 +52,35 @@ export function useBookingReviewDialog({
     });
   };
 
-  const handleSubmitReview = (payload: BookingReviewSubmitPayload) => {
+  const handleSubmitReview = async (payload: BookingReviewSubmitPayload) => {
     if (!reviewingBooking) return;
-    const staffInfo = resolveBookingStaffInfo(reviewingBooking);
-    const staffRole = payload.staffRole || staffInfo.primary.staffRole;
+    const staffRole: ReviewStaffRole = payload.staffRole || 'vet';
+    const numericAppointmentId = Number(reviewingBooking.id);
+
+    if (Number.isInteger(numericAppointmentId) && numericAppointmentId > 0) {
+      try {
+        await createServiceReviewApi({
+          appointmentId: numericAppointmentId,
+          rating: payload.serviceRating || payload.rating,
+          comment: payload.comment.trim() || undefined,
+        });
+      } catch (err) {
+        onShowToast?.(
+          err instanceof Error
+            ? err.message
+            : isVi
+              ? 'Không thể gửi đánh giá dịch vụ lúc này.'
+              : 'Could not submit service review right now.'
+        );
+        return;
+      }
+    }
 
     const reviewObj: BookingReview = {
       rating: payload.rating,
       serviceRating: payload.serviceRating,
-      staffId: payload.staffId || staffInfo.primary.staffId,
-      staffName: payload.staffName || staffInfo.primary.staffName,
+      staffId: payload.staffId || reviewingBooking.doctorId || 'staff',
+      staffName: payload.staffName || reviewingBooking.doctorName || 'Chuyên viên Animora',
       staffRole,
       ...(payload.tags && payload.tags.length > 0 ? { tags: payload.tags } : {}),
       ...(payload.serviceTags && payload.serviceTags.length > 0
@@ -81,7 +99,6 @@ export function useBookingReviewDialog({
     };
 
     onUpdateBooking(updated);
-    syncCustomerReviewToExpertStore(updated, reviewObj);
     setReviewingBooking(null);
 
     const roleTextVi =
@@ -107,4 +124,3 @@ export function useBookingReviewDialog({
     handleSubmitReview,
   };
 }
-

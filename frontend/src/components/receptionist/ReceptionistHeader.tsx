@@ -1,12 +1,10 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
-  Bell,
   CalendarOff,
   CalendarPlus,
-  CheckCheck,
   ConciergeBell,
   ExternalLink,
   FileSpreadsheet,
@@ -16,49 +14,29 @@ import { toast } from "sonner";
 import { devLogoutAction } from "@/actions/auth.action";
 import { ROUTES } from "@/constants/config.constant";
 import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
-import {
   PortalHeader,
+  PortalNotificationPopover,
   PortalQuickSearch,
   PortalSearchResultItem,
   PortalUserMenu,
 } from "@/components/shared/portal";
-import {
-  markAllReceptionistNotificationsRead,
-  readReceptionistNotifications,
-  RECEPTIONIST_SYNC_EVENT,
-  type ReceptionistNotification,
-} from "@/data/receptionistOpsData";
-import { formatDateTimeDdMmYyyy } from "@/utils/dateFormat";
+import { useOperationalNotifications } from "@/hooks/portal/useOperationalNotifications";
 import { useReceptionistActor } from "@/hooks/receptionist/useReceptionistActor";
 
 export default function ReceptionistHeader() {
   const router = useRouter();
-  const { actorId, actorName, actorEmail, initials } = useReceptionistActor();
+  const { actorName, actorEmail, initials } = useReceptionistActor();
   const [searchQuery, setSearchQuery] = useState("");
-  const [notifications, setNotifications] = useState<ReceptionistNotification[]>(
-    []
-  );
-
-  useEffect(() => {
-    const syncNotifs = () =>
-      setNotifications(readReceptionistNotifications(actorId));
-    syncNotifs();
-    window.addEventListener(RECEPTIONIST_SYNC_EVENT, syncNotifs);
-    window.addEventListener("storage", syncNotifs);
-    return () => {
-      window.removeEventListener(RECEPTIONIST_SYNC_EVENT, syncNotifs);
-      window.removeEventListener("storage", syncNotifs);
-    };
-  }, [actorId]);
-
-  const unreadCount = useMemo(
-    () => notifications.filter((n) => n.unread).length,
-    [notifications]
-  );
+  const {
+    showNotifications,
+    popoverItems,
+    unreadCount,
+    isRefreshing,
+    handleNotificationsOpenChange,
+    refreshNotifications,
+    markAllAsRead,
+    handleSelectNotification,
+  } = useOperationalNotifications("receptionist");
 
   const quickLinks: PortalSearchResultItem[] = useMemo(
     () => [
@@ -191,80 +169,20 @@ export default function ReceptionistHeader() {
         />
       }
       notificationSlot={
-        <Popover>
-          <PopoverTrigger
-            type="button"
-            aria-label="Thông báo Quầy Lễ tân"
-            className="relative w-9 h-9 rounded-xl border border-zinc-200/80 dark:border-border bg-white/90 dark:bg-card hover:bg-zinc-50 dark:hover:bg-muted inline-flex items-center justify-center text-zinc-700 dark:text-foreground cursor-pointer transition-colors"
-          >
-            <Bell className="w-4 h-4" />
-            {unreadCount > 0 && (
-              <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-extrabold inline-flex items-center justify-center">
-                {unreadCount > 9 ? "9+" : unreadCount}
-              </span>
-            )}
-          </PopoverTrigger>
-          <PopoverContent
-            align="end"
-            className="w-80 sm:w-96 p-0 rounded-2xl overflow-hidden shadow-xl"
-          >
-            <div className="px-4 py-3 border-b border-zinc-100 dark:border-border flex items-center justify-between">
-              <span className="text-xs font-extrabold text-zinc-900 dark:text-foreground">
-                Thông báo Quầy Lễ tân ({notifications.length})
-              </span>
-              {unreadCount > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    markAllReceptionistNotificationsRead(actorId);
-                    setNotifications(readReceptionistNotifications(actorId));
-                  }}
-                  className="text-[11px] font-bold text-[#6B1F2E] dark:text-[#FF7F6B] hover:underline inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <CheckCheck className="w-3.5 h-3.5" />
-                  Đánh dấu đã đọc
-                </button>
-              )}
-            </div>
-            <div className="max-h-72 overflow-y-auto divide-y divide-zinc-100 dark:divide-border">
-              {notifications.length === 0 ? (
-                <div className="p-6 text-center text-xs text-zinc-400">
-                  Chưa có thông báo mới từ Quản lý.
-                </div>
-              ) : (
-                notifications.slice(0, 8).map((n) => (
-                  <button
-                    key={n.id}
-                    type="button"
-                    onClick={() => {
-                      markAllReceptionistNotificationsRead(actorId);
-                      setNotifications(readReceptionistNotifications(actorId));
-                      router.push(ROUTES.RECEPTIONIST_LEAVE);
-                    }}
-                    className={`w-full text-left p-3.5 hover:bg-zinc-50 dark:hover:bg-muted/50 transition-colors cursor-pointer space-y-0.5 ${
-                      n.unread ? "bg-amber-50/50 dark:bg-amber-950/20" : ""
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-zinc-900 dark:text-foreground">
-                        {n.title}
-                      </span>
-                      {n.unread && (
-                        <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0" />
-                      )}
-                    </div>
-                    <p className="text-[11px] text-zinc-600 dark:text-zinc-300 leading-relaxed">
-                      {n.body}
-                    </p>
-                    <div className="text-[10px] text-zinc-400">
-                      {formatDateTimeDdMmYyyy(n.createdAt)}
-                    </div>
-                  </button>
-                ))
-              )}
-            </div>
-          </PopoverContent>
-        </Popover>
+        <PortalNotificationPopover
+          items={popoverItems}
+          unreadCount={unreadCount}
+          open={showNotifications}
+          onOpenChange={handleNotificationsOpenChange}
+          onRefresh={refreshNotifications}
+          isRefreshing={isRefreshing}
+          title="Thông báo Quầy Lễ tân"
+          markAllReadLabel="Đánh dấu đã đọc"
+          emptyLabel="Chưa có thông báo mới từ Quản lý."
+          tooltipLabel="Thông báo Quầy Lễ tân"
+          onMarkAllRead={markAllAsRead}
+          onSelectItem={handleSelectNotification}
+        />
       }
       showThemeToggle={true}
       userSlot={

@@ -1,5 +1,5 @@
-import React, { useMemo } from 'react';
-import { Award, CheckCircle2, MessageSquareText, Star, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Award, CheckCircle2, Loader2, MessageSquareText, Star, X } from 'lucide-react';
 import {
   Dialog,
   DialogContent,
@@ -7,15 +7,19 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import type { Booking, Language } from '@/types';
-import {
+import type {
   DoctorDirectoryItem,
-  getStaffPublicReviews,
+  StaffPublicReviewItem,
 } from '@/data/doctorsDirectory';
+import {
+  fetchPublicDoctorById,
+  type LiveDoctorDirectoryItem,
+} from '@/services/animora/doctorApi';
 import { formatIsoDateForDisplay } from '@/data/serviceBookingData';
 import { StaffRoleBadge, StarRatingDisplay } from './ReviewUiPrimitives';
 
 interface StaffReviewsModalProps {
-  staff: DoctorDirectoryItem | null;
+  staff: (DoctorDirectoryItem & Partial<Pick<LiveDoctorDirectoryItem, 'reviews' | 'staffId'>>) | null;
   bookings: Booking[];
   lang: Language;
   onClose: () => void;
@@ -25,22 +29,57 @@ interface StaffReviewsModalProps {
 
 /**
  * Modal dùng chung để xem đánh giá thật của Bác sĩ / Nhân viên chăm sóc
- * trên cả `/dat-lich` (PreferredStaffSelector) và `/dich-vu` (ServiceCatalogView).
+ * đọc trực tiếp từ SQL Server (`/api/v1/doctors/:id`).
  */
 export const StaffReviewsModal = ({
   staff,
-  bookings,
   lang,
   onClose,
   primaryActionLabel,
   onPrimaryAction,
 }: StaffReviewsModalProps) => {
   const isVi = lang === 'vi';
+  const [loadedReviews, setLoadedReviews] = useState<StaffPublicReviewItem[]>([]);
+  const [isLoadingReviews, setIsLoadingReviews] = useState(false);
 
-  const reviews = useMemo(() => {
-    if (!staff) return [];
-    return getStaffPublicReviews(staff.id, bookings);
-  }, [staff, bookings]);
+  useEffect(() => {
+    let cancelled = false;
+
+    queueMicrotask(() => {
+      if (cancelled) return;
+      if (!staff) {
+        setLoadedReviews([]);
+        return;
+      }
+      if (Array.isArray(staff.reviews) && staff.reviews.length > 0) {
+        setLoadedReviews(staff.reviews);
+      } else {
+        setLoadedReviews([]);
+      }
+      const targetId = staff.staffId ?? staff.id;
+      if (!targetId) return;
+
+      setIsLoadingReviews(true);
+      fetchPublicDoctorById(targetId)
+        .then((detail) => {
+          if (!cancelled && Array.isArray(detail.reviews)) {
+            setLoadedReviews(detail.reviews);
+          }
+        })
+        .catch(() => {
+          // Keep whatever reviews were already attached on staff object
+        })
+        .finally(() => {
+          if (!cancelled) setIsLoadingReviews(false);
+        });
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [staff]);
+
+  const reviews = loadedReviews;
 
   return (
     <Dialog
@@ -147,7 +186,21 @@ export const StaffReviewsModal = ({
                 </span>
               </div>
 
-              {reviews.length === 0 ? (
+              {isLoadingReviews && reviews.length === 0 ? (
+                <div
+                  className="p-6 rounded-2xl border flex items-center justify-center gap-2 text-xs"
+                  style={{
+                    backgroundColor: 'var(--bg)',
+                    borderColor: 'var(--border)',
+                    color: 'var(--text-muted)',
+                  }}
+                >
+                  <Loader2 className="w-4 h-4 animate-spin text-[var(--primary)]" />
+                  <span>
+                    {isVi ? 'Đang tải đánh giá...' : 'Loading reviews...'}
+                  </span>
+                </div>
+              ) : reviews.length === 0 ? (
                 <div
                   className="p-6 rounded-2xl border text-center text-xs"
                   style={{

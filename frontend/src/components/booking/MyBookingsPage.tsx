@@ -82,6 +82,7 @@ export const MyBookingsPage = ({
       onDownloadIcs={state.handleDownloadIcs}
       onRebook={state.handleRebook}
       onReview={state.openReviewDialog}
+      onPayHoldBooking={state.handlePayHoldBooking}
     />
   );
 
@@ -268,7 +269,7 @@ export const MyBookingsPage = ({
           >
             {currentUser
               ? isVi
-                ? 'Theo dõi lịch khám & spa của bé, đổi giờ nhanh và chia sẻ đánh giá BS/NVCS.'
+                ? 'Theo dõi lịch khám & spa của bé, đổi giờ nhanh và chia sẻ đánh giá Bác sĩ & Chuyên viên.'
                 : 'Track your pet’s visits, reschedule easily, and review our specialists.'
               : isVi
               ? 'Tra cứu nhanh lịch hẹn bằng mã đặt lịch và số điện thoại liên hệ.'
@@ -365,6 +366,7 @@ export const MyBookingsPage = ({
           lookupCodeTouched={state.lookupCodeTouched}
           lookupPhoneTouched={state.lookupPhoneTouched}
           lookupError={state.lookupError}
+          isLookingUp={state.isLookingUp}
           honeypotRef={state.lookupHoneypotRef}
           onChangeCode={state.setLookupCode}
           onBlurCode={() => state.setLookupCodeTouched(true)}

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
 import {
   AlertTriangle,
   CalendarOff,
@@ -22,12 +22,8 @@ import {
   ShiftCode,
   ShiftRequestKind,
 } from "@/types/expert.type";
-import { evaluateMonthlyLeaveQuota } from "@/utils/expertPolicy";
-import {
-  EXPERT_SYNC_EVENT,
-  readManagerCustomShiftsForExpert,
-} from "@/utils/clinicalSync";
-import type { ManagerCustomShift } from "@/components/admin/schedule/scheduleData";
+import { evaluateMonthlyLeaveQuota } from "@/policies/expertPolicy";
+import { useLiveClinicSettings } from "@/hooks/portal/useLiveClinicSettings";
 
 export default function ExpertSchedulePage() {
   const {
@@ -68,25 +64,11 @@ export default function ExpertSchedulePage() {
 
   const [showRequestModal, setShowRequestModal] = useState(false);
   const [selectedAppt, setSelectedAppt] = useState<ExpertAppointment | null>(null);
-  const [managerCustomShifts, setManagerCustomShifts] = useState<
-    ManagerCustomShift[]
-  >([]);
   const { openMedicalModal, openPrescriptionWizard } =
     useExpertAppointmentNavigation(selectedAppt);
 
-  useEffect(() => {
-    const syncCustomShifts = () => {
-      setManagerCustomShifts(readManagerCustomShiftsForExpert(profile.id));
-    };
-    const timerId = window.setTimeout(syncCustomShifts, 0);
-    window.addEventListener(EXPERT_SYNC_EVENT, syncCustomShifts);
-    window.addEventListener("storage", syncCustomShifts);
-    return () => {
-      window.clearTimeout(timerId);
-      window.removeEventListener(EXPERT_SYNC_EVENT, syncCustomShifts);
-      window.removeEventListener("storage", syncCustomShifts);
-    };
-  }, [profile.id]);
+  const { policies: livePolicies } = useLiveClinicSettings();
+  const minLeadDays = livePolicies.leavePlannedMinLeadDays;
 
   const leaveQuota = useMemo(
     () =>
@@ -96,7 +78,7 @@ export default function ExpertSchedulePage() {
         profile.id,
         todayIso
       ),
-    [store.shiftRequests, store.shifts, profile.id, todayIso]
+    [store.shiftRequests, store.shifts, profile.id, todayIso, livePolicies]
   );
 
   const handleSendRequest = (data: {
@@ -125,7 +107,7 @@ export default function ExpertSchedulePage() {
             </span>
           </div>
           <p className="text-xs text-zinc-500 mt-0.5">
-            Lịch làm việc cố định Thứ 2 – Thứ 7 (08:00–17:00, nghỉ trưa cố định 12:00–13:00). Gửi đơn xin nghỉ phép thường trước tối thiểu 2 ngày (chỉ chặn khi có lịch chọn đích danh +10%; lịch tự gán tự chuyển khi Quản lý duyệt).
+            Lịch làm việc cố định Thứ 2 – Thứ 7 (08:00–17:00, nghỉ trưa cố định 12:00–13:00). Gửi đơn xin nghỉ phép thường trước tối thiểu {minLeadDays} ngày (chỉ chặn khi có lịch chọn đích danh +10%; lịch tự gán tự chuyển khi Quản lý duyệt).
           </p>
         </div>
 
@@ -201,7 +183,7 @@ export default function ExpertSchedulePage() {
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 font-heading font-extrabold text-sm text-zinc-900 dark:text-foreground">
               <CalendarOff className="w-4 h-4 text-[#6B1F2E] dark:text-[#FF7F6B]" />
-              <span>Quỹ ngày nghỉ tháng {leaveQuota.month}</span>
+              <span>Quỹ nghỉ luân phiên tháng {leaveQuota.month}</span>
             </div>
             <span
               className={`px-2.5 py-0.5 rounded-full text-[11px] font-extrabold ${
@@ -210,7 +192,7 @@ export default function ExpertSchedulePage() {
                   : "bg-[#6B1F2E]/10 text-[#6B1F2E] dark:bg-[#FF7F6B]/20 dark:text-[#FF7F6B]"
               }`}
             >
-              {leaveQuota.usedDays} / {leaveQuota.maxDays} ngày
+              {leaveQuota.quotaUsedDays} / {leaveQuota.maxDays} ngày
             </span>
           </div>
 
@@ -220,21 +202,26 @@ export default function ExpertSchedulePage() {
               <div className="font-extrabold text-zinc-900 dark:text-foreground">
                 {leaveQuota.rotationalDays} ngày
               </div>
-            </div>
-            <div className="p-2 rounded-xl bg-white/80 dark:bg-muted/50 border border-zinc-200/60 dark:border-border">
-              <div className="text-[10px] text-zinc-500">Nghỉ ốm / K.lương</div>
-              <div className="font-extrabold text-zinc-900 dark:text-foreground">
-                {leaveQuota.sickDays + leaveQuota.unpaidDays} ngày
-              </div>
+              <div className="text-[9px] text-zinc-400">Trừ quỹ 4N/tháng</div>
             </div>
             <div className="p-2 rounded-xl bg-white/80 dark:bg-muted/50 border border-zinc-200/60 dark:border-border">
               <div className="text-[10px] text-zinc-500">Nghỉ đột xuất</div>
               <div className="font-extrabold text-rose-600 dark:text-rose-400">
                 {leaveQuota.emergencyDays} ngày
               </div>
+              <div className="text-[9px] text-zinc-400">Trừ quỹ 4N/tháng</div>
+            </div>
+            <div className="p-2 rounded-xl bg-white/80 dark:bg-muted/50 border border-emerald-200/70 dark:border-emerald-900/40">
+              <div className="text-[10px] text-zinc-500">Nghỉ ốm / K.lương</div>
+              <div className="font-extrabold text-zinc-900 dark:text-foreground">
+                {leaveQuota.uncappedDays} ngày
+              </div>
+              <div className="text-[9px] text-emerald-600 dark:text-emerald-400 font-semibold">
+                Không trừ quỹ tháng
+              </div>
             </div>
             <div className="p-2 rounded-xl bg-white/80 dark:bg-muted/50 border border-zinc-200/60 dark:border-border">
-              <div className="text-[10px] text-zinc-500">Còn lại trong tháng</div>
+              <div className="text-[10px] text-zinc-500">Quỹ luân phiên còn</div>
               <div className="font-extrabold text-emerald-600 dark:text-emerald-400">
                 {leaveQuota.remainingDays} ngày
               </div>
@@ -242,25 +229,25 @@ export default function ExpertSchedulePage() {
           </div>
 
           <p className="text-[11px] text-zinc-500 dark:text-muted-foreground leading-relaxed">
-            Mỗi tháng tối đa <strong>4 ngày nghỉ</strong> (reset đầu tháng, không cộng dồn; gồm nghỉ luân phiên, nghỉ ốm, nghỉ không lương và nghỉ đột xuất). Đơn nghỉ phép đã duyệt không thể hủy.
+            <strong>Phân tách quỹ:</strong> Quỹ <strong>{leaveQuota.maxDays} ngày/tháng</strong> chỉ tính <strong>Nghỉ luân phiên</strong> và <strong>Nghỉ đột xuất</strong>. <strong>Nghỉ ốm</strong> (được nộp gấp + minh chứng) và <strong>Nghỉ không lương</strong> không trừ vào quỹ tháng.
           </p>
 
           {leaveQuota.isAtOrOverLimit && (
             <div className="flex items-start gap-1.5 text-[11px] font-bold text-rose-700 dark:text-rose-300">
               <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
               <span>
-                Đã chạm hạn mức 4 ngày/tháng. Nếu gửi thêm đơn nghỉ sẽ được gắn cờ cảnh báo &ldquo;vượt hạn mức / nghỉ không lương&rdquo; cho Quản lý duyệt.
+                Đã dùng hết quỹ {leaveQuota.maxDays} ngày nghỉ luân phiên/tháng. Để nghỉ thêm, bạn có thể chọn <strong>Nghỉ ốm</strong> hoặc <strong>Nghỉ không lương</strong>.
               </span>
             </div>
           )}
         </div>
 
-        {/* Quy tắc lịch làm việc cố định & Nghỉ phép (Animora v1.5 - Mục 5.1 & 5.3) */}
+        {/* Quy tắc lịch làm việc cố định & Nghỉ phép (Animora v1.4 - Mục 4.1) */}
         <div className="p-4 rounded-3xl border border-zinc-200/80 dark:border-border bg-white/80 dark:bg-card/80 backdrop-blur-md space-y-2.5 text-xs">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 font-heading font-extrabold text-sm text-zinc-900 dark:text-foreground">
               <Clock className="w-4 h-4 text-[#6B1F2E] dark:text-[#FF7F6B]" />
-              <span>Khung Giờ Làm Việc &amp; Quy Tắc Nghỉ Phép (v1.5)</span>
+              <span>Khung Giờ Làm Việc &amp; Quy Tắc Nghỉ Phép</span>
             </div>
             <span className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-zinc-100 dark:bg-muted text-zinc-700 dark:text-foreground/80">
               T2 – T7 • 08:00 – 17:00
@@ -277,13 +264,13 @@ export default function ExpertSchedulePage() {
             <div className="p-2 rounded-xl bg-zinc-50 dark:bg-muted/50 border border-zinc-200/60 dark:border-border">
               <div className="text-[10px] text-zinc-500">Nghỉ phép thường</div>
               <div className="font-extrabold text-zinc-900 dark:text-foreground">
-                Báo trước ≥ 2 ngày • Chặn lịch đích danh (+10%)
+                Không có lịch chọn đích danh
               </div>
             </div>
           </div>
 
           <p className="text-[11px] text-zinc-500 dark:text-muted-foreground leading-relaxed">
-            <strong>Nghỉ phép thường:</strong> Gửi trước tối thiểu 2 ngày. Hệ thống chỉ chặn nếu ngày đó đã có khách <strong>chọn đích danh bạn (+10%)</strong>; các lịch hệ thống tự gán vẫn được gửi đơn và tự động điều phối sang đồng nghiệp khi Quản lý duyệt. Khi Quản lý tạo <strong>Ca bổ sung cao điểm</strong> hoặc <strong>Khóa slot tạm</strong>, lịch sẽ đồng bộ trực tiếp lên lưới tuần này.
+            <strong>Nghỉ phép thường:</strong> Gửi trước tối thiểu {minLeadDays} ngày; chỉ chặn khi ngày đó có lịch khách chọn đích danh (+10%). Các lịch hệ thống tự phân công sẽ được tự động chuyển cho đồng nghiệp rảnh khi Quản lý duyệt. Nếu bận đột xuất cận ngày, vui lòng báo Quản lý xử lý theo quy trình <strong>Nghỉ đột xuất</strong>.
           </p>
         </div>
       </div>
@@ -313,7 +300,6 @@ export default function ExpertSchedulePage() {
         appointments={store.appointments}
         shifts={store.shifts}
         shiftRequests={store.shiftRequests}
-        managerCustomShifts={managerCustomShifts}
         pets={allPets}
         services={allServices}
         conflictsByDate={conflictsByDate}

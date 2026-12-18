@@ -153,30 +153,6 @@ export const PetHealthScheduleEntity = new EntitySchema({
   },
 });
 
-/**
- * 📌 CHỖ NÀY LÀM GÌ: Ánh xạ bảng dbo.pet_medical_update_proposals (Đề xuất sửa y tế khi medical_locked = 1)
- */
-export const PetMedicalUpdateProposalEntity = new EntitySchema({
-  name: "PetMedicalUpdateProposal",
-  tableName: "pet_medical_update_proposals",
-  columns: {
-    proposal_id: { type: "bigint", primary: true, generated: "increment" },
-    pet_id: { type: "bigint", nullable: false },
-    customer_id: { type: "bigint", nullable: false },
-    proposed_field: { type: "nvarchar", length: 30, nullable: false },
-    proposed_value: { type: "nvarchar", length: 1000, nullable: false },
-    customer_note: { type: "nvarchar", length: 500, nullable: true },
-    is_confirmed_by_doctor: { type: "bit", default: false },
-    merged_target_field: { type: "nvarchar", length: 30, nullable: true },
-    confirmed_by_doctor_id: { type: "bigint", nullable: true },
-    confirmed_at: { type: "datetime2", precision: 0, nullable: true },
-    rejection_reason: { type: "nvarchar", length: 500, nullable: true },
-    rejected_by_doctor_id: { type: "bigint", nullable: true },
-    rejected_at: { type: "datetime2", precision: 0, nullable: true },
-    created_at: { type: "datetime2", precision: 0, createDate: true },
-  },
-});
-
 // Alias tương thích ngược
 export const PetImageEntity = PetEntity;
 export const MedicalRecordEntity = PetHealthScheduleEntity;
@@ -191,7 +167,6 @@ export default {
   PetCustomerNoteEntity,
   PetWeightLogEntity,
   PetHealthScheduleEntity,
-  PetMedicalUpdateProposalEntity,
   PetImageEntity,
   MedicalRecordEntity,
   VaccinationRecordEntity,

@@ -2,10 +2,12 @@ import type { Booking, BookingServiceLineItem, BookingWeightRangeId } from '@/ty
 import type { ServiceEntity } from '@/data/servicesData';
 import { estimateServicePrice, resolveServiceBySlugOrName } from '@/data/serviceBookingData';
 import {
+  type BlockedShiftWindow,
   PREFERRED_STAFF_SURCHARGE_RATE,
-  assignAvailableStaff,
   buildSequentialMultiServiceItems,
-} from '@/utils/bookingPolicy';
+  type LiveStaffPoolMember,
+} from '@/policies/bookingPolicy';
+import type { LiveDoctorDirectoryItem } from '@/services/animora/doctorApi';
 import { evaluateCustomerViolationStatus } from '@/data/receptionist/violationOps';
 import type { CustomerViolationAssessment } from '@/data/receptionist/types';
 
@@ -29,11 +31,15 @@ export function computeWizardMultiServicePlan(params: {
   activeServices: ServiceEntity[];
   petType: string;
   weightRange: BookingWeightRangeId;
+  petWeightKg?: number;
   dateIso: string;
   startTime: string;
   isPreferredStaff: boolean;
   preferredStaffId?: string;
   allBookings: Booking[];
+  liveDoctors?: LiveDoctorDirectoryItem[];
+  leaveBlockedStaffIds?: Array<string | number>;
+  blockedShifts?: BlockedShiftWindow[];
 }): WizardMultiServicePlan {
   const uniqueSlugs = Array.from(
     new Set([params.primaryServiceSlug, ...(params.extraServiceSlugs ?? [])].filter(Boolean))
@@ -54,7 +60,8 @@ export function computeWizardMultiServicePlan(params: {
     const basePrice = estimateServicePrice(
       srv,
       params.weightRange,
-      params.petType
+      params.petType,
+      params.petWeightKg
     );
     const cat: 'vet' | 'spa' = srv.category === 'spa' ? 'spa' : 'vet';
     return {
@@ -86,11 +93,26 @@ export function computeWizardMultiServicePlan(params: {
     };
   }
 
+  const liveStaffPool: LiveStaffPoolMember[] | undefined =
+    params.liveDoctors && params.liveDoctors.length > 0
+      ? params.liveDoctors
+          .filter((d) => Number(d.userId) > 0)
+          .map((d) => ({
+            userId: Number(d.userId),
+            staffId: Number(d.staffId) || undefined,
+            name: d.name,
+            role: d.staffRole === 'vet' ? 'vet' : 'care',
+          }))
+      : undefined;
+
   const seq = buildSequentialMultiServiceItems({
     dateIso: params.dateIso,
     firstStartTime: params.startTime,
     allBookings: params.allBookings,
     services: rawPricingItems,
+    liveStaffPool,
+    leaveBlockedStaffIds: params.leaveBlockedStaffIds,
+    blockedShifts: params.blockedShifts,
   });
 
   if (!seq.ok) {
@@ -113,25 +135,6 @@ export function computeWizardMultiServicePlan(params: {
     preferredStaffSurcharge: seq.totalPreferredSurcharge,
     grandTotal: seq.grandTotal,
   };
-}
-
-export function resolveWizardStaffAssignment(params: {
-  category: 'vet' | 'spa';
-  dateIso: string;
-  startTime: string;
-  endTime: string;
-  allBookings: Booking[];
-  isPreferredStaff: boolean;
-  preferredStaffId?: string;
-}) {
-  return assignAvailableStaff({
-    category: params.category,
-    dateIso: params.dateIso,
-    startTime: params.startTime,
-    endTime: params.endTime,
-    allBookings: params.allBookings,
-    preferredStaffId: params.isPreferredStaff ? params.preferredStaffId : undefined,
-  });
 }
 
 export function evaluateWizardCustomerViolation(

@@ -2,8 +2,14 @@
 
 import { useCallback } from "react";
 import { toast } from "sonner";
-import { getCareStageMeta } from "@/utils/expertPolicy";
-import { pushManagerNotification } from "@/utils/clinicalSync";
+import { getCareStageMeta } from "@/policies/expertPolicy";
+import {
+  completeCareTaskApi,
+  completeDoctorAppointmentApi,
+  startDoctorAppointmentApi,
+  updateCareStaffNotesApi,
+  updateCareStepApi,
+} from "@/services/animora/clinicApi";
 import type {
   CareServiceStage,
   ExpertAppointment,
@@ -16,15 +22,29 @@ interface UseExpertAppointmentActionsParams {
   isVet: boolean;
   appointments: ExpertAppointment[];
   setStore: React.Dispatch<React.SetStateAction<ExpertStoreState>>;
-  pushAppointmentToAdminBookings: (appt: ExpertAppointment) => void;
+  reload: () => Promise<void>;
+}
+
+function stageToNumber(stage: CareServiceStage): 1 | 2 | 3 | 4 {
+  switch (stage) {
+    case "checked_in":
+      return 1;
+    case "performing":
+      return 2;
+    case "finishing":
+      return 3;
+    case "ready_handover":
+      return 4;
+    default:
+      return 1;
+  }
 }
 
 export function useExpertAppointmentActions({
-  profile,
   isVet,
   appointments,
   setStore,
-  pushAppointmentToAdminBookings,
+  reload,
 }: UseExpertAppointmentActionsParams) {
   const updateAppointment = useCallback(
     (id: string, patch: Partial<ExpertAppointment>) => {
@@ -39,134 +59,85 @@ export function useExpertAppointmentActions({
   );
 
   const confirmAppointment = useCallback(
-    (id: string) => {
-      const nowIso = new Date().toISOString();
-      setStore((prev) => {
-        const nextAppointments = prev.appointments.map((a) => {
-          if (a.id !== id) return a;
-          const updated: ExpertAppointment = {
-            ...a,
-            status: "upcoming",
-            history: [
-              ...a.history,
-              {
-                at: nowIso,
-                status: "upcoming",
-                note: {
-                  vi: "Bác sĩ / Chuyên viên xác nhận tiếp nhận lịch hẹn",
-                  en: "Expert confirmed appointment",
-                },
-              },
-            ],
-          };
-          pushAppointmentToAdminBookings(updated);
-          return updated;
-        });
-        return { ...prev, appointments: nextAppointments };
-      });
-      toast.success("Đã xác nhận tiếp nhận lịch hẹn (chuyển sang Sắp tới)!");
+    (_id: string) => {
+      void _id;
+      toast.info("Lịch hẹn đã được xác nhận qua hệ thống đặt lịch / Lễ tân.");
+      void reload();
     },
-    [pushAppointmentToAdminBookings, setStore]
+    [reload]
   );
 
   const startAppointment = useCallback(
     (id: string) => {
-      const nowIso = new Date().toISOString();
-      const shortTime = nowIso.slice(0, 16);
-      setStore((prev) => {
-        const nextAppointments = prev.appointments.map((a) => {
-          if (a.id !== id) return a;
-          const updated: ExpertAppointment = {
-            ...a,
-            status: "in_progress",
-            startedAt: nowIso,
-            ...(!isVet
-              ? {
-                careStage: "checked_in" as CareServiceStage,
-                careProgressLog: [
-                  ...(a.careProgressLog || []),
-                  {
-                    stage: "checked_in" as CareServiceStage,
-                    updatedAt: shortTime,
-                    note: "Đã tiếp nhận bé & kiểm tra lông/da/tâm lý ban đầu.",
-                    updatedBy: profile.fullName,
-                  },
-                ],
-              }
-              : {}),
-            history: [
-              ...a.history,
-              {
-                at: nowIso,
-                status: "in_progress",
-                note: {
-                  vi: isVet
-                    ? "Bác sĩ bắt đầu thăm khám lâm sàng"
-                    : "Nhân viên bắt đầu ca chăm sóc • Bước 1: Đã tiếp nhận bé",
-                  en: "Expert started slot",
-                },
-              },
-            ],
-          };
-          pushAppointmentToAdminBookings(updated);
-          return updated;
-        });
-        return { ...prev, appointments: nextAppointments };
-      });
-      toast.success(
-        isVet
-          ? "Đã bắt đầu ca khám! Chức năng bệnh án và kê đơn hiện đã được kích hoạt."
-          : "Đã bắt đầu ca chăm sóc (Bước 1: Tiếp nhận bé)! Hãy cập nhật tiến trình từng bước trong khi làm."
-      );
+      const targetBefore = appointments.find((a) => a.id === id);
+      if (targetBefore && !targetBefore.checkedInAt) {
+        toast.error(
+          "Chưa check-in tại quầy — vui lòng yêu cầu Lễ tân check-in trước khi bắt đầu ca."
+        );
+        return;
+      }
+      void (async () => {
+        try {
+          if (isVet) {
+            await startDoctorAppointmentApi(targetBefore?.appointmentId ?? id);
+            toast.success(
+              "Đã bắt đầu ca khám! Bạn có thể lập bệnh án & kê đơn."
+            );
+          } else {
+            const firstCareItemId =
+              targetBefore?.mergedAppointmentItemIds?.[0] ??
+              targetBefore?.appointmentItemId ??
+              id;
+            await updateCareStepApi(firstCareItemId, {
+              stepStage: 1,
+              stepLabel: "Tiếp nhận & kiểm tra ban đầu",
+              petConditionNote: "Đã tiếp nhận bé và bắt đầu quy trình chăm sóc",
+            });
+            toast.success("Đã bắt đầu thực hiện dịch vụ!");
+          }
+          await reload();
+        } catch (err) {
+          toast.error(
+            err instanceof Error ? err.message : "Không thể bắt đầu ca phục vụ."
+          );
+        }
+      })();
     },
-    [isVet, profile.fullName, pushAppointmentToAdminBookings, setStore]
+    [appointments, isVet, reload]
   );
 
   const advanceCareStage = useCallback(
     (id: string, stage: CareServiceStage, note?: string) => {
-      const nowIso = new Date().toISOString();
-      const shortTime = nowIso.slice(0, 16);
       const stageMeta = getCareStageMeta(stage);
-
-      setStore((prev) => {
-        const nextAppointments = prev.appointments.map((a) => {
-          if (a.id !== id) return a;
-          const updated: ExpertAppointment = {
-            ...a,
-            careStage: stage,
-            careProgressLog: [
-              ...(a.careProgressLog || []),
-              {
-                stage,
-                updatedAt: shortTime,
-                note: note?.trim() || stageMeta.description,
-                updatedBy: profile.fullName,
-              },
-            ],
-            history: [
-              ...a.history,
-              {
-                at: nowIso,
-                status: a.status,
-                note: {
-                  vi: `Bước ${stageMeta.stepNumber}: ${stageMeta.label}${note?.trim() ? ` (${note.trim()})` : ""}`,
-                  en: `Stage ${stageMeta.stepNumber}: ${stage}`,
-                },
-              },
-            ],
-          };
-          pushAppointmentToAdminBookings(updated);
-          return updated;
-        });
-        return { ...prev, appointments: nextAppointments };
-      });
-      toast.success(`Đã cập nhật bước ${stageMeta.stepNumber}: ${stageMeta.shortLabel}!`);
+      const stepNumber = stageToNumber(stage);
+      void (async () => {
+        try {
+          await updateCareStepApi(id, {
+            stepStage: stepNumber,
+            stepLabel: stageMeta.label,
+            petConditionNote: note?.trim() || stageMeta.description,
+            idempotencyKey:
+              stepNumber === 4 ? `care-item-${id}-stage-4` : undefined,
+          });
+          toast.success(
+            `Đã cập nhật bước ${stageMeta.stepNumber}: ${stageMeta.shortLabel}!`
+          );
+          await reload();
+        } catch (err) {
+          toast.error(
+            err instanceof Error
+              ? err.message
+              : "Không thể cập nhật tiến trình chăm sóc."
+          );
+        }
+      })();
     },
-    [profile.fullName, pushAppointmentToAdminBookings, setStore]
+    [reload]
   );
 
   const completeAppointment = useCallback(
-    (id: string, note: string, condition?: string, followUp?: string) => {
+    (id: string, note: string, condition?: string, _followUp?: string) => {
+      void _followUp;
       const targetBefore = appointments.find((a) => a.id === id);
       if (
         !targetBefore ||
@@ -176,165 +147,64 @@ export function useExpertAppointmentActions({
         return;
       }
 
-      const nowIso = new Date().toISOString();
-      const shortTime = nowIso.slice(0, 16);
-      const finalNote =
-        note.trim() ||
-        (isVet
-          ? "Đã hoàn tất khám lâm sàng và tư vấn cho chủ nuôi."
-          : "Đã hoàn tất quy trình chăm sóc & sẵn sàng bàn giao cho khách.");
-
-      setStore((prev) => {
-        const nextAppointments = prev.appointments.map((a) => {
-          if (a.id !== id || a.status === "completed" || a.status === "cancelled") {
-            return a;
-          }
-          const existingLog = a.careProgressLog || [];
-          const needsHandoverLog = !isVet && a.careStage !== "ready_handover";
-          const updated: ExpertAppointment = {
-            ...a,
-            status: "completed",
-            completedAt: nowIso,
-            completionNote: finalNote,
-            petConditionAfter: condition,
-            followUpDate: followUp,
-            ...(!isVet
-              ? {
-                careStage: "ready_handover" as CareServiceStage,
-                careProgressLog: needsHandoverLog
-                  ? [
-                    ...existingLog,
-                    {
-                      stage: "ready_handover" as CareServiceStage,
-                      updatedAt: shortTime,
-                      note: finalNote,
-                      updatedBy: profile.fullName,
-                    },
-                  ]
-                  : existingLog,
+      void (async () => {
+        try {
+          const finalNote =
+            [note.trim(), condition?.trim()].filter(Boolean).join(" • ") ||
+            "Đã hoàn tất quy trình phục vụ.";
+          if (isVet) {
+            await completeDoctorAppointmentApi(
+              targetBefore.appointmentId ?? id,
+              {
+                appointmentItemId: targetBefore.appointmentItemId,
+                appointmentItemIds: targetBefore.mergedAppointmentItemIds,
+                supplies: [],
               }
-              : {}),
-            history: [
-              ...a.history,
-              {
-                at: nowIso,
-                status: "completed",
-                note: {
-                  vi: isVet
-                    ? "Hoàn thành ca khám"
-                    : "Hoàn tất dịch vụ chăm sóc (Xong)",
-                  en: "Service completed",
-                },
-              },
-            ],
-          };
-          pushAppointmentToAdminBookings(updated);
-          return updated;
-        });
-        return { ...prev, appointments: nextAppointments };
-      });
-
-      const isPostpaidUnpaid =
-        targetBefore?.paymentTiming === "postpaid" &&
-        targetBefore?.paymentState !== "paid";
-      toast.success(
-        isVet
-          ? isPostpaidUnpaid
-            ? "Đã hoàn thành ca khám! Mời khách thanh toán tại quầy Lễ tân."
-            : "Đã ghi nhận hoàn thành ca khám!"
-          : isPostpaidUnpaid
-            ? "Đã hoàn tất dịch vụ chăm sóc (Xong)! Mời khách thanh toán tại quầy Lễ tân."
-            : "Đã hoàn tất dịch vụ chăm sóc (Xong)!"
-      );
+            );
+          } else {
+            const targetCareIds = targetBefore.mergedAppointmentItemIds?.length
+              ? targetBefore.mergedAppointmentItemIds
+              : [Number(targetBefore.appointmentItemId ?? id)];
+            const primaryCareId = targetCareIds[0] ?? id;
+            await completeCareTaskApi(primaryCareId, {
+              appointmentItemIds: targetCareIds,
+              petConditionNote: finalNote,
+              idempotencyKey: `care-item-${primaryCareId}-stage-4`,
+            });
+            await Promise.all(
+              targetCareIds.map((careId) =>
+                updateCareStaffNotesApi(careId, finalNote).catch(() => {})
+              )
+            );
+          }
+          toast.success(
+            isVet
+              ? "Đã hoàn tất & đóng ca khám thành công!"
+              : "Đã hoàn thành dịch vụ chăm sóc!"
+          );
+          await reload();
+        } catch (err) {
+          toast.error(
+            err instanceof Error ? err.message : "Không thể hoàn tất ca phục vụ."
+          );
+        }
+      })();
     },
-    [appointments, isVet, profile.fullName, pushAppointmentToAdminBookings, setStore]
+    [appointments, isVet, reload]
   );
 
-  const rejectAppointment = useCallback(
-    (id: string, reason: string) => {
-      const nowIso = new Date().toISOString();
-      const targetAppt = appointments.find((a) => a.id === id);
-      setStore((prev) => ({
-        ...prev,
-        appointments: prev.appointments.map((a) => {
-          if (a.id !== id) return a;
-          const updated: ExpertAppointment = {
-            ...a,
-            rejectReason: reason,
-            cancelRequest: {
-              reason,
-              requestedAt: nowIso,
-              status: "pending_admin",
-            },
-            history: [
-              ...a.history,
-              {
-                at: nowIso,
-                status: "cancel_requested",
-                note: {
-                  vi: `Chuyên viên gửi yêu cầu Quản lý nghiệp vụ điều phối / duyệt hủy: ${reason}`,
-                  en: `Expert requested Manager reassignment / cancellation: ${reason}`,
-                },
-              },
-            ],
-          };
-          pushAppointmentToAdminBookings(updated);
-          return updated;
-        }),
-      }));
-      pushManagerNotification({
-        type: "booking",
-        title: `Yêu cầu điều phối / hủy ca ${targetAppt?.code || id}`,
-        desc: `${profile.fullName}: ${reason}`,
-        href: "/manager/bookings",
-      });
-      toast.success("Đã gửi yêu cầu điều phối / duyệt hủy ca lên Quản lý nghiệp vụ!");
-    },
-    [appointments, profile.fullName, pushAppointmentToAdminBookings, setStore]
-  );
+  const rejectAppointment = useCallback((_id: string, _reason: string) => {
+    void _id;
+    void _reason;
+    toast.info(
+      "Theo quy tắc v1.5, vui lòng báo Quản lý tạo Nghỉ đột xuất (PA1/PA2) khi có sự cố."
+    );
+  }, []);
 
-  const acceptReschedule = useCallback(
-    (id: string) => {
-      const nowIso = new Date().toISOString();
-      const targetAppt = appointments.find((a) => a.id === id);
-      setStore((prev) => ({
-        ...prev,
-        appointments: prev.appointments.map((a) => {
-          if (a.id !== id || !a.rescheduleRequest) return a;
-          const newStartAt = a.rescheduleRequest.requestedStartAt;
-          const updated: ExpertAppointment = {
-            ...a,
-            previousStartAt: a.startAt,
-            startAt: newStartAt,
-            rescheduleRequest: undefined,
-            history: [
-              ...a.history,
-              {
-                at: nowIso,
-                status: "rescheduled",
-                note: {
-                  vi: `Đã đồng ý dời lịch hẹn sang: ${newStartAt}`,
-                  en: `Reschedule accepted to: ${newStartAt}`,
-                },
-              },
-            ],
-          };
-          pushAppointmentToAdminBookings(updated);
-          return updated;
-        }),
-      }));
-      if (targetAppt?.rescheduleRequest) {
-        pushManagerNotification({
-          type: "booking",
-          title: `Đã xác nhận dời lịch ${targetAppt.code}`,
-          desc: `${profile.fullName} đồng ý dời lịch sang ${targetAppt.rescheduleRequest.requestedStartAt.replace("T", " ")}`,
-          href: "/manager/bookings",
-        });
-      }
-      toast.success("Đã đồng ý dời lịch hẹn theo yêu cầu của khách!");
-    },
-    [appointments, profile.fullName, pushAppointmentToAdminBookings, setStore]
-  );
+  const acceptReschedule = useCallback((_id: string) => {
+    void _id;
+    toast.info("Điều phối dời lịch do Lễ tân / Quản lý xử lý trên hệ thống.");
+  }, []);
 
   return {
     updateAppointment,
@@ -346,4 +216,3 @@ export function useExpertAppointmentActions({
     acceptReschedule,
   };
 }
-

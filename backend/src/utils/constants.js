@@ -27,6 +27,7 @@ export const ROLES = {
   DOCTOR: 'BS',
   doctor: 'BS',
   vet: 'BS',
+  EXPERT: 'BS',
   expert: 'BS',
 
   CARE_STAFF: 'NVCS',
@@ -35,6 +36,7 @@ export const ROLES = {
   nurse: 'NVCS',
   groomer: 'NVCS',
   trainer: 'NVCS',
+  STAFF: 'NVCS',
   staff: 'NVCS',
 
   RECEPTIONIST: 'LT',
@@ -45,6 +47,8 @@ export const ROLES = {
 
   MANAGER: 'QL',
   manager: 'QL',
+  WAREHOUSE: 'QL',
+  warehouse: 'QL',
 
   ADMIN: 'AD',
   admin: 'AD',
@@ -62,9 +66,14 @@ export const DB_ROLES = {
   AD: 'AD',
   SUP: 'SUP',
 
-  // Legacy aliases for code still using the old role names.
-  MANAGER: 'QL',
+  // Aliases tương thích ngược cho validators/services
   CUSTOMER: 'KH',
+  DOCTOR: 'BS',
+  CARE_STAFF: 'NVCS',
+  RECEPTIONIST: 'LT',
+  MANAGER: 'QL',
+  ADMIN: 'AD',
+  SUPPLIER: 'SUP',
 };
 
 export const ROLE_IDS = {
@@ -116,12 +125,22 @@ export const DEFAULT_REDIRECTS = {
   SUP: '/supplier',
 };
 
+export const DB_USER_STATUS = {
+  ACTIVE: 'ACTIVE',
+  LOCKED: 'LOCKED',
+  INACTIVE: 'INACTIVE',
+  PENDING_OTP: 'PENDING_OTP',
+  WALK_IN: 'WALK_IN',
+};
+
 export const USER_STATUS = {
   ACTIVE: 'ACTIVE',
   LOCKED: 'LOCKED',
   INACTIVE: 'INACTIVE',
   PENDING_OTP: 'PENDING_OTP',
   WALK_IN: 'WALK_IN',
+  BANNED: 'LOCKED',
+  DELETED: 'INACTIVE',
 
   // Lowercase aliases
   active: 'ACTIVE',
@@ -132,9 +151,6 @@ export const USER_STATUS = {
   banned: 'LOCKED',
   deleted: 'INACTIVE',
 };
-
-// Alias for validators still importing the old name; the DB stores these same codes.
-export const DB_USER_STATUS = USER_STATUS;
 
 export const toDbRoleCode = (role) => {
   if (!role) return 'KH';
@@ -168,6 +184,7 @@ export default {
   ROLE_NAMES,
   ROLE_TITLES,
   DEFAULT_REDIRECTS,
+  DB_USER_STATUS,
   USER_STATUS,
   toDbRoleCode,
   toDbRoleName,

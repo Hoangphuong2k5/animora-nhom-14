@@ -1,7 +1,6 @@
 import React from 'react';
 import { AlertCircle, PawPrint, Phone, Plus, User } from 'lucide-react';
 import { BookingPetTypeId, Language, Pet } from '@/types';
-import { Checkbox } from '@/components/ui/checkbox';
 import { Textarea } from '@/components/ui/textarea';
 import {
   Select,
@@ -115,7 +114,7 @@ export const Step2ContactDetails = ({
             value={formState.fullName}
             onChange={(e) => onUpdateField('fullName', e.target.value)}
             onBlur={() => onMarkTouched('fullName')}
-            placeholder={isVi ? 'Nguyễn Minh Anh' : 'Nguyen Minh Anh'}
+            placeholder={isVi ? 'Nguyễn Văn A' : 'Alex Nguyen'}
             className="w-full h-[46px] px-3.5 rounded-xl border text-[15px] font-medium focus-visible:outline-2 focus-visible:outline-[#FF7F6B]"
             style={{
               backgroundColor: 'var(--bg)',
@@ -171,7 +170,7 @@ export const Step2ContactDetails = ({
             onPaste={onPhonePaste}
             onFocus={onPhoneFocus}
             onBlur={onPhoneBlur}
-            placeholder="0912 345 678"
+            placeholder="0901 234 567"
             className="w-full h-[46px] px-3.5 rounded-xl border text-[15px] font-medium tabular-nums focus-visible:outline-2 focus-visible:outline-[#FF7F6B]"
             style={{
               backgroundColor: 'var(--bg)',
@@ -409,21 +408,14 @@ export const Step2ContactDetails = ({
             borderColor: 'var(--border)',
           }}
         >
-          <label className="inline-flex items-center gap-2.5 text-xs sm:text-[13px] font-semibold cursor-pointer select-none">
-            <Checkbox
-              data-testid="auto-save-new-pet-checkbox"
-              checked={formState.autoSaveNewPetProfile !== false}
-              onCheckedChange={(checked) =>
-                onUpdateField('autoSaveNewPetProfile', Boolean(checked))
-              }
-              className="cursor-pointer data-checked:bg-(--primary) data-checked:border-(--primary) data-checked:text-(--on-primary)"
-            />
-            <span style={{ color: 'var(--text)' }}>
-              {isVi
-                ? 'Tự động lưu bé này thành Hồ sơ thú cưng sau khi xác nhận đặt lịch'
-                : 'Automatically save this pet to Pet Profiles when confirming'}
-            </span>
-          </label>
+          <span
+            className="text-xs sm:text-[13px] font-semibold"
+            style={{ color: 'var(--text)' }}
+          >
+            {isVi
+              ? 'Hồ sơ bé sẽ được tự động tạo khi xác nhận đặt lịch để đồng bộ lịch sử khám & tiêm chủng.'
+              : 'Your pet profile will be automatically created upon booking confirmation to sync health & vaccine records.'}
+          </span>
           {onOpenAddPetModal && (
             <button
               type="button"

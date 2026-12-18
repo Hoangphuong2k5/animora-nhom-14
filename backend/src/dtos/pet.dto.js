@@ -75,6 +75,7 @@ const toPetDTO = (pet) => {
     medicalLocked: Boolean(pet.medical_locked),
     medical_locked_by: pet.medical_locked_by ? Number(pet.medical_locked_by) : null,
     medicalLockedBy: pet.medical_locked_by ? Number(pet.medical_locked_by) : null,
+    medical_locked_by_name: pet.medical_locked_by_name ?? null,
     medical_locked_at: pet.medical_locked_at ?? null,
     medicalLockedAt: pet.medical_locked_at ?? null,
 
@@ -97,11 +98,15 @@ const toPetDTO = (pet) => {
           created_at: n.created_at,
           is_confirmed_by_doctor: Boolean(n.is_confirmed_by_doctor),
           merged_target_field: n.merged_target_field ?? null,
+          confirmed_by_doctor_id: n.confirmed_by_doctor_id ? Number(n.confirmed_by_doctor_id) : null,
+          confirmed_by_doctor_name: n.confirmed_by_doctor_name ?? null,
+          confirmed_at: n.confirmed_at ?? null,
         }))
       : undefined,
     weight_logs: Array.isArray(pet.weight_logs)
       ? pet.weight_logs.map((w) => ({
           weight_log_id: Number(w.weight_log_id),
+          appointment_id: w.appointment_id ? Number(w.appointment_id) : null,
           weight_kg: Number(w.weight_kg),
           measurement_source: w.measurement_source,
           recorded_by_role: w.recorded_by_role,
@@ -112,12 +117,87 @@ const toPetDTO = (pet) => {
     health_schedules: Array.isArray(pet.health_schedules)
       ? pet.health_schedules.map((s) => ({
           health_schedule_id: Number(s.health_schedule_id),
+          medical_record_id: s.medical_record_id ? Number(s.medical_record_id) : null,
           schedule_type: s.schedule_type,
           title: s.title,
           performed_date: s.performed_date,
           next_due_date: s.next_due_date,
           reminder_status: s.reminder_status,
           notes: s.notes,
+          created_by_user_id: s.created_by_user_id ? Number(s.created_by_user_id) : null,
+          created_by_name: s.created_by_name ?? null,
+          created_at: s.created_at ?? null,
+        }))
+      : undefined,
+    medical_records: Array.isArray(pet.medical_records)
+      ? pet.medical_records.map((m) => ({
+          medical_record_id: Number(m.medical_record_id),
+          record_code: m.record_code,
+          pet_id: Number(m.pet_id),
+          appointment_id: m.appointment_id ? Number(m.appointment_id) : null,
+          appointment_code: m.appointment_code ?? null,
+          doctor_user_id: Number(m.doctor_user_id),
+          doctor_name: m.doctor_name ?? null,
+          visit_date: m.visit_date,
+          subjective_symptoms: m.subjective_symptoms ?? null,
+          objective_findings: m.objective_findings ?? null,
+          actual_weight_kg: m.actual_weight_kg !== null && m.actual_weight_kg !== undefined ? Number(m.actual_weight_kg) : null,
+          temperature_c: m.temperature_c !== null && m.temperature_c !== undefined ? Number(m.temperature_c) : null,
+          assessment_diagnosis: m.assessment_diagnosis,
+          severity_level: m.severity_level,
+          plan_treatment: m.plan_treatment ?? null,
+          doctor_advice: m.doctor_advice ?? null,
+          care_notes_for_staff: m.care_notes_for_staff ?? null,
+          follow_up_date: m.follow_up_date ?? null,
+          created_at: m.created_at ?? null,
+        }))
+      : undefined,
+    prescriptions: Array.isArray(pet.prescriptions)
+      ? pet.prescriptions.map((rx) => ({
+          prescription_id: Number(rx.prescription_id),
+          prescription_code: rx.prescription_code,
+          medical_record_id: rx.medical_record_id ? Number(rx.medical_record_id) : null,
+          appointment_id: rx.appointment_id ? Number(rx.appointment_id) : null,
+          appointment_code: rx.appointment_code ?? null,
+          pet_id: Number(rx.pet_id),
+          customer_id: rx.customer_id ? Number(rx.customer_id) : null,
+          doctor_user_id: Number(rx.doctor_user_id),
+          doctor_name: rx.doctor_name ?? null,
+          prescribed_date: rx.prescribed_date,
+          diagnosis: rx.diagnosis ?? null,
+          severity_level: rx.severity_level,
+          max_refills: Number(rx.max_refills ?? 0),
+          used_refills: Number(rx.used_refills ?? 0),
+          prescription_status: rx.prescription_status,
+          notes: rx.notes ?? null,
+          counter_payment_status: rx.counter_payment_status ?? 'NONE',
+          counter_paid_at: rx.counter_paid_at ?? null,
+          total_amount: Number(
+            rx.total_amount ??
+              (Array.isArray(rx.items)
+                ? rx.items.reduce((sum, it) => sum + Number(it.line_total ?? 0), 0)
+                : 0)
+          ),
+          created_at: rx.created_at ?? null,
+          items: Array.isArray(rx.items)
+            ? rx.items.map((it) => ({
+                prescription_item_id: Number(it.prescription_item_id),
+                product_id: Number(it.product_id),
+                product_code: it.product_code ?? null,
+                product_name: it.product_name,
+                unit: it.unit ?? null,
+                stock_quantity:
+                  it.stock_quantity !== null && it.stock_quantity !== undefined
+                    ? Number(it.stock_quantity)
+                    : null,
+                quantity: Number(it.quantity ?? 1),
+                dosage: it.dosage,
+                duration_days: it.duration_days !== null && it.duration_days !== undefined ? Number(it.duration_days) : null,
+                unit_price_snapshot: Number(it.unit_price_snapshot ?? 0),
+                instructions: it.instructions ?? null,
+                line_total: Number(it.line_total ?? 0),
+              }))
+            : [],
         }))
       : undefined,
   });

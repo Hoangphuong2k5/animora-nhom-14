@@ -34,6 +34,10 @@ describe('[VCH-01..04] Unit Tests - Quản lý & Áp dụng Voucher Shop (BS - K
   beforeEach(() => {
     mockVoucherRepo = {
       resolveCustomerByUserId: jest.fn(),
+      resolveCustomerByPhone: jest.fn(),
+      findUserVouchers: jest.fn(),
+      findUsedVoucherIdsByCustomer: jest.fn(),
+      findCustomerOwnedVoucher: jest.fn(),
       findAll: jest.fn(),
       findById: jest.fn(),
       findByCode: jest.fn(),
@@ -211,6 +215,64 @@ describe('[VCH-01..04] Unit Tests - Quản lý & Áp dụng Voucher Shop (BS - K
         voucherService.toggleVoucherStatus(managerUser, 1, { isActive: true })
       ).rejects.toMatchObject({ errorCode: 'VOUCHER_EXHAUSTED' });
     });
+
+    test('Cho phép tạo voucher phạm vi service và all', async () => {
+      mockVoucherRepo.findByCode.mockResolvedValue(null);
+      mockVoucherRepo.createVoucher.mockImplementation(async (data) => ({
+        VoucherID: 101,
+        ...data,
+        CreatedAt: new Date(),
+      }));
+
+      const serviceRes = await voucherService.createVoucher(managerUser, {
+        code: 'SVC15',
+        name: 'Giảm 15% Dịch vụ',
+        discountType: 'Percentage',
+        discountValue: 15,
+        applicableScope: 'service',
+        startAt: '2026-11-01T00:00:00Z',
+        endAt: '2026-12-31T23:59:59Z',
+      });
+      expect(serviceRes.applicableScope).toBe('service');
+
+      const allRes = await voucherService.createVoucher(managerUser, {
+        code: 'ALL10',
+        name: 'Toàn hệ thống 10%',
+        discountType: 'Percentage',
+        discountValue: 10,
+        applicableScope: 'all',
+        startAt: '2026-11-01T00:00:00Z',
+        endAt: '2026-12-31T23:59:59Z',
+      });
+      expect(allRes.applicableScope).toBe('all');
+    });
+
+    test('updateVoucher() khóa trường cốt lõi (409) khi UsedCount > 0 nhưng vẫn cho gia hạn endAt & tăng usageLimit', async () => {
+      mockVoucherRepo.findById.mockResolvedValue(activeVoucher);
+      mockVoucherRepo.updateVoucher.mockImplementation(async (id, patch) => ({
+        ...activeVoucher,
+        ...patch,
+      }));
+
+      await expect(
+        voucherService.updateVoucher(managerUser, 1, {
+          discountValue: 25,
+        })
+      ).rejects.toMatchObject({
+        errorCode: 'VOUCHER_IMMUTABLE_FIELDS_LOCKED',
+        statusCode: 409,
+      });
+
+      const extended = await voucherService.updateVoucher(managerUser, 1, {
+        endAt: '2027-01-31T23:59:59Z',
+        usageLimit: 200,
+      });
+      expect(extended.usageLimit).toBe(200);
+      expect(mockNotificationRepo.createAuditLog).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'VOUCHER_UPDATE' }),
+        expect.anything()
+      );
+    });
   });
 
   describe('Sử dụng Voucher Shop (KH) & Chặn Bác sĩ (BS)', () => {
@@ -233,6 +295,7 @@ describe('[VCH-01..04] Unit Tests - Quản lý & Áp dụng Voucher Shop (BS - K
 
     test('Chặn phạm vi ngoài Shop (ví dụ service/booking)', async () => {
       mockVoucherRepo.resolveCustomerByUserId.mockResolvedValue({ CustomerID: 10 });
+      mockVoucherRepo.findByCode.mockResolvedValue(activeVoucher);
       await expect(
         voucherService.validateVoucherForCustomer(customerUser, {
           code: 'ANIMORA10',
@@ -323,6 +386,53 @@ describe('[VCH-01..04] Unit Tests - Quản lý & Áp dụng Voucher Shop (BS - K
       expect(reverted.reverted).toBe(true);
       expect(reverted.usage.usageStatus).toBe('Reverted');
       expect(mockVoucherRepo.decrementUsedCount).toHaveBeenCalledWith(1, expect.anything());
+    });
+
+    test('listAvailableVouchers() trả voucher khả dụng cho KH/LT, lọc bỏ voucher đã dùng & PA2 của khách khác', async () => {
+      const receptionistUser = { id: 6, role: 'receptionist', dbRole: DB_ROLES.RECEPTIONIST };
+      mockVoucherRepo.resolveCustomerByUserId.mockResolvedValue({ customer_id: 10 });
+      mockVoucherRepo.findAll.mockResolvedValue([
+        activeVoucher,
+        {
+          ...activeVoucher,
+          VoucherID: 2,
+          VoucherCode: 'USED_BY_ME',
+        },
+        {
+          ...activeVoucher,
+          VoucherID: 3,
+          VoucherCode: 'PA2_OTHER',
+          is_emergency_comp: true,
+        },
+        {
+          ...activeVoucher,
+          VoucherID: 4,
+          VoucherCode: 'PA2_MINE',
+          is_emergency_comp: true,
+        },
+      ]);
+      mockVoucherRepo.findUserVouchers.mockResolvedValue([
+        { voucher_id: 4, voucher_status: 'UNUSED' },
+      ]);
+      mockVoucherRepo.findUsedVoucherIdsByCustomer.mockResolvedValue(new Set([2]));
+
+      const customerAvailable = await voucherService.listAvailableVouchers(customerUser, {
+        scope: 'shop',
+      });
+      expect(customerAvailable.map((v) => v.code)).toEqual(['PA2_MINE', 'ANIMORA10']);
+
+      // Lễ tân POS validate voucher cho khách theo SĐT
+      mockVoucherRepo.resolveCustomerByPhone.mockResolvedValue({ customer_id: 10 });
+      mockVoucherRepo.findByCode.mockResolvedValue(activeVoucher);
+      mockVoucherRepo.findActiveUsageByCustomer.mockResolvedValue(null);
+      const posValidation = await voucherService.validateVoucherForCustomer(receptionistUser, {
+        code: 'ANIMORA10',
+        subtotal: 400000,
+        scope: 'shop',
+        customerPhone: '0901234567',
+      });
+      expect(posValidation.valid).toBe(true);
+      expect(posValidation.discountAmount).toBe(40000);
     });
   });
 });

@@ -17,7 +17,7 @@ router.get('/', validate(getCustomersSchema, 'query'), customerController.getCus
 // [MGR-CUS-02] Chi tiết khách hàng (hồ sơ 360: thú cưng, lịch sử khám/dịch vụ, đơn hàng)
 router.get('/:id', customerController.getCustomerDetail);
 
-// [MGR-CUS-03] Khóa / Mở khóa tài khoản khách hàng
-router.patch('/:id/status', validate(updateCustomerStatusSchema), customerController.updateCustomerStatus);
+// [MGR-CUS-03] Khóa / Mở khóa tài khoản Web khách hàng — Độc quyền Admin (AD) theo EC-CUS-02
+router.patch('/:id/status', authorizeRoles(ROLES.ADMIN), validate(updateCustomerStatusSchema), customerController.updateCustomerStatus);
 
 export default router;

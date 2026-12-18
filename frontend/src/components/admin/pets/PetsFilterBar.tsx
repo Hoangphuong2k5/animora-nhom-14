@@ -10,7 +10,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import type { PetSpecies } from "@/types/animora.type";
-import type { PetDirectoryFilterState } from "@/utils/petDirectoryPolicy";
+import type { PetDirectoryFilterState } from "@/policies/petDirectoryPolicy";
 
 const SPECIES_LABELS: Record<"all" | PetSpecies, string> = {
   all: "Mọi loài (4 loài chuẩn)",
@@ -110,7 +110,10 @@ export function PetsFilterBar({
               if (val) onChangeSpecies(val as "all" | PetSpecies);
             }}
           >
-            <SelectTrigger className="w-44 h-10! rounded-xl bg-zinc-50 dark:bg-muted border-zinc-200 dark:border-border text-xs font-semibold px-3">
+            <SelectTrigger
+              aria-label="Lọc theo loài thú cưng"
+              className="w-44 h-10! rounded-xl bg-zinc-50 dark:bg-muted border-zinc-200 dark:border-border text-xs font-semibold px-3"
+            >
               <SelectValue>{SPECIES_LABELS[filterSpecies]}</SelectValue>
             </SelectTrigger>
             <SelectContent align="start" className="w-auto min-w-[180px] rounded-2xl">
@@ -134,7 +137,10 @@ export function PetsFilterBar({
               }
             }}
           >
-            <SelectTrigger className="w-48 h-10! rounded-xl bg-zinc-50 dark:bg-muted border-zinc-200 dark:border-border text-xs font-semibold px-3">
+            <SelectTrigger
+              aria-label="Lọc theo nguồn và khóa y tế"
+              className="w-48 h-10! rounded-xl bg-zinc-50 dark:bg-muted border-zinc-200 dark:border-border text-xs font-semibold px-3"
+            >
               <SelectValue>
                 {MEDICAL_SOURCE_LABELS[filterMedicalSource]}
               </SelectValue>
@@ -162,7 +168,10 @@ export function PetsFilterBar({
               }
             }}
           >
-            <SelectTrigger className="w-52 h-10! rounded-xl bg-zinc-50 dark:bg-muted border-zinc-200 dark:border-border text-xs font-semibold px-3">
+            <SelectTrigger
+              aria-label="Lọc theo trạng thái và nhắc lịch"
+              className="w-52 h-10! rounded-xl bg-zinc-50 dark:bg-muted border-zinc-200 dark:border-border text-xs font-semibold px-3"
+            >
               <SelectValue>
                 {STATUS_ALERT_LABELS[filterStatusAlert]}
               </SelectValue>

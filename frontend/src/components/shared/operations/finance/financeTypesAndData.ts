@@ -11,6 +11,6 @@ export type {
   FinanceWorkspaceMode,
   TopProductSalesRow,
   UnifiedFinanceTransaction,
-} from "@/utils/financePolicy";
+} from "@/policies/financePolicy";
 
-export { FINANCE_PERIOD_LABELS } from "@/utils/financePolicy";
+export { FINANCE_PERIOD_LABELS } from "@/policies/financePolicy";

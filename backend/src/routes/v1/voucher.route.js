@@ -8,7 +8,9 @@ import {
   voucherIdParamSchema,
   orderIdParamSchema,
   voucherQuerySchema,
+  availableVoucherQuerySchema,
   createVoucherSchema,
+  updateVoucherSchema,
   updateVoucherStatusSchema,
   validateVoucherSchema,
   applyVoucherSchema,
@@ -19,6 +21,14 @@ const router = express.Router();
 
 router.use(verifyToken);
 
+// [VOUCHER.AVAILABLE] Khách hàng & Lễ tân quầy POS tra cứu danh sách voucher khả dụng
+router.get(
+  '/available',
+  authorizeRoles(ROLES.CUSTOMER, ROLES.RECEPTIONIST),
+  validate(availableVoucherQuerySchema, 'query'),
+  voucherController.listAvailableVouchers
+);
+
 // [VOUCHER.VIEW] Quản lý & Admin (Admin chỉ xem)
 router.get(
   '/',
@@ -27,12 +37,31 @@ router.get(
   voucherController.listVouchers
 );
 
+router.get(
+  '/usage-history',
+  authorizeRoles(ROLES.MANAGER, ROLES.ADMIN),
+  voucherController.listUsageHistory
+);
+
+router.get(
+  '/audit-logs',
+  authorizeRoles(ROLES.MANAGER, ROLES.ADMIN),
+  voucherController.listAuditLogs
+);
+
 // [VOUCHER.MANAGE] Chỉ Quản lý nghiệp vụ
 router.post(
   '/',
   authorizeRoles(ROLES.MANAGER),
   validate(createVoucherSchema),
   voucherController.createVoucher
+);
+
+router.put(
+  '/:id',
+  authorizeRoles(ROLES.MANAGER),
+  validate({ params: voucherIdParamSchema, body: updateVoucherSchema }),
+  voucherController.updateVoucher
 );
 
 router.patch(
@@ -49,10 +78,10 @@ router.delete(
   voucherController.deleteVoucher
 );
 
-// [VOUCHER.USE] Chỉ Khách hàng (chặn Bác sĩ, Quản lý, Admin, NVCS, Supplier, Trạm cứu hộ)
+// [VOUCHER.USE] Khách hàng & Lễ tân POS kiểm tra voucher (chặn Bác sĩ, NVCS, Quản lý, Admin, Supplier)
 router.post(
   '/validate',
-  authorizeRoles(ROLES.CUSTOMER),
+  authorizeRoles(ROLES.CUSTOMER, ROLES.RECEPTIONIST),
   validate(validateVoucherSchema),
   voucherController.validateVoucher
 );

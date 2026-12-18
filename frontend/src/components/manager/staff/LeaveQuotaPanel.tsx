@@ -16,25 +16,27 @@ import {
 import { toast } from "sonner";
 import { formatDateDdMmYyyy, getTodayLocalIso } from "@/utils/dateFormat";
 import {
-  EXPERT_IDS,
   EXPERT_SYNC_EVENT,
   downloadMonthlyAttendanceCsv,
-  readExpertStore,
-} from "@/utils/clinicalSync";
+} from "@/sync/clinicalSync";
 import {
-  DEFAULT_RECEPTIONIST_PROFILE,
   RECEPTIONIST_SYNC_EVENT,
   evaluateReceptionistMonthlyLeaveQuota,
   getReceptionistMonthlyAbsenceDetails,
-  readReceptionistLeaveRequests,
   type ReceptionistLeaveRequest,
 } from "@/data/receptionistOpsData";
+import {
+  fetchManagerLeavesApi,
+  fetchManagerStaffApi,
+  type SubordinateStaffRow,
+} from "@/services/animora/managerApi";
 import {
   evaluateMonthlyLeaveQuota,
   getExpertMonthlyAbsenceDetails,
   getLeaveTypeLabel,
+  mapBackendReasonGroupToLeaveType,
   type StaffMonthlyAbsenceDetail,
-} from "@/utils/expertPolicy";
+} from "@/policies/expertPolicy";
 import type { ExpertStoreState } from "@/types/expert.type";
 import {
   Popover,
@@ -81,44 +83,123 @@ export function LeaveQuotaPanel({ readOnly = false }: LeaveQuotaPanelProps) {
   const [roleFilter, setRoleFilter] = useState<QuotaRoleFilter>("all");
   const [expandedStaffIds, setExpandedStaffIds] = useState<Record<string, boolean>>({});
 
-  const [stores, setStores] = useState<Record<string, ExpertStoreState>>(() => {
-    if (typeof window === "undefined") return {};
-    const next: Record<string, ExpertStoreState> = {};
-    for (const id of EXPERT_IDS) {
-      next[id] = readExpertStore(id);
-    }
-    return next;
-  });
-  const [recLeaveReqs, setRecLeaveReqs] = useState<ReceptionistLeaveRequest[]>(() =>
-    typeof window !== "undefined" ? readReceptionistLeaveRequests() : []
-  );
+  const [stores, setStores] = useState<Record<string, ExpertStoreState>>({});
+  const [recStaffRows, setRecStaffRows] = useState<SubordinateStaffRow[]>([]);
+  const [recLeaveReqs, setRecLeaveReqs] = useState<ReceptionistLeaveRequest[]>([]);
 
-  const refreshStores = useCallback(() => {
-    const next: Record<string, ExpertStoreState> = {};
-    for (const id of EXPERT_IDS) {
-      next[id] = readExpertStore(id);
+  const refreshStores = useCallback(async () => {
+    try {
+      const [staffRows, leaveRows] = await Promise.all([
+        fetchManagerStaffApi(),
+        fetchManagerLeavesApi(),
+      ]);
+
+      const nextStores: Record<string, ExpertStoreState> = {};
+      for (const s of staffRows) {
+        if (s.staff_role === "LT") continue;
+        const uid = String(s.user_id);
+        nextStores[uid] = {
+          version: 1,
+          profile: {
+            id: uid,
+            fullName: s.full_name,
+            email: s.email,
+            phone: s.phone_number || "",
+            avatar: "",
+            expertType: s.staff_role === "BS" ? "vet" : "groomer",
+            employmentType: "full_time",
+            bio: s.specialization || "",
+            specialties: s.specialization ? [s.specialization] : [],
+            certificates: [],
+            joinedAt: (s.created_at || "2026-01-01").slice(0, 10),
+          },
+          appointments: [],
+          prescriptions: [],
+          medicalRecords: [],
+          healthEntries: [],
+          weightLogs: [],
+          shifts: [],
+          shiftRequests: leaveRows
+            .filter((l) => String(l.staff_user_id) === uid)
+            .map((l) => {
+              const st = String(l.leave_status || "").toUpperCase();
+              return {
+                id: String(l.leave_request_id),
+                expertId: uid,
+                kind: "leave" as const,
+                leaveType: mapBackendReasonGroupToLeaveType(
+                  l.leave_category,
+                  l.leave_reason_group
+                ),
+                date: String(l.leave_date || "").slice(0, 10),
+                reason: l.reason_detail || l.leave_reason_group,
+                status:
+                  st === "APPROVED"
+                    ? ("approved" as const)
+                    : st === "REJECTED" || st === "CANCELLED"
+                      ? ("rejected" as const)
+                      : ("pending" as const),
+                createdAt: l.created_at || new Date().toISOString(),
+                exceedsMonthlyLeaveLimit: Boolean(l.is_over_quota_unpaid),
+              };
+            }),
+          reviews: [],
+          notifications: [],
+        };
+      }
+      setStores(nextStores);
+      setRecStaffRows(staffRows.filter((s) => s.staff_role === "LT"));
+      setRecLeaveReqs(
+        leaveRows
+          .filter((l) => l.staff_role === "LT")
+          .map((l) => {
+            const st = String(l.leave_status || "").toUpperCase();
+            return {
+              id: String(l.leave_request_id),
+              staffId: String(l.staff_user_id),
+              staffName: l.staff_name,
+              staffEmail: l.staff_email || "",
+              date: String(l.leave_date || "").slice(0, 10),
+              leaveType: mapBackendReasonGroupToLeaveType(
+                l.leave_category,
+                l.leave_reason_group
+              ),
+              reason: l.reason_detail || l.leave_reason_group,
+              status:
+                st === "APPROVED"
+                  ? "approved"
+                  : st === "REJECTED" || st === "CANCELLED"
+                    ? "rejected"
+                    : "pending",
+              createdAt: l.created_at || new Date().toISOString(),
+              exceedsMonthlyLeaveLimit: Boolean(l.is_over_quota_unpaid),
+            };
+          })
+      );
+    } catch {
+      // handled gracefully
     }
-    setStores(next);
-    setRecLeaveReqs(readReceptionistLeaveRequests());
   }, []);
 
   useEffect(() => {
-    queueMicrotask(refreshStores);
-    window.addEventListener(EXPERT_SYNC_EVENT, refreshStores);
-    window.addEventListener(RECEPTIONIST_SYNC_EVENT, refreshStores);
-    window.addEventListener("storage", refreshStores);
+    let cancelled = false;
+    const triggerRefresh = () => {
+      if (!cancelled) void refreshStores();
+    };
+    queueMicrotask(triggerRefresh);
+    window.addEventListener(EXPERT_SYNC_EVENT, triggerRefresh);
+    window.addEventListener(RECEPTIONIST_SYNC_EVENT, triggerRefresh);
     return () => {
-      window.removeEventListener(EXPERT_SYNC_EVENT, refreshStores);
-      window.removeEventListener(RECEPTIONIST_SYNC_EVENT, refreshStores);
-      window.removeEventListener("storage", refreshStores);
+      cancelled = true;
+      window.removeEventListener(EXPERT_SYNC_EVENT, triggerRefresh);
+      window.removeEventListener(RECEPTIONIST_SYNC_EVENT, triggerRefresh);
     };
   }, [refreshStores]);
 
   const targetMonthAnchor = `${selectedMonthYm}-01`;
 
   const specialistQuotas = useMemo(() => {
-    const experts = EXPERT_IDS.map((id) => {
-      const st = stores[id] || readExpertStore(id);
+    const experts = Object.entries(stores).map(([id, st]) => {
       const quota = evaluateMonthlyLeaveQuota(
         st.shiftRequests,
         st.shifts,
@@ -140,15 +221,14 @@ export function LeaveQuotaPanel({ readOnly = false }: LeaveQuotaPanelProps) {
         roleLabel: role === "vet" ? "Bác sĩ thú y" : "NV Chăm sóc",
         quota,
         details,
-        overLimitDays: Math.max(0, quota.usedDays - quota.maxDays),
+        overLimitDays: Math.max(0, quota.quotaUsedDays - quota.maxDays),
       };
     });
 
     const recMap = new Map<string, string>();
-    recMap.set(
-      DEFAULT_RECEPTIONIST_PROFILE.id,
-      DEFAULT_RECEPTIONIST_PROFILE.fullName
-    );
+    for (const s of recStaffRows) {
+      recMap.set(String(s.user_id), s.full_name);
+    }
     for (const r of recLeaveReqs) {
       if (!recMap.has(r.staffId)) {
         recMap.set(r.staffId, r.staffName);
@@ -174,13 +254,13 @@ export function LeaveQuotaPanel({ readOnly = false }: LeaveQuotaPanelProps) {
           roleLabel: "Lễ tân",
           quota,
           details,
-          overLimitDays: Math.max(0, quota.usedDays - quota.maxDays),
+          overLimitDays: Math.max(0, quota.quotaUsedDays - quota.maxDays),
         };
       }
     );
 
     return [...experts, ...receptionists];
-  }, [stores, recLeaveReqs, targetMonthAnchor, selectedMonthYm]);
+  }, [stores, recStaffRows, recLeaveReqs, targetMonthAnchor, selectedMonthYm]);
 
   const filteredQuotas = useMemo(
     () =>
@@ -200,7 +280,7 @@ export function LeaveQuotaPanel({ readOnly = false }: LeaveQuotaPanelProps) {
   const summary = useMemo(() => {
     const totalStaff = specialistQuotas.length;
     const overLimitCount = specialistQuotas.filter(
-      (s) => s.quota.usedDays >= s.quota.maxDays
+      (s) => s.quota.quotaUsedDays >= s.quota.maxDays
     ).length;
     const emergencyDaysTotal = specialistQuotas.reduce(
       (acc, s) => acc + s.quota.emergencyDays,
@@ -317,13 +397,13 @@ export function LeaveQuotaPanel({ readOnly = false }: LeaveQuotaPanelProps) {
                 className="w-80 sm:w-96 p-3.5 rounded-2xl text-xs space-y-2 leading-relaxed"
               >
                 <div className="font-bold text-zinc-900 dark:text-foreground">
-                  Công thức Quỹ nghỉ phép (Reset ngày 01 hàng tháng)
+                  Phân tách Quỹ nghỉ phép (Reset ngày 01 hàng tháng)
                 </div>
                 <p className="text-zinc-600 dark:text-zinc-300">
-                  <strong>Nghỉ luân phiên</strong> + <strong>Nghỉ ốm / K.lương</strong> +{" "}
-                  <strong>Nghỉ đột xuất</strong> = <strong>Tổng đã dùng</strong>. Quỹ chuẩn{" "}
-                  <strong>4 ngày/tháng</strong> (không cộng dồn). Số ngày vượt quá 4 tự gắn cờ{" "}
-                  <strong>Nghỉ không lương</strong> để kế toán đối chiếu ngoài hệ thống.
+                  <strong>Quỹ 4 ngày/tháng</strong> chỉ tính{" "}
+                  <strong>Nghỉ luân phiên</strong> + <strong>Nghỉ đột xuất</strong>.{" "}
+                  <strong>Nghỉ ốm</strong> &amp; <strong>Nghỉ không lương</strong> được theo dõi riêng,{" "}
+                  <strong>không trừ vào quỹ 4 ngày/tháng</strong>.
                 </p>
               </PopoverContent>
             </Popover>
@@ -438,7 +518,7 @@ export function LeaveQuotaPanel({ readOnly = false }: LeaveQuotaPanelProps) {
                   Nghỉ đột xuất
                 </TableHead>
                 <TableHead className={`${thClass} px-2 text-center whitespace-normal leading-tight`}>
-                  Tổng đã dùng
+                  Quỹ đã dùng
                 </TableHead>
                 <TableHead className={`${thClass} px-2 text-center whitespace-normal leading-tight`}>
                   Còn lại / Tiến độ
@@ -451,11 +531,11 @@ export function LeaveQuotaPanel({ readOnly = false }: LeaveQuotaPanelProps) {
             <TableBody>
               {paginatedQuotas.map((item) => {
                 const q = item.quota;
-                const sickAndUnpaid = q.sickDays + q.unpaidDays;
-                const percent = Math.min(100, Math.round((q.usedDays / q.maxDays) * 100));
-                const isOver = q.usedDays > q.maxDays;
-                const isAtOrOver = q.usedDays >= q.maxDays;
-                const isNearLimit = q.usedDays === q.maxDays - 1;
+                const sickAndUnpaid = q.uncappedDays;
+                const percent = Math.min(100, Math.round((q.quotaUsedDays / q.maxDays) * 100));
+                const isOver = q.quotaUsedDays > q.maxDays;
+                const isAtOrOver = q.quotaUsedDays >= q.maxDays;
+                const isNearLimit = q.quotaUsedDays === q.maxDays - 1;
                 const isExpanded = Boolean(expandedStaffIds[item.id]);
 
                 return (
@@ -498,7 +578,12 @@ export function LeaveQuotaPanel({ readOnly = false }: LeaveQuotaPanelProps) {
                       </TableCell>
 
                       <TableCell className="py-3 px-2 text-center font-bold text-zinc-700 dark:text-zinc-300 whitespace-nowrap">
-                        {sickAndUnpaid} ngày
+                        <div>{sickAndUnpaid} ngày</div>
+                        {sickAndUnpaid > 0 && (
+                          <div className="text-[9px] font-semibold text-emerald-600 dark:text-emerald-400">
+                            Không trừ quỹ
+                          </div>
+                        )}
                       </TableCell>
 
                       <TableCell className="py-3 px-2 text-center font-bold whitespace-nowrap">
@@ -523,7 +608,7 @@ export function LeaveQuotaPanel({ readOnly = false }: LeaveQuotaPanelProps) {
                               : "text-zinc-900 dark:text-foreground"
                           }`}
                         >
-                          {q.usedDays} / {q.maxDays} ngày
+                          {q.quotaUsedDays} / {q.maxDays} ngày
                         </div>
                         {q.pendingDays > 0 && (
                           <div className="text-[10px] font-semibold text-amber-600 dark:text-amber-400">

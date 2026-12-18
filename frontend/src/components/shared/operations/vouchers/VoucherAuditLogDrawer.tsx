@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/select";
 import { TablePagination, usePagination } from "@/components/ui/table-pagination";
 import { formatDateTimeDdMmYyyy } from "@/utils/dateFormat";
+import { formatAuditDiffPair } from "@/utils/auditLogFormatter";
 import type {
   VoucherAuditAction,
   VoucherAuditLogEntry,
@@ -97,7 +98,7 @@ export function VoucherAuditLogDrawer({
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent
         side="right"
-        className="w-full sm:max-w-xl overflow-y-auto p-6 space-y-4"
+        className="w-full data-[side=right]:w-full data-[side=right]:sm:max-w-3xl overflow-y-auto p-6 space-y-4"
       >
         <SheetHeader className="pr-6">
           <SheetTitle className="text-base font-bold flex items-center gap-2">
@@ -150,10 +151,16 @@ export function VoucherAuditLogDrawer({
                 label: log.action,
                 badgeClass: "bg-zinc-100 text-zinc-600",
               };
+              const hasDiffValues = Boolean(log.oldValues || log.newValues);
+              const diff = hasDiffValues
+                ? formatAuditDiffPair(log.oldValues, log.newValues, {
+                    entityName: "dbo.vouchers",
+                  })
+                : null;
               return (
                 <div
                   key={log.id}
-                  className="p-3.5 rounded-2xl border border-zinc-200/80 dark:border-border bg-zinc-50/70 dark:bg-muted/35 space-y-1.5 text-xs"
+                  className="p-3.5 rounded-2xl border border-zinc-200/80 dark:border-border bg-zinc-50/70 dark:bg-muted/35 space-y-2 text-xs"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5 flex-wrap">
@@ -170,9 +177,29 @@ export function VoucherAuditLogDrawer({
                       {formatDateTimeDdMmYyyy(log.timestamp)}
                     </span>
                   </div>
-                  <p className="text-zinc-700 dark:text-foreground/90 leading-relaxed">
+                  <p className="text-zinc-700 dark:text-foreground/90 leading-relaxed break-words">
                     {log.detail}
                   </p>
+                  {diff && (diff.before !== "—" || diff.after !== "—") && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                      <div className="p-2 rounded-xl bg-white dark:bg-card border border-zinc-200/70 dark:border-border/70 min-w-0">
+                        <span className="text-[9px] uppercase font-bold text-zinc-400 block">
+                          Trước thay đổi
+                        </span>
+                        <span className="text-zinc-600 dark:text-muted-foreground break-words">
+                          {diff.before}
+                        </span>
+                      </div>
+                      <div className="p-2 rounded-xl bg-white dark:bg-card border border-emerald-500/25 min-w-0">
+                        <span className="text-[9px] uppercase font-bold text-emerald-600 dark:text-emerald-400 block">
+                          Sau thay đổi
+                        </span>
+                        <span className="font-semibold text-zinc-800 dark:text-foreground break-words">
+                          {diff.after}
+                        </span>
+                      </div>
+                    </div>
+                  )}
                   <div className="text-[11px] text-zinc-500">
                     Người thao tác: <strong>{log.actorLabel}</strong>
                   </div>

@@ -1,35 +1,20 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Activity,
+  AlertCircle,
   AlertTriangle,
   CalendarCheck,
   CheckCircle2,
   ClipboardList,
-  RotateCcw,
+  Loader2,
+  RefreshCw,
   Scale,
 } from "lucide-react";
 import { toast } from "sonner";
-import { safeGetStorage, safeSetStorage } from "@/utils/cartLogic";
-import { formatDateDdMmYyyy } from "@/utils/dateFormat";
-import {
-  ADMIN_BOOKINGS_SYNC_EVENT,
-  removeBookingFromExpertStore,
-  syncCustomerBookingToExpertStore,
-} from "@/utils/clinicalSync";
-import {
-  autoExpireAndMarkNoShowBookings,
-  computePa1PriceBreakdown,
-  generateEmergencyVoucherCode,
-  normalizePa1BookingPricing,
-  pushCrossPortalBookingNotification,
-} from "@/utils/bookingPolicy";
-import { appendManagerBookingAuditLog } from "@/utils/servicePricingSync";
-import {
-  issueEmergencyCompensationVoucher,
-  revertVoucherUsageInStorage,
-} from "@/utils/voucherSync";
+import { formatBookingInternalNote } from "@/utils/auditLogFormatter";
+import type { BookingStatus } from "@/types";
 import {
   getDayIndexFromIso,
   getIsoDateLocal,
@@ -39,9 +24,14 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ServiceConfigTab } from "@/components/manager/bookings/ServiceConfigTab";
 import { PolicyReferenceModal } from "@/components/shared/portal/PolicyReferenceModal";
 import {
-  ASSIGNABLE_STAFF_OPTIONS,
-  BOOKINGS_SEED_VERSION,
-  buildDefaultBookings,
+  fetchManagerBookingsApi,
+  fetchManagerStaffApi,
+  resolveManagerEmergencyReassignmentApi,
+  type ManagerBookingRow,
+  type SubordinateStaffRow,
+} from "@/services/animora/managerApi";
+import { cancelBookingApi } from "@/services/animora/bookingApi";
+import {
   type ExtendedBooking,
   getCanonicalPaymentStatus,
   getDisplayBookingStatus,
@@ -64,13 +54,162 @@ export interface BookingsWorkspaceProps {
   mode?: "manager" | "readonly";
 }
 
-/** Shared Bookings & Services Operations Workspace (Manager interactive + Admin read-only). */
+function mapSqlBookingStatus(status: string): BookingStatus {
+  switch (String(status || "").toUpperCase()) {
+    case "PENDING_PAYMENT":
+    case "HOLDING":
+      return "Giữ chỗ";
+    case "EXPIRED":
+    case "HOLD_EXPIRED":
+      return "Hết hạn giữ chỗ";
+    case "CONFIRMED":
+      return "Đã xác nhận";
+    case "CHECKED_IN":
+      return "Đã đến";
+    case "IN_PROGRESS":
+      return "Đang làm";
+    case "COMPLETED":
+      return "Hoàn thành";
+    case "CANCELLED":
+      return "Đã hủy";
+    case "NO_SHOW":
+      return "Không đến";
+    case "NEEDS_REASSIGNMENT":
+      return "Cần điều phối";
+    default:
+      return "Mới";
+  }
+}
+
+function mapManagerBookingToExtended(row: ManagerBookingRow): ExtendedBooking {
+  const start = String(row.start_time || "09:00").slice(0, 5);
+  const end = String(row.end_time || "10:00").slice(0, 5);
+  const payUpper = String(row.payment_status || "").toUpperCase();
+  const isPaid = payUpper === "PAID" || payUpper === "PREPAID_PAID";
+  const isRefunded = payUpper === "REFUNDED";
+  const isPartialFee = payUpper === "PARTIAL_FEE";
+  const paymentStatusNorm: "paid" | "unpaid" | "partial_fee" | "refunded" =
+    isRefunded
+      ? "refunded"
+      : isPartialFee
+        ? "partial_fee"
+        : isPaid
+          ? "paid"
+          : "unpaid";
+  const amount = Number(row.final_total_amount ?? row.subtotal_amount ?? 0);
+  const st = mapSqlBookingStatus(row.appointment_status);
+  const resOpt = String(row.emergency_resolution_option || "").toUpperCase();
+  const emergencyResolution: ExtendedBooking["emergencyResolution"] =
+    resOpt === "PA1_REPLACE_STAFF"
+      ? "pa1_reassigned"
+      : resOpt === "PA2_RESCHEDULE_VOUCHER"
+        ? "pa2_rescheduled"
+        : resOpt === "CANCELLED_FULL_REFUND"
+          ? "cancelled_refund"
+          : undefined;
+  return {
+    id: String(row.appointment_id),
+    code: row.appointment_code || `DL-${row.appointment_id}`,
+    fullName: row.customer_name || "Khách hàng",
+    phone: row.customer_phone || "",
+    email: row.customer_email || "",
+    petId: String(row.pet_id),
+    petName: row.pet_name || "Thú cưng",
+    petType: row.species_name || row.species_code || "Chó",
+    declaredWeightKg:
+      row.booked_weight_kg !== null && row.booked_weight_kg !== undefined
+        ? Number(row.booked_weight_kg)
+        : row.pet_weight_kg !== null && row.pet_weight_kg !== undefined
+          ? Number(row.pet_weight_kg)
+          : undefined,
+    actualWeightKg:
+      row.counter_actual_weight_kg !== null &&
+      row.counter_actual_weight_kg !== undefined
+        ? Number(row.counter_actual_weight_kg)
+        : undefined,
+    medicalWeightKg:
+      row.medical_weight_kg !== null && row.medical_weight_kg !== undefined
+        ? Number(row.medical_weight_kg)
+        : undefined,
+    service: row.service_name || "Dịch vụ Animora",
+    date: String(row.scheduled_date || "").slice(0, 10),
+    timeSlot: `${start} - ${end}`,
+    startTime: start,
+    endTime: end,
+    durationMinutes: Number(row.total_duration_minutes ?? 45),
+    status: st,
+    needsEmergencyReassign:
+      st === "Cần điều phối" || Boolean(row.pending_reassignment_id),
+    reassignmentId: row.pending_reassignment_id
+      ? String(row.pending_reassignment_id)
+      : undefined,
+    emergencyDeadlineAt: row.customer_deadline_at || undefined,
+    emergencyResolution,
+    voucherCodeIssued: row.compensation_voucher_code || undefined,
+    isPreferredStaff:
+      Boolean(row.is_preferred_staff) ||
+      Number(row.preferred_surcharge_total ?? 0) > 0,
+    preferredStaffSurcharge:
+      Number(row.preferred_surcharge_total ?? 0) || undefined,
+    subtotalBeforeVoucher:
+      Number(row.subtotal_amount ?? 0) || undefined,
+    surcharge:
+      Number(row.weight_adjustment_delta ?? 0) || undefined,
+    pa1CompensationDiscount15:
+      Number(row.emergency_discount_amount ?? 0) || undefined,
+    voucherDiscountAmount:
+      Number(row.voucher_discount_amount ?? 0) || undefined,
+    bookingChannel: row.booking_channel === "COUNTER" ? "counter" : "online",
+    paymentTiming:
+      String(row.payment_timing || "").toUpperCase() === "POSTPAID"
+        ? "postpaid"
+        : "prepaid",
+    paymentMethod: row.booking_channel === "COUNTER" ? "counter" : "online",
+    paymentStatus: paymentStatusNorm,
+    paymentState: paymentStatusNorm,
+    estimatedPrice: amount,
+    price: amount,
+    cancellationFee: Number(row.cancellation_fee ?? 0) || undefined,
+    refundAmount: Number(row.refunded_amount ?? 0) || undefined,
+    holdExpiresAt: row.hold_expires_at || undefined,
+    checkedInAt: row.checked_in_at || undefined,
+    startedAt: row.started_at || undefined,
+    completedAt: row.completed_at || undefined,
+    cancelledAt: row.cancelled_at || undefined,
+    cancelSource: row.cancel_source || undefined,
+    cancelReason: row.cancel_reason || undefined,
+    noShowMarkedAt: row.no_show_marked_at || undefined,
+    noShowRevertedAt: row.no_show_reverted_at || undefined,
+    noShowRevertReason: row.no_show_revert_reason || undefined,
+    delayed30mCount: Number(row.delayed_30m_count ?? 0) || undefined,
+    delayed30mAt: row.delayed_30m_at || undefined,
+    counterWeighedAt: row.counter_weighed_at || undefined,
+    weightAdjustmentDelta: Number(row.weight_adjustment_delta ?? 0) || undefined,
+    careStepStage:
+      row.care_step_stage !== null && row.care_step_stage !== undefined
+        ? Number(row.care_step_stage)
+        : undefined,
+    updatedAt: row.updated_at || undefined,
+    doctorId: row.staff_user_id ? String(row.staff_user_id) : undefined,
+    doctorName: row.staff_name || undefined,
+    staffName: row.staff_name || undefined,
+    staffRole: row.staff_role || undefined,
+    note: row.customer_note || undefined,
+    internalNote: formatBookingInternalNote(row.internal_note),
+    createdAt: row.created_at || new Date().toISOString(),
+  };
+}
+
+/** Shared Bookings & Services Operations Workspace (Manager interactive + Admin read-only) backed 100% by SQL Server. */
 export function BookingsWorkspace({ mode = "manager" }: BookingsWorkspaceProps) {
   const isReadOnly = mode === "readonly";
   const [activeTopTab, setActiveTopTab] = useState<
     "bookings" | "services" | "audit"
   >("bookings");
   const [bookings, setBookings] = useState<ExtendedBooking[]>([]);
+  const [staffRows, setStaffRows] = useState<SubordinateStaffRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState<Date | null>(null);
 
   // Tầng 1 & Tầng 2 Bộ lọc
@@ -86,7 +225,7 @@ export function BookingsWorkspace({ mode = "manager" }: BookingsWorkspaceProps) 
   const [sortKey, setSortKey] = useState<BookingSortKey | null>(null);
   const [sortOrder, setSortOrder] = useState<"asc" | "desc">("asc");
   const [currentPage, setCurrentPage] = useState<number>(1);
-  const PAGE_SIZE = 6;
+  const PAGE_SIZE = 5;
 
   const [selectedBooking, setSelectedBooking] = useState<ExtendedBooking | null>(null);
   const [isPolicyModalOpen, setIsPolicyModalOpen] = useState(false);
@@ -100,13 +239,40 @@ export function BookingsWorkspace({ mode = "manager" }: BookingsWorkspaceProps) 
     }
   };
 
-  // Hydrate an toàn sau mount + hỗ trợ deep-link ?code=... và ?status=...
+  const loadBookingsFromServer = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [bookingRows, staffList] = await Promise.all([
+        fetchManagerBookingsApi(),
+        fetchManagerStaffApi().catch(() => [] as SubordinateStaffRow[]),
+      ]);
+      const sorted = sortBookingsByNearestTime(
+        bookingRows.map(mapManagerBookingToExtended)
+      );
+      setBookings(sorted);
+      setStaffRows(staffList);
+      setNow(new Date());
+      setSelectedBooking((prev) =>
+        prev ? sorted.find((b) => b.id === prev.id) || null : null
+      );
+      return sorted;
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Không thể tải danh sách lịch hẹn từ máy chủ."
+      );
+      return [];
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     queueMicrotask(() => {
       if (cancelled) return;
-      const nowDt = new Date();
-      setNow(nowDt);
       const params = new URLSearchParams(window.location.search);
       if (params.get("status") === "pending") {
         setFilterStatus("upcoming");
@@ -115,158 +281,31 @@ export function BookingsWorkspace({ mode = "manager" }: BookingsWorkspaceProps) 
       }
       const deepLinkCode = params.get("code")?.trim();
       const deepLinkQuery = params.get("q")?.trim();
-
-      const seedVer = safeGetStorage<string>("animora_bookings_seed_version_v2", "");
-      const saved = safeGetStorage<ExtendedBooking[]>("animora_bookings_v2", []);
-      let resolvedList: ExtendedBooking[];
-      if (
-        Array.isArray(saved) &&
-        saved.length > 0 &&
-        seedVer === BOOKINGS_SEED_VERSION
-      ) {
-        const migrated = saved.map((b) =>
-          normalizePa1BookingPricing({
-            ...b,
-            staffName: b.staffName?.replace(/BS\.\s*Phan Thị Đình Thùy/g, "BS. Lê Huy Hoàng"),
-            doctorName: b.doctorName?.replace(/BS\.\s*Phan Thị Đình Thùy/g, "BS. Lê Huy Hoàng"),
-          })
-        );
-        const autoChecked = autoExpireAndMarkNoShowBookings(migrated, nowDt);
-        resolvedList = sortBookingsByNearestTime(autoChecked.updatedBookings);
-        if (autoChecked.changed || JSON.stringify(migrated) !== JSON.stringify(saved)) {
-          safeSetStorage("animora_bookings_v2", resolvedList);
-          for (const b of autoChecked.autoNoShows) {
-            syncCustomerBookingToExpertStore(b, "Hệ thống tự động");
-          }
-        }
-      } else {
-        const seededRaw = buildDefaultBookings(nowDt);
-        const autoChecked = autoExpireAndMarkNoShowBookings(seededRaw, nowDt);
-        resolvedList = sortBookingsByNearestTime(autoChecked.updatedBookings);
-        safeSetStorage("animora_bookings_v2", resolvedList);
-        safeSetStorage("animora_bookings_seed_version_v2", BOOKINGS_SEED_VERSION);
-      }
-      setBookings(resolvedList);
-
       if (deepLinkCode) {
-        const matched = resolvedList.find(
+        setSearchQuery(deepLinkCode);
+      } else if (deepLinkQuery) {
+        setSearchQuery(deepLinkQuery);
+      }
+      void loadBookingsFromServer().then((loaded) => {
+        if (cancelled || !deepLinkCode) return;
+        const matched = loaded.find(
           (b) =>
             (b.code && b.code.toLowerCase() === deepLinkCode.toLowerCase()) ||
             b.id.toLowerCase() === deepLinkCode.toLowerCase()
         );
-        if (matched) {
-          setSelectedBooking(matched);
-          setSearchQuery(deepLinkCode);
-        } else {
-          setSearchQuery(deepLinkCode);
-        }
-      } else if (deepLinkQuery) {
-        setSearchQuery(deepLinkQuery);
-      }
+        if (matched) setSelectedBooking(matched);
+      });
     });
-
-    const handleExternalSync = () => {
-      const latest = safeGetStorage<ExtendedBooking[]>("animora_bookings_v2", []);
-      if (!Array.isArray(latest) || latest.length === 0) return;
-      const sorted = sortBookingsByNearestTime(latest);
-      setBookings(sorted);
-      setSelectedBooking((prev) =>
-        prev ? sorted.find((b) => b.id === prev.id) || prev : null
-      );
-    };
-
-    const handleStorageEvent = (e: StorageEvent) => {
-      if (e.key === "animora_bookings_v2") handleExternalSync();
-    };
-
-    window.addEventListener(ADMIN_BOOKINGS_SYNC_EVENT, handleExternalSync);
-    window.addEventListener("storage", handleStorageEvent);
     return () => {
       cancelled = true;
-      window.removeEventListener(ADMIN_BOOKINGS_SYNC_EVENT, handleExternalSync);
-      window.removeEventListener("storage", handleStorageEvent);
     };
-  }, []);
+  }, [loadBookingsFromServer]);
 
-  const hasActiveHold = useMemo(
-    () => bookings.some((b) => b.status === "Giữ chỗ"),
-    [bookings]
-  );
-
-  // Đồng hồ live: tự hết hạn Giữ chỗ (10p) & tự chuyển Không đến (quá 15p chưa Check-in) chuẩn v1.5
-  useEffect(() => {
-    const tickMs = hasActiveHold ? 1000 : 15_000;
-    const timer = window.setInterval(() => {
-      const current = new Date();
-      setNow(current);
-
-      setBookings((prev) => {
-        const result = autoExpireAndMarkNoShowBookings(prev, current);
-        if (!result.changed) return prev;
-
-        for (const b of result.expiredHolds) {
-          appendManagerBookingAuditLog({
-            category: "counter_ops",
-            actionLabel: "Hết hạn giữ chỗ Online 10 phút",
-            actorName: "Hệ thống tự động",
-            targetCode: b.code || b.id,
-            beforeState: "Giữ chỗ (chờ thanh toán Online)",
-            afterState: "Hết hạn giữ chỗ · Đã nhả slot (0 violation)",
-            reason: "Quá 10 phút khách chưa hoàn tất thanh toán trả trước",
-          });
-        }
-
-        for (const b of result.autoNoShows) {
-          const isPrepaid = b.paymentState === "partial_fee";
-          appendManagerBookingAuditLog({
-            category: "counter_ops",
-            actionLabel: "Tự động chuyển Không đến (> 15 phút ân hạn)",
-            actorName: "Hệ thống tự động",
-            targetCode: b.code || b.id,
-            beforeState: "Đã xác nhận (chưa Check-in & chưa Dời 30p)",
-            afterState: isPrepaid
-              ? `Không đến · Nhả slot · Giữ 100% tiền trả trước (${(b.cancellationFee || 0).toLocaleString("vi-VN")}₫)`
-              : "Không đến · Nhả slot · 0đ (+1 Violation)",
-            reason: "Quá 15 phút sau giờ hẹn chưa Check-in (LT có thể Hoàn tác Không đến nếu có lý do)",
-          });
-          syncCustomerBookingToExpertStore(b, "Hệ thống tự động");
-        }
-
-        const sorted = sortBookingsByNearestTime(result.updatedBookings);
-        safeSetStorage("animora_bookings_v2", sorted);
-        window.dispatchEvent(new Event(ADMIN_BOOKINGS_SYNC_EVENT));
-        return sorted;
-      });
-    }, tickMs);
-    return () => window.clearInterval(timer);
-  }, [hasActiveHold]);
-
-  const saveBookings = (updated: ExtendedBooking[]) => {
-    if (isReadOnly) return;
-    const sorted = sortBookingsByNearestTime(updated);
-    setBookings(sorted);
-    safeSetStorage("animora_bookings_v2", sorted);
-    if (typeof window !== "undefined") {
-      window.dispatchEvent(new Event(ADMIN_BOOKINGS_SYNC_EVENT));
-    }
-  };
-
-  const handleResetData = () => {
-    if (isReadOnly) return;
-    const seeded = buildDefaultBookings();
-    saveBookings(seeded);
-    safeSetStorage("animora_bookings_seed_version_v2", BOOKINGS_SEED_VERSION);
-    toast.info("Đã khôi phục dữ liệu mẫu mặc định.");
-  };
-
-  // Điều phối Nghỉ đột xuất (PA1 / PA2 / Hủy miễn phí + Mốc 24h + Thông báo đa cổng)
+  // Điều phối Nghỉ đột xuất (PA1 / PA2 / Hủy miễn phí) qua Backend SQL Server
   const handleEmergencyResolve = (payload: EmergencyResolvePayload) => {
     if (isReadOnly) return;
     const targetBooking = bookings.find((b) => b.id === payload.id);
     if (!targetBooking) return;
-
-    const nowIso = new Date().toISOString();
-    const bookingCode = targetBooking.code || targetBooking.id;
 
     if (payload.resolution === "pa2_rescheduled") {
       if (!payload.pa2Date) {
@@ -283,278 +322,60 @@ export function BookingsWorkspace({ mode = "manager" }: BookingsWorkspaceProps) 
       }
     }
 
-    let targetUpdated: ExtendedBooking | undefined;
-
-    if (payload.resolution === "pa1_reassigned") {
-      const replacement = ASSIGNABLE_STAFF_OPTIONS.find(
-        (s) => s.id === payload.replacementStaffId
-      );
-      if (!replacement) {
-        toast.error("Không tìm thấy nhân sự thay thế hợp lệ.");
-        return;
-      }
-
-      const prevTotal =
-        targetBooking.price || targetBooking.estimatedPrice || 350000;
-      const breakdown = computePa1PriceBreakdown({
-        totalPrice: prevTotal,
-        isPreferredStaff: targetBooking.isPreferredStaff,
-        preferredStaffSurcharge: targetBooking.preferredStaffSurcharge,
-      });
-      const prevDoctorId = targetBooking.doctorId;
-      const prevStaffName = targetBooking.staffName || targetBooking.doctorName || "NV cũ";
-      const wasPaidPrepaid =
-        getCanonicalPaymentStatus(targetBooking) === "paid" &&
-        (targetBooking.paymentTiming === "prepaid" ||
-          targetBooking.paymentMethod === "online");
-
-      const updatedItems = targetBooking.items?.map((li) => {
-        const liBase = Math.max(0, Math.round(li.basePrice || 0));
-        const liDiscount = Math.round(liBase * 0.15);
-        return {
-          ...li,
-          doctorId: replacement.id,
-          staffName: replacement.name,
-          isPreferredStaff: false,
-          preferredStaffSurcharge: 0,
-          pa1DiscountAmount: liDiscount,
-          finalPrice: Math.max(0, liBase - liDiscount),
-        };
-      });
-
-      const resolvedFinalPrice =
-        updatedItems && updatedItems.length > 0
-          ? updatedItems.reduce((sum, li) => sum + li.finalPrice, 0)
-          : breakdown.finalPrice;
-      const resolvedBasePrice =
-        updatedItems && updatedItems.length > 0
-          ? updatedItems.reduce((sum, li) => sum + li.basePrice, 0)
-          : breakdown.basePrice;
-      const resolvedDiscount15 = Math.max(0, resolvedBasePrice - resolvedFinalPrice);
-      const resolvedRefundedPreferred =
-        updatedItems && updatedItems.length > 0
-          ? Math.max(0, prevTotal - resolvedBasePrice)
-          : breakdown.refundedPreferredSurcharge;
-      const resolvedPa1RefundAmount = wasPaidPrepaid
-        ? resolvedRefundedPreferred + resolvedDiscount15
-        : 0;
-
-      targetUpdated = {
-        ...targetBooking,
-        status: "Đã xác nhận",
-        doctorId: replacement.id,
-        doctorName: replacement.name,
-        staffName: replacement.name,
-        isPreferredStaff: false,
-        preferredStaffSurcharge: 0,
-        originalEstimatedPrice: targetBooking.originalEstimatedPrice || prevTotal,
-        price: resolvedFinalPrice,
-        estimatedPrice: resolvedFinalPrice,
-        ...(typeof targetBooking.adjustedPrice === "number"
-          ? { adjustedPrice: resolvedFinalPrice }
-          : {}),
-        pa1OriginalBasePrice: resolvedBasePrice,
-        pa1OriginalTotalPrice: prevTotal,
-        pa1RefundedPreferredSurcharge: resolvedRefundedPreferred,
-        pa1CompensationDiscount15: resolvedDiscount15,
-        ...(resolvedPa1RefundAmount > 0
-          ? { refundAmount: resolvedPa1RefundAmount }
-          : { refundAmount: 0 }),
-        needsEmergencyReassign: false,
-        emergencyResolution: "pa1_reassigned",
-        items: updatedItems,
-        serviceChanges: [
-          ...(targetBooking.serviceChanges || []),
-          {
-            action: "changed",
-            fromService: `${targetBooking.service} (${prevStaffName})`,
-            toService: `${targetBooking.service} (${replacement.name})`,
-            priceDiff: resolvedFinalPrice - prevTotal,
-            updatedBy: payload.isAutoDefault24h
-              ? "Quản lý (Mặc định sau 24h)"
-              : "Quản lý phòng khám",
-            updatedAt: nowIso,
-            note: `PA1 Nghỉ đột xuất: đổi sang ${replacement.name}, giữ nguyên giờ${
-              resolvedRefundedPreferred > 0
-                ? `, hủy +10% đích danh (-${resolvedRefundedPreferred.toLocaleString("vi-VN")}₫)`
-                : ""
-            } & giảm thêm 15% (-${resolvedDiscount15.toLocaleString("vi-VN")}₫)${
-              resolvedPa1RefundAmount > 0
-                ? ` · Hoàn lại khách: ${resolvedPa1RefundAmount.toLocaleString("vi-VN")}₫`
-                : ""
-            }.`,
-          },
-        ],
-      };
-
-      // EC-BKG-10: Gỡ lịch khỏi Expert cũ và đồng bộ sang Expert mới
-      if (prevDoctorId && prevDoctorId !== replacement.id) {
-        removeBookingFromExpertStore(
-          prevDoctorId,
-          bookingCode,
-          `Quản lý đã chuyển ca ${bookingCode} sang ${replacement.name} (PA1 nghỉ đột xuất).`
+    void (async () => {
+      const targetResolveId = targetBooking.reassignmentId || payload.id;
+      try {
+        if (payload.resolution === "pa1_reassigned") {
+          const replacementId = Number(payload.replacementStaffId);
+          if (!Number.isFinite(replacementId) || replacementId <= 0) {
+            toast.error("Vui lòng chọn nhân sự thay thế hợp lệ.");
+            return;
+          }
+          await resolveManagerEmergencyReassignmentApi(targetResolveId, {
+            resolutionOption: "PA1_REPLACE_STAFF",
+            replacementStaffId: replacementId,
+            notes: "Điều phối PA1 đổi nhân sự & áp giảm 15% từ cổng Quản lý",
+          });
+          toast.success(
+            "Đã áp dụng PA1, chuyển ca sang chuyên viên mới!"
+          );
+        } else if (payload.resolution === "pa2_rescheduled") {
+          const nextStart = (payload.pa2Slot || targetBooking.timeSlot || "09:00")
+            .split(" - ")[0]
+            .trim()
+            .slice(0, 5);
+          await resolveManagerEmergencyReassignmentApi(targetResolveId, {
+            resolutionOption: "PA2_RESCHEDULE_VOUCHER",
+            rescheduleDate: payload.pa2Date!,
+            rescheduleStartTime: nextStart,
+            notes: "Điều phối PA2 dời lịch & cấp voucher 15% từ cổng Quản lý",
+          });
+          toast.success("Đã dời lịch PA2 & cấp mã Voucher 15%!");
+        } else {
+          try {
+            await resolveManagerEmergencyReassignmentApi(targetResolveId, {
+              resolutionOption: "CANCELLED_FULL_REFUND",
+              notes: "Hủy miễn phí do nhân sự nghỉ đột xuất",
+            });
+          } catch {
+            await cancelBookingApi(
+              Number(payload.id),
+              "Hủy miễn phí do nhân sự nghỉ đột xuất"
+            );
+          }
+          toast.success(
+            "Đã hủy lịch miễn phí (hoàn 100%, 0 violation)!"
+          );
+        }
+        await loadBookingsFromServer();
+      } catch (err) {
+        toast.error(
+          err instanceof Error
+            ? err.message
+            : "Không thể thực hiện điều phối lịch hẹn trên máy chủ."
         );
       }
-      syncCustomerBookingToExpertStore(targetUpdated, "Quản lý (Điều phối PA1)");
-
-      const summaryAfter = `PA1: ${prevStaffName} → ${replacement.name} · Giá mới ${breakdown.finalPrice.toLocaleString("vi-VN")}₫`;
-      appendManagerBookingAuditLog({
-        category: "emergency_coordination",
-        actionLabel: payload.isAutoDefault24h
-          ? "Áp mặc định 24h (PA1 đổi nhân sự)"
-          : "Điều phối Nghỉ đột xuất PA1",
-        actorName: "Quản lý phòng khám",
-        targetCode: bookingCode,
-        beforeState: `Cần điều phối · ${prevStaffName} · ${(targetBooking.price || 0).toLocaleString("vi-VN")}₫`,
-        afterState: summaryAfter,
-        reason: targetBooking.emergencyNote,
-      });
-
-      pushCrossPortalBookingNotification({
-        bookingCode,
-        customerName: targetBooking.fullName,
-        customerPhone: targetBooking.phone,
-        title: `Lịch ${bookingCode} đã được điều phối sang ${replacement.name}`,
-        body: `Giữ nguyên giờ ${formatDateDdMmYyyy(targetBooking.date)} (${targetBooking.timeSlot || ""}), đã áp giảm 15% bồi thường${
-          breakdown.refundedPreferredSurcharge > 0 ? " & hoàn phụ phí +10% đích danh" : ""
-        }.`,
-      });
-    } else if (payload.resolution === "pa2_rescheduled") {
-      const nextDate = payload.pa2Date!;
-      const nextSlot = payload.pa2Slot || targetBooking.timeSlot || "09:00 - 11:00";
-      const nextStart = nextSlot.split(" - ")[0].trim();
-      const nextEnd = nextSlot.split(" - ")[1]?.trim() || targetBooking.endTime;
-      const voucherCode = generateEmergencyVoucherCode(bookingCode);
-      // BR-VCH-03: Tự động phát hành Voucher đền bù 15% thật vào kho chung, khóa đích danh SĐT khách
-      issueEmergencyCompensationVoucher({
-        voucherCode,
-        customerName: targetBooking.fullName,
-        customerPhone: targetBooking.phone,
-        sourceBookingCode: bookingCode,
-        actorLabel: "Quản lý phòng khám",
-      });
-
-      targetUpdated = {
-        ...targetBooking,
-        status: "Đã xác nhận",
-        date: nextDate,
-        timeSlot: nextSlot,
-        startTime: nextStart,
-        endTime: nextEnd,
-        needsEmergencyReassign: false,
-        emergencyResolution: "pa2_rescheduled",
-        voucherCodeIssued: voucherCode,
-        rescheduledFrom: [
-          ...(targetBooking.rescheduledFrom || []),
-          {
-            fromDate: targetBooking.date,
-            fromTimeSlot: targetBooking.timeSlot,
-            toDate: nextDate,
-            toTimeSlot: nextSlot,
-            changedAt: nowIso,
-          },
-        ],
-        serviceChanges: [
-          ...(targetBooking.serviceChanges || []),
-          {
-            action: "changed",
-            fromService: `${formatDateDdMmYyyy(targetBooking.date)} (${targetBooking.timeSlot || ""})`,
-            toService: `${formatDateDdMmYyyy(nextDate)} (${nextSlot}) + Voucher 15% (${voucherCode})`,
-            priceDiff: 0,
-            updatedBy: "Quản lý phòng khám",
-            updatedAt: nowIso,
-            note: `PA2 Nghỉ đột xuất: dời lịch sang ngày nhân sự quay lại & tặng Voucher 15% (${voucherCode}).`,
-          },
-        ],
-      };
-
-      syncCustomerBookingToExpertStore(targetUpdated, "Quản lý (Điều phối PA2)");
-
-      appendManagerBookingAuditLog({
-        category: "emergency_coordination",
-        actionLabel: "Điều phối Nghỉ đột xuất PA2 (Dời lịch + Voucher 15%)",
-        actorName: "Quản lý phòng khám",
-        targetCode: bookingCode,
-        beforeState: `${formatDateDdMmYyyy(targetBooking.date)} (${targetBooking.timeSlot || ""})`,
-        afterState: `${formatDateDdMmYyyy(nextDate)} (${nextSlot}) · Tặng ${voucherCode}`,
-        reason: targetBooking.emergencyNote,
-      });
-
-      pushCrossPortalBookingNotification({
-        bookingCode,
-        customerName: targetBooking.fullName,
-        customerPhone: targetBooking.phone,
-        title: `Lịch ${bookingCode} đã dời sang ${formatDateDdMmYyyy(nextDate)} + Tặng Voucher 15%`,
-        body: `Khung giờ mới: ${nextSlot}. Mã voucher 15% của bạn: ${voucherCode}.`,
-        kind: "voucher_issued",
-      });
-    } else {
-      const wasPaid = getCanonicalPaymentStatus(targetBooking) === "paid";
-      const refundAmt = wasPaid
-        ? targetBooking.price || targetBooking.estimatedPrice || 0
-        : 0;
-      if (targetBooking.voucherCode) {
-        revertVoucherUsageInStorage(
-          bookingCode,
-          "Hủy lịch miễn phí do phòng khám / Nghỉ đột xuất",
-          "Quản lý phòng khám"
-        );
-      }
-
-      targetUpdated = {
-        ...targetBooking,
-        status: "Đã hủy",
-        cancelledAt: nowIso,
-        cancelReason:
-          "Nghỉ đột xuất không có người thay / Khách chọn hủy — Miễn phí, hoàn 100%, 0 violation",
-        cancelWithoutPenalty: true,
-        cancellationFee: 0,
-        refundAmount: refundAmt,
-        paymentStatus: wasPaid ? "refunded" : "unpaid",
-        paymentState: wasPaid ? "refunded" : "unpaid",
-        needsEmergencyReassign: false,
-        emergencyResolution: "cancelled_refund",
-      };
-
-      syncCustomerBookingToExpertStore(targetUpdated, "Quản lý");
-
-      appendManagerBookingAuditLog({
-        category: "emergency_coordination",
-        actionLabel: "Hủy miễn phí do Nghỉ đột xuất (Hoàn 100%, 0 violation)",
-        actorName: "Quản lý phòng khám",
-        targetCode: bookingCode,
-        beforeState: `Cần điều phối · ${targetBooking.staffName || ""}`,
-        afterState: `Đã hủy · ${
-          wasPaid ? `Đã hoàn đủ ${refundAmt.toLocaleString("vi-VN")}₫` : "0đ"
-        } · 0 violation`,
-        reason: targetBooking.emergencyNote,
-      });
-
-      pushCrossPortalBookingNotification({
-        bookingCode,
-        customerName: targetBooking.fullName,
-        customerPhone: targetBooking.phone,
-        title: `Lịch ${bookingCode} đã được hủy miễn phí do nhân sự nghỉ đột xuất`,
-        body: wasPaid
-          ? `Đã ghi nhận hoàn 100% (${refundAmt.toLocaleString("vi-VN")}₫), không tính vi phạm.`
-          : "Miễn phí 0đ và không tính vi phạm.",
-      });
-    }
-
-    if (!targetUpdated) return;
-    const updatedList = bookings.map((b) =>
-      b.id === payload.id ? targetUpdated! : b
-    );
-    saveBookings(updatedList);
-    setSelectedBooking(targetUpdated);
-
-    toast.success(
-      payload.resolution === "pa1_reassigned"
-        ? "Đã áp dụng PA1, chuyển ca sang chuyên viên mới & gửi thông báo tới Khách hàng + Lễ tân!"
-        : payload.resolution === "pa2_rescheduled"
-        ? `Đã dời lịch PA2 & cấp mã Voucher 15% (${targetUpdated.voucherCodeIssued})!`
-        : "Đã hủy lịch miễn phí (hoàn 100% refunded, 0 violation) & thông báo đa cổng!"
-    );
+    })();
   };
 
   // KPIs đầu trang
@@ -595,8 +416,10 @@ export function BookingsWorkspace({ mode = "manager" }: BookingsWorkspaceProps) 
 
   const staffOptions = Array.from(
     new Set([
-      ...ASSIGNABLE_STAFF_OPTIONS.map((s) => s.name),
-      ...bookings.map((b) => (b.staffName || b.doctorName || "").trim()).filter(Boolean),
+      ...staffRows.map((s) => s.full_name).filter(Boolean),
+      ...bookings
+        .map((b) => (b.staffName || b.doctorName || "").trim())
+        .filter(Boolean),
     ])
   ).sort((a, b) => a.localeCompare(b, "vi"));
 
@@ -707,12 +530,14 @@ export function BookingsWorkspace({ mode = "manager" }: BookingsWorkspaceProps) 
         activeTopTab === "audit" ? "space-y-4 pb-0" : "space-y-6 pb-12"
       }`}
     >
-      {/* Header + Top Tabs + Reset */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div>
+      {/* Header + Top Tabs + Refresh (cố định vị trí tuyệt đối khi chuyển tab) */}
+      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+        <div className="min-w-0">
           <h1 className="text-2xl font-heading font-extrabold text-zinc-900 dark:text-foreground flex items-center gap-2.5">
-            <CalendarCheck className="w-6 h-6 text-[#6B1F2E] dark:text-[#FF7F6B]" />
-            {isReadOnly ? "Tra Cứu Lịch Hẹn & Dịch Vụ" : "Quản Lý Lịch Hẹn & Dịch Vụ"}
+            <CalendarCheck className="w-6 h-6 text-[#6B1F2E] dark:text-[#FF7F6B] shrink-0" />
+            <span>
+              {isReadOnly ? "Tra Cứu Lịch Hẹn & Dịch Vụ" : "Quản Lý Lịch Hẹn & Dịch Vụ"}
+            </span>
           </h1>
           <p className="text-xs text-zinc-500 mt-1">
             {isReadOnly
@@ -721,7 +546,7 @@ export function BookingsWorkspace({ mode = "manager" }: BookingsWorkspaceProps) 
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0 self-start xl:self-center">
           <Tabs
             value={activeTopTab}
             onValueChange={(val) => {
@@ -730,47 +555,78 @@ export function BookingsWorkspace({ mode = "manager" }: BookingsWorkspaceProps) 
               }
             }}
           >
-            <TabsList className="h-auto! flex-wrap gap-1.5 bg-[#FBF6F7] dark:bg-muted/80 p-1 rounded-2xl">
+            <TabsList className="h-auto! flex-wrap sm:flex-nowrap gap-1 bg-[#FBF6F7] dark:bg-muted/80 p-1 rounded-2xl">
               <TabsTrigger
                 value="bookings"
-                className="px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer inline-flex items-center gap-1.5 data-active:bg-[#6B1F2E]! data-active:text-white! dark:data-active:bg-primary! dark:data-active:text-primary-foreground!"
+                className="px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap cursor-pointer inline-flex items-center gap-1.5 data-active:bg-[#6B1F2E]! data-active:text-white! dark:data-active:bg-primary! dark:data-active:text-primary-foreground!"
               >
-                <CalendarCheck className="w-3.5 h-3.5" />
+                <CalendarCheck className="w-3.5 h-3.5 shrink-0" />
                 <span>Danh sách Lịch hẹn</span>
               </TabsTrigger>
               <TabsTrigger
                 value="services"
-                className="px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer inline-flex items-center gap-1.5 data-active:bg-[#6B1F2E]! data-active:text-white! dark:data-active:bg-primary! dark:data-active:text-primary-foreground!"
+                className="px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap cursor-pointer inline-flex items-center gap-1.5 data-active:bg-[#6B1F2E]! data-active:text-white! dark:data-active:bg-primary! dark:data-active:text-primary-foreground!"
               >
-                <Scale className="w-3.5 h-3.5" />
+                <Scale className="w-3.5 h-3.5 shrink-0" />
                 <span>Bảng giá &amp; Dịch vụ</span>
               </TabsTrigger>
               <TabsTrigger
                 value="audit"
-                className="px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer inline-flex items-center gap-1.5 data-active:bg-[#6B1F2E]! data-active:text-white! dark:data-active:bg-primary! dark:data-active:text-primary-foreground!"
+                className="px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap cursor-pointer inline-flex items-center gap-1.5 data-active:bg-[#6B1F2E]! data-active:text-white! dark:data-active:bg-primary! dark:data-active:text-primary-foreground!"
               >
-                <ClipboardList className="w-3.5 h-3.5" />
+                <ClipboardList className="w-3.5 h-3.5 shrink-0" />
                 <span>Nhật ký Audit Log</span>
               </TabsTrigger>
             </TabsList>
           </Tabs>
 
-          {!isReadOnly && activeTopTab === "bookings" && (
-            <button
-              type="button"
-              onClick={handleResetData}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border border-zinc-200 dark:border-border hover:bg-zinc-100 dark:hover:bg-muted transition-colors text-zinc-600 dark:text-muted-foreground cursor-pointer"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Reset dữ liệu mẫu</span>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => setIsPolicyModalOpen(true)}
+            title="Xem 19 quy chuẩn chính sách hiện hành"
+            className="h-9 px-3 rounded-xl border border-zinc-200 dark:border-border bg-white dark:bg-card hover:bg-zinc-100 dark:hover:bg-muted transition-colors text-xs font-bold text-zinc-700 dark:text-foreground inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap cursor-pointer"
+          >
+            <Scale className="w-3.5 h-3.5 text-[#6B1F2E] dark:text-[#FF7F6B]" />
+            <span>19 quy chuẩn</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void loadBookingsFromServer()}
+            title="Làm mới dữ liệu"
+            aria-label="Làm mới dữ liệu"
+            className="w-9 h-9 rounded-xl border border-zinc-200 dark:border-border bg-white dark:bg-card hover:bg-zinc-100 dark:hover:bg-muted transition-colors text-zinc-600 dark:text-muted-foreground inline-flex items-center justify-center shrink-0 cursor-pointer"
+          >
+            <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
+          </button>
         </div>
       </div>
 
       {/* Tab 1: Danh sách Lịch hẹn (chỉ hiển thị 4 KPI lịch hẹn ở tab này) */}
       {activeTopTab === "bookings" && (
         <>
+          {loading && bookings.length === 0 && (
+            <div className="p-8 rounded-2xl border border-zinc-200/80 dark:border-border bg-white dark:bg-card flex items-center justify-center gap-2 text-xs text-zinc-500">
+              <Loader2 className="w-4 h-4 animate-spin text-[#6B1F2E]" />
+              <span>Đang tải danh sách lịch hẹn từ SQL Server...</span>
+            </div>
+          )}
+
+          {!loading && error && (
+            <div className="p-4 rounded-2xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/70 dark:bg-rose-950/30 flex items-center justify-between gap-3 text-xs text-rose-700 dark:text-rose-300">
+              <span className="inline-flex items-center gap-2 font-semibold">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                {error}
+              </span>
+              <button
+                type="button"
+                onClick={() => void loadBookingsFromServer()}
+                className="px-3 py-1.5 rounded-xl bg-rose-600 text-white font-bold cursor-pointer shrink-0"
+              >
+                Thử lại
+              </button>
+            </div>
+          )}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             <div className="p-4 rounded-2xl border border-zinc-200/80 dark:border-border bg-white dark:bg-card shadow-xs flex items-center justify-between gap-3">
               <div>
@@ -936,22 +792,10 @@ export function BookingsWorkspace({ mode = "manager" }: BookingsWorkspaceProps) 
 
       {/* Tab 2: Bảng giá & Dịch vụ (4 loài × 4 hạng cân — Quản lý & Admin tra cứu chỉ xem; cấu hình tại /admin/settings) */}
       {activeTopTab === "services" && (
-        <div className="space-y-3">
-          <div className="flex justify-end">
-            <button
-              type="button"
-              onClick={() => setIsPolicyModalOpen(true)}
-              className="px-3.5 py-2 rounded-xl border border-zinc-200 dark:border-border bg-white dark:bg-card hover:bg-zinc-50 dark:hover:bg-muted text-xs font-bold text-zinc-700 dark:text-foreground inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-            >
-              <Scale className="w-3.5 h-3.5 text-[#6B1F2E] dark:text-[#FF7F6B]" />
-              <span>Xem 19 quy chuẩn chính sách hiện hành</span>
-            </button>
-          </div>
-          <ServiceConfigTab
-            readOnly={true}
-            portalMode={isReadOnly ? "readonly" : "manager"}
-          />
-        </div>
+        <ServiceConfigTab
+          readOnly={true}
+          portalMode={isReadOnly ? "readonly" : "manager"}
+        />
       )}
 
       <PolicyReferenceModal
@@ -968,6 +812,7 @@ export function BookingsWorkspace({ mode = "manager" }: BookingsWorkspaceProps) 
         canCoordinateEmergency={!isReadOnly}
         now={now}
         allBookings={bookings}
+        liveStaffRows={staffRows}
         selectedBooking={selectedBooking}
         onClose={() => setSelectedBooking(null)}
         onEmergencyResolve={!isReadOnly ? handleEmergencyResolve : undefined}

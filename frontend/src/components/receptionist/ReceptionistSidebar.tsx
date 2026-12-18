@@ -53,7 +53,6 @@ export default function ReceptionistSidebar() {
   return (
     <PortalSidebar
       brandHref={ROUTES.RECEPTIONIST}
-      subtitle="Lễ Tân"
       menuItems={menuItems}
     />
   );

@@ -3,7 +3,6 @@ import {
   CheckCircle2,
   CreditCard,
   FileText,
-  Info,
   MapPin,
   Phone,
   Plus,
@@ -18,8 +17,6 @@ import {
   FulfillmentMethodSelector,
   type OrderFulfillmentMethod,
 } from './FulfillmentMethodSelector';
-import { useLiveClinicSettings } from '@/hooks/portal/useLiveClinicSettings';
-import { formatTransferContentPreview } from '@/utils/systemSettingsPolicy';
 
 interface CheckoutShippingFormProps {
   lang: Language;
@@ -79,11 +76,6 @@ export const CheckoutShippingForm = ({
   onChangePaymentMethod,
 }: CheckoutShippingFormProps) => {
   const isVi = lang === 'vi';
-  const { payment } = useLiveClinicSettings();
-  const sampleBankRef = formatTransferContentPreview(
-    payment.transferSyntax,
-    'ORD-2026-XXXX'
-  );
   const labelPresets = isVi
     ? ['Nhà riêng', 'Công ty', 'Nhà người thân']
     : ['Home', 'Office', 'Family'];
@@ -119,11 +111,11 @@ export const CheckoutShippingForm = ({
       return;
     }
     const digits = newPhone.replace(/\D/g, '');
-    if (digits.length < 10 || digits.length > 11) {
+    if (!/^0\d{9}$/.test(digits)) {
       setAddAddrError(
         isVi
-          ? 'Số điện thoại không hợp lệ (cần 10-11 chữ số).'
-          : 'Invalid phone number (10-11 digits required).'
+          ? 'Số điện thoại cần gồm 10 chữ số bắt đầu bằng số 0.'
+          : 'Phone number must be 10 digits starting with 0.'
       );
       return;
     }
@@ -194,7 +186,13 @@ export const CheckoutShippingForm = ({
           <FulfillmentMethodSelector
             lang={lang}
             value={fulfillmentMethod}
-            onChange={onChangeFulfillmentMethod}
+            onChange={(method) => {
+              if (method !== 'delivery') {
+                setShowAddForm(false);
+                setAddAddrError('');
+              }
+              onChangeFulfillmentMethod(method);
+            }}
           />
         )}
 
@@ -476,112 +474,116 @@ export const CheckoutShippingForm = ({
           </div>
         )}
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div className="space-y-1.5">
-            <label
-              htmlFor="checkout-name"
-              className="flex items-center gap-1.5 text-sm font-bold"
-              style={{ color: 'var(--text)' }}
-            >
-              <User className="w-4 h-4" style={{ color: 'var(--primary)' }} />
-              <span>
-                {lang === 'vi' ? 'Họ và tên người nhận *' : 'Recipient name *'}
-              </span>
-            </label>
-            <input
-              ref={inputRefs?.recipientName}
-              id="checkout-name"
-              data-testid="checkout-name-input"
-              type="text"
-              aria-invalid={Boolean(errors.recipientName)}
-              value={recipientName}
-              onChange={(e) => onChangeRecipientName(e.target.value)}
-              placeholder={lang === 'vi' ? 'Nguyễn Thảo Nhi' : 'Full name'}
-              className="form-input w-full"
-            />
-            {errors.recipientName && (
-              <p
-                role="alert"
-                className="text-xs font-bold"
-                style={{ color: errorTextColor }}
-              >
-                {errors.recipientName}
-              </p>
-            )}
-          </div>
+        {!(showAddForm && fulfillmentMethod === 'delivery') && (
+          <>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="checkout-name"
+                  className="flex items-center gap-1.5 text-sm font-bold"
+                  style={{ color: 'var(--text)' }}
+                >
+                  <User className="w-4 h-4" style={{ color: 'var(--primary)' }} />
+                  <span>
+                    {lang === 'vi' ? 'Họ và tên người nhận *' : 'Recipient name *'}
+                  </span>
+                </label>
+                <input
+                  ref={inputRefs?.recipientName}
+                  id="checkout-name"
+                  data-testid="checkout-name-input"
+                  type="text"
+                  aria-invalid={Boolean(errors.recipientName)}
+                  value={recipientName}
+                  onChange={(e) => onChangeRecipientName(e.target.value)}
+                  placeholder={lang === 'vi' ? 'Nguyễn Văn A' : 'Full name'}
+                  className="form-input w-full"
+                />
+                {errors.recipientName && (
+                  <p
+                    role="alert"
+                    className="text-xs font-bold"
+                    style={{ color: errorTextColor }}
+                  >
+                    {errors.recipientName}
+                  </p>
+                )}
+              </div>
 
-          <div className="space-y-1.5">
-            <label
-              htmlFor="checkout-phone"
-              className="flex items-center gap-1.5 text-sm font-bold"
-              style={{ color: 'var(--text)' }}
-            >
-              <Phone className="w-4 h-4" style={{ color: 'var(--primary)' }} />
-              <span>{lang === 'vi' ? 'Số điện thoại *' : 'Phone number *'}</span>
-            </label>
-            <input
-              ref={inputRefs?.phone}
-              id="checkout-phone"
-              data-testid="checkout-phone-input"
-              type="tel"
-              inputMode="numeric"
-              aria-invalid={Boolean(errors.phone)}
-              value={phone}
-              onChange={(e) => onChangePhone(e.target.value)}
-              placeholder="0901234567"
-              className="form-input w-full"
-            />
-            {errors.phone && (
-              <p
-                role="alert"
-                className="text-xs font-bold"
-                style={{ color: errorTextColor }}
-              >
-                {errors.phone}
-              </p>
-            )}
-          </div>
-        </div>
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="checkout-phone"
+                  className="flex items-center gap-1.5 text-sm font-bold"
+                  style={{ color: 'var(--text)' }}
+                >
+                  <Phone className="w-4 h-4" style={{ color: 'var(--primary)' }} />
+                  <span>{lang === 'vi' ? 'Số điện thoại *' : 'Phone number *'}</span>
+                </label>
+                <input
+                  ref={inputRefs?.phone}
+                  id="checkout-phone"
+                  data-testid="checkout-phone-input"
+                  type="tel"
+                  inputMode="numeric"
+                  aria-invalid={Boolean(errors.phone)}
+                  value={phone}
+                  onChange={(e) => onChangePhone(e.target.value)}
+                  placeholder="0901 234 567"
+                  className="form-input w-full"
+                />
+                {errors.phone && (
+                  <p
+                    role="alert"
+                    className="text-xs font-bold"
+                    style={{ color: errorTextColor }}
+                  >
+                    {errors.phone}
+                  </p>
+                )}
+              </div>
+            </div>
 
-        {fulfillmentMethod === 'delivery' && (
-          <div className="space-y-1.5">
-            <label
-              htmlFor="checkout-address"
-              className="flex items-center gap-1.5 text-sm font-bold"
-              style={{ color: 'var(--text)' }}
-            >
-              <MapPin className="w-4 h-4" style={{ color: 'var(--primary)' }} />
-              <span>
-                {lang === 'vi'
-                  ? 'Địa chỉ nhận hàng chi tiết *'
-                  : 'Shipping address *'}
-              </span>
-            </label>
-            <input
-              ref={inputRefs?.address}
-              id="checkout-address"
-              data-testid="checkout-address-input"
-              type="text"
-              aria-invalid={Boolean(errors.address)}
-              value={address}
-              onChange={(e) => onChangeAddress(e.target.value)}
-              placeholder={
-                lang === 'vi'
-                  ? 'Số nhà, tên đường, phường/xã, quận/huyện, tỉnh/thành phố'
-                  : 'Street address, ward, district, city'
-              }
-              className="form-input w-full"
-            />
-            {errors.address && (
-              <p
-                role="alert"
-                className="text-xs font-bold"
-                style={{ color: errorTextColor }}
-              >
-                {errors.address}
-              </p>
+            {fulfillmentMethod === 'delivery' && (
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="checkout-address"
+                  className="flex items-center gap-1.5 text-sm font-bold"
+                  style={{ color: 'var(--text)' }}
+                >
+                  <MapPin className="w-4 h-4" style={{ color: 'var(--primary)' }} />
+                  <span>
+                    {lang === 'vi'
+                      ? 'Địa chỉ nhận hàng chi tiết *'
+                      : 'Shipping address *'}
+                  </span>
+                </label>
+                <input
+                  ref={inputRefs?.address}
+                  id="checkout-address"
+                  data-testid="checkout-address-input"
+                  type="text"
+                  aria-invalid={Boolean(errors.address)}
+                  value={address}
+                  onChange={(e) => onChangeAddress(e.target.value)}
+                  placeholder={
+                    lang === 'vi'
+                      ? 'Số nhà, tên đường, phường/xã, quận/huyện, tỉnh/thành phố'
+                      : 'Street address, ward, district, city'
+                  }
+                  className="form-input w-full"
+                />
+                {errors.address && (
+                  <p
+                    role="alert"
+                    className="text-xs font-bold"
+                    style={{ color: errorTextColor }}
+                  >
+                    {errors.address}
+                  </p>
+                )}
+              </div>
             )}
-          </div>
+          </>
         )}
 
         <div className="space-y-1.5">
@@ -691,7 +693,10 @@ export const CheckoutShippingForm = ({
                   }}
                 >
                   {paymentMethod === 'cod' && (
-                    <span className="size-1.5 rounded-full bg-white" />
+                    <span
+                      className="size-1.5 rounded-full"
+                      style={{ backgroundColor: 'var(--on-primary)' }}
+                    />
                   )}
                 </span>
               </div>
@@ -728,8 +733,8 @@ export const CheckoutShippingForm = ({
               <div className="flex items-start justify-between gap-2">
                 <p className="text-sm font-extrabold" style={{ color: 'var(--text)' }}>
                   {isVi
-                    ? 'Chuyển khoản ngân hàng / VietQR'
-                    : 'Bank Transfer / VietQR'}
+                    ? 'Thanh toán trực tuyến (PayOS)'
+                    : 'Pay Online via PayOS'}
                 </p>
                 <span
                   className="size-4 mt-0.5 rounded-full border flex items-center justify-center shrink-0"
@@ -741,43 +746,21 @@ export const CheckoutShippingForm = ({
                   }}
                 >
                   {paymentMethod === 'bank' && (
-                    <span className="size-1.5 rounded-full bg-white" />
+                    <span
+                      className="size-1.5 rounded-full"
+                      style={{ backgroundColor: 'var(--on-primary)' }}
+                    />
                   )}
                 </span>
               </div>
               <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
                 {isVi
-                  ? 'Xác nhận tự động qua mã QR'
-                  : 'Instant verification via QR'}
+                  ? 'Chuyển thẳng sang cổng PayOS để quét mã VietQR'
+                  : 'Redirect directly to PayOS VietQR gateway'}
               </p>
             </div>
           </button>
         </div>
-
-        {paymentMethod === 'bank' && (
-          <div
-            className="p-3 rounded-xl border text-xs flex items-start gap-2 leading-relaxed"
-            style={{
-              backgroundColor: 'var(--bg)',
-              borderColor: 'var(--border)',
-              color: 'var(--text-muted)',
-            }}
-          >
-            <Info className="w-4 h-4 shrink-0 mt-0.5" style={{ color: 'var(--primary)' }} />
-            <div className="space-y-0.5">
-              <p>
-                {isVi
-                  ? `Chuyển khoản / PayOS QR về ${payment.bankName} · STK ${payment.accountNumber} (${payment.accountHolder}).`
-                  : `Transfer / PayOS QR to ${payment.bankName} · Acc ${payment.accountNumber} (${payment.accountHolder}).`}
-              </p>
-              <p className="text-[11px]">
-                {isVi
-                  ? `Nội dung chuyển khoản mẫu: ${sampleBankRef} (hiển thị chính xác ngay sau khi xác nhận đặt hàng).`
-                  : `Transfer reference format: ${sampleBankRef} (exact code shown immediately after confirming).`}
-              </p>
-            </div>
-          </div>
-        )}
       </div>
     </div>
   );

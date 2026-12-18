@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import {
   Language,
   PageId,
@@ -16,7 +15,6 @@ import {
   ArrowRight,
   User,
   UserPlus,
-  Eye,
 } from 'lucide-react';
 import { PetProfiles } from './PetProfiles';
 
@@ -56,7 +54,6 @@ export const PetProfilesPage = ({
   onRequestLogin,
 }: PetProfilesPageProps) => {
   const isVi = lang === 'vi';
-  const [isDemoMode, setIsDemoMode] = useState(false);
 
   const handleLoginClick = () => {
     if (onRequestLogin) {
@@ -66,8 +63,8 @@ export const PetProfilesPage = ({
     }
   };
 
-  // 1. Guest Barrier: Khi khách chưa đăng nhập và chưa bật chế độ trải nghiệm mẫu
-  if (!currentUser && !isDemoMode) {
+  // 1. Guest Barrier: Yêu cầu đăng nhập để xem và quản lý sổ sức khỏe thật từ SQL Server
+  if (!currentUser) {
     return (
       <div
         data-testid="page-pet-profiles-guest"
@@ -253,33 +250,17 @@ export const PetProfilesPage = ({
               <span>{isVi ? 'Tạo tài khoản mới' : 'Register New'}</span>
             </button>
           </div>
-
-          {/* Demo preview mode trigger */}
-          <div className="pt-2 border-t" style={{ borderColor: 'var(--border)' }}>
-            <button
-              type="button"
-              data-testid="pet-guest-demo-mode-btn"
-              onClick={() => setIsDemoMode(true)}
-              className="text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer opacity-85 hover:opacity-100 transition-opacity"
-              style={{ color: 'var(--coral)' }}
-            >
-              <Eye className="w-3.5 h-3.5" />
-              <span>{isVi ? 'Khám phá giao diện mẫu (Chế độ Demo)' : 'Preview with Sample Pets (Demo)'}</span>
-            </button>
-          </div>
         </div>
       </div>
     );
   }
 
-  // 2. Thành viên đã đăng nhập HOẶC Khách đang xem ở chế độ Demo
+  // 2. Thành viên đã đăng nhập: tải sổ sức khỏe thật từ SQL Server
   return (
     <div data-testid="page-pet-profiles" className="pb-12">
       <PetProfiles
         lang={lang}
         currentUser={currentUser}
-        isDemoMode={isDemoMode}
-        onExitDemoMode={() => setIsDemoMode(false)}
         onLogin={handleLoginClick}
         pets={pets}
         bookings={bookings}

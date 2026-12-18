@@ -25,7 +25,7 @@ import {
   formatVnd,
   getCartItemKey,
   resolveProductSpecDetails,
-} from '@/utils/cartLogic';
+} from '@/policies/cartLogic';
 import { FREE_SHIPPING_THRESHOLD } from '@/constants/cart.constant';
 
 interface CartDrawerProps {
@@ -374,7 +374,7 @@ export const CartDrawer = ({
                           }
                           className="w-18 h-18 rounded-xl overflow-hidden shrink-0 border flex items-center justify-center p-1.5 focus-visible:outline-2 focus-visible:outline-[#FF7F6B]"
                           style={{
-                            backgroundColor: '#FFFFFF',
+                            backgroundColor: 'var(--surface-2)',
                             borderColor: 'var(--border)',
                           }}
                         >
@@ -554,7 +554,7 @@ export const CartDrawer = ({
                               <div
                                 className="w-11 h-11 rounded-xl border p-1 shrink-0 flex items-center justify-center"
                                 style={{
-                                  backgroundColor: '#FFFFFF',
+                                  backgroundColor: 'var(--surface-2)',
                                   borderColor: 'var(--border)',
                                 }}
                               >

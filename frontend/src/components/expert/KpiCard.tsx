@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import Link from "next/link";
 import { ArrowDownRight, ArrowUpRight } from "lucide-react";
 
 interface KpiCardProps {
@@ -11,6 +12,7 @@ interface KpiCardProps {
   changePeriodLabel?: string;
   icon: React.ReactNode;
   variant?: "primary" | "coral" | "emerald" | "amber" | "indigo";
+  href?: string;
 }
 
 export function KpiCard({
@@ -21,6 +23,7 @@ export function KpiCard({
   changePeriodLabel = "so với kỳ trước",
   icon,
   variant = "primary",
+  href,
 }: KpiCardProps) {
   const isPositive = (changePercent ?? 0) >= 0;
 
@@ -47,9 +50,11 @@ export function KpiCard({
     },
   }[variant];
 
-  return (
+  const cardContent = (
     <div
-      className={`rounded-2xl border border-zinc-200/80 dark:border-border bg-white/90 dark:bg-card/90 backdrop-blur-md p-5 shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md ${colorConfig.ring}`}
+      className={`rounded-2xl border border-zinc-200/80 dark:border-border bg-white/90 dark:bg-card/90 backdrop-blur-md p-5 shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md ${colorConfig.ring} ${
+        href ? "cursor-pointer" : ""
+      }`}
     >
       <div className="flex items-start justify-between gap-3">
         <div className="space-y-1">
@@ -87,5 +92,19 @@ export function KpiCard({
       )}
     </div>
   );
+
+  if (href) {
+    return (
+      <Link
+        href={href}
+        prefetch={false}
+        className="block rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF7F6B]"
+      >
+        {cardContent}
+      </Link>
+    );
+  }
+
+  return cardContent;
 }
 

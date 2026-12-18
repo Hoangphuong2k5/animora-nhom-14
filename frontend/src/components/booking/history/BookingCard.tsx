@@ -4,6 +4,7 @@ import {
   ChevronRight,
   Clock,
   Copy,
+  CreditCard,
   PawPrint,
   RefreshCw,
   RotateCcw,
@@ -13,7 +14,7 @@ import {
 import { Booking, Language, Pet } from '@/types';
 import { ServiceEntity } from '@/data/servicesData';
 import {
-  formatEstimatedPriceText,
+  formatBookingDisplayPrice,
   getPetTypeLabel,
   resolveServiceBySlugOrName,
 } from '@/data/serviceBookingData';
@@ -23,7 +24,10 @@ import {
   getUpcomingCountdownText,
   isOverdueBooking,
 } from '@/utils/bookingHistoryUtils';
-import { resolveBookingStaffInfo } from '@/data/doctorsDirectory';
+import {
+  resolveLiveBookingStaffInfo,
+  useLiveDoctorsDirectory,
+} from '@/sync/liveBookingStaff';
 import { ServiceIcon } from '../shared/ServiceIcon';
 import { StaffRoleBadge } from '../shared/ReviewUiPrimitives';
 import { BookingStatusPill } from './BookingStatusPill';
@@ -42,6 +46,7 @@ interface BookingCardProps {
   onDownloadIcs?: (bk: Booking, e?: React.MouseEvent) => void;
   onRebook: (bk: Booking, e?: React.MouseEvent) => void;
   onReview?: (bk: Booking, triggerEl?: HTMLElement | null) => void;
+  onPayHoldBooking?: (bk: Booking) => void;
 }
 
 function parseDateTileParts(
@@ -110,6 +115,7 @@ export const BookingCard = ({
   onCancel,
   onRebook,
   onReview,
+  onPayHoldBooking,
 }: BookingCardProps) => {
   const isVi = lang === 'vi';
   const srv: ServiceEntity = resolveServiceBySlugOrName(
@@ -123,7 +129,8 @@ export const BookingCard = ({
   const policy = getBookingModificationPolicy(bk, referenceNow);
   const isOverdue = isOverdueBooking(bk, referenceNow);
   const codeStr = bk.code || bk.id;
-  const staffInfo = resolveBookingStaffInfo(bk);
+  const liveDoctors = useLiveDoctorsDirectory();
+  const staffInfo = resolveLiveBookingStaffInfo(bk, liveDoctors);
   const isCareStaff = staffInfo.primary.staffRole === 'care_staff';
   const dateParts = parseDateTileParts(bk.date, bk.timeSlot, lang);
 
@@ -222,7 +229,9 @@ export const BookingCard = ({
                 className="font-heading text-lg sm:text-[19px] font-extrabold leading-snug group-hover:underline truncate"
                 style={{ color: 'var(--primary)' }}
               >
-                {srv.name[lang]}
+                {bk.items && bk.items.length > 1
+                  ? bk.items.map((it) => it.serviceName).join(' + ')
+                  : srv.name[lang]}
               </h3>
             </button>
 
@@ -353,13 +362,27 @@ export const BookingCard = ({
                 }}
               >
                 {bk.paymentTiming === 'prepaid'
-                  ? bk.paymentState === 'paid'
-                    ? isVi
-                      ? 'Đã trả trước'
-                      : 'Prepaid'
-                    : isVi
-                    ? 'Trả trước'
-                    : 'Prepay'
+                  ? bk.paymentState === 'paid' &&
+                    (bk.serviceBalanceDue ?? 0) <= 0 &&
+                    (bk.serviceRefundDue ?? 0) <= 0
+                    ? (bk.refundAmount ?? 0) > 0
+                      ? isVi
+                        ? `Đã trả · Đã hoàn ${(bk.refundAmount ?? 0).toLocaleString('vi-VN')}đ`
+                        : `Paid · Refunded ${(bk.refundAmount ?? 0).toLocaleString('vi-VN')}đ`
+                      : isVi
+                        ? 'Đã trả trước'
+                        : 'Prepaid'
+                    : (bk.serviceRefundDue ?? 0) > 0
+                      ? isVi
+                        ? `Chờ hoàn -${(bk.serviceRefundDue ?? 0).toLocaleString('vi-VN')}đ (giảm cân)`
+                        : `Refund due -${(bk.serviceRefundDue ?? 0).toLocaleString('vi-VN')}đ`
+                      : (bk.paidAmount ?? 0) > 0 && (bk.serviceBalanceDue ?? 0) > 0
+                        ? isVi
+                          ? `Thiếu phụ thu +${(bk.serviceBalanceDue ?? 0).toLocaleString('vi-VN')}đ`
+                          : `Balance due +${(bk.serviceBalanceDue ?? 0).toLocaleString('vi-VN')}đ`
+                        : isVi
+                          ? 'Trả trước'
+                          : 'Prepay'
                   : isVi
                   ? 'Trả sau'
                   : 'Postpaid'}
@@ -379,17 +402,68 @@ export const BookingCard = ({
             className="block text-[10.5px] font-bold uppercase tracking-wider"
             style={{ color: 'var(--text-muted)' }}
           >
-            {isVi ? 'Chi phí dự kiến' : 'Estimated cost'}
+            {(bk.adjustedPrice ?? bk.estimatedPrice ?? 0) > 0
+              ? isVi
+                ? 'Tổng chi phí'
+                : 'Total cost'
+              : isVi
+                ? 'Chi phí dự kiến'
+                : 'Estimated cost'}
           </span>
           <span
             className="font-heading text-lg font-extrabold tabular-nums"
             style={{ color: 'var(--primary)' }}
           >
-            {formatEstimatedPriceText(srv, bk.weightRange, lang)}
+            {formatBookingDisplayPrice(bk, srv, lang)}
           </span>
+          {((bk.preferredStaffSurcharge ?? 0) > 0 || (bk.voucherDiscountAmount ?? 0) > 0) && (
+            <span
+              className="block text-[11px] font-semibold mt-0.5"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              {(bk.preferredStaffSurcharge ?? 0) > 0
+                ? isVi
+                  ? `Gồm +${(bk.preferredStaffSurcharge ?? 0).toLocaleString('vi-VN')}đ chọn đích danh`
+                  : `Incl. +${(bk.preferredStaffSurcharge ?? 0).toLocaleString('vi-VN')}đ preferred`
+                : ''}
+              {(bk.preferredStaffSurcharge ?? 0) > 0 && (bk.voucherDiscountAmount ?? 0) > 0
+                ? ' · '
+                : ''}
+              {(bk.voucherDiscountAmount ?? 0) > 0
+                ? isVi
+                  ? `Voucher -${(bk.voucherDiscountAmount ?? 0).toLocaleString('vi-VN')}đ`
+                  : `Voucher -${(bk.voucherDiscountAmount ?? 0).toLocaleString('vi-VN')}đ`
+                : ''}
+            </span>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {(bk.status === 'Giữ chỗ' ||
+            (bk.paymentTiming === 'prepaid' &&
+              (bk.paidAmount ?? 0) > 0 &&
+              (bk.serviceBalanceDue ?? 0) > 0 &&
+              bk.status !== 'Đã hủy' &&
+              bk.status !== 'Không đến')) &&
+            onPayHoldBooking && (
+            <button
+              type="button"
+              data-testid={`pay-hold-btn-${codeStr}`}
+              onClick={() => onPayHoldBooking(bk)}
+              className="btn-primary min-h-[40px] px-4 py-1.5 text-xs font-extrabold inline-flex items-center gap-1.5 shadow-sm cursor-pointer"
+            >
+              <CreditCard className="w-3.5 h-3.5" />
+              <span>
+                {(bk.paidAmount ?? 0) > 0 && (bk.serviceBalanceDue ?? 0) > 0
+                  ? isVi
+                    ? `Thanh toán bù (${(bk.serviceBalanceDue ?? 0).toLocaleString('vi-VN')}đ)`
+                    : `Pay balance (${(bk.serviceBalanceDue ?? 0).toLocaleString('vi-VN')}đ)`
+                  : isVi
+                    ? 'Thanh toán ngay'
+                    : 'Pay now'}
+              </span>
+            </button>
+          )}
           {tabCat === 'upcoming' && (
             <>
               <button

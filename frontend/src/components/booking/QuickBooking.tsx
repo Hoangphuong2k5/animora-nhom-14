@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
-import { Calendar, User, Phone, Sparkles, CheckCircle2, Dog, Stethoscope, Heart } from 'lucide-react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { useRouter } from 'next/navigation';
+import { Calendar, User, Phone, Sparkles, Dog, Stethoscope, Heart } from 'lucide-react';
 import {
   Select,
   SelectContent,
@@ -11,16 +12,18 @@ import {
 } from '@/components/ui/select';
 import { Booking, Language } from '@/types';
 import { translations } from '@/data/translations';
+import { useSyncedActiveServices } from '@/hooks/booking/useSyncedActiveServices';
 import {
-  calculateServiceEndTime,
   cleanBookingPhoneDigits,
   mapPetSpeciesToBookingPetType,
   resolveServiceBySlugOrName,
 } from '@/data/serviceBookingData';
 
+const QUICK_BOOKING_PREFILL_KEY = 'animora_quick_booking_prefill_v1';
+
 interface QuickBookingProps {
   lang: Language;
-  onAddBooking: (booking: Booking) => void;
+  onAddBooking?: (booking: Booking) => void;
   onOpenBookingPage?: (serviceSlugOrName?: string) => void;
   selectedServicePreFill?: string;
   bookingTrigger?: number;
@@ -38,19 +41,20 @@ const PawWatermark = ({ className = 'w-8 h-8' }: { className?: string }) => (
 
 export const QuickBooking = ({
   lang,
-  onAddBooking,
   onOpenBookingPage,
   selectedServicePreFill = '',
   bookingTrigger = 0,
 }: QuickBookingProps) => {
+  const router = useRouter();
   const t = translations[lang].quickBooking;
   const tBanner = translations[lang].about;
+  const activeServices = useSyncedActiveServices();
 
   const nameInputRef = useRef<HTMLInputElement>(null);
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
   const [petType, setPetType] = useState<string>('Chó');
-  const [service, setService] = useState<string>(selectedServicePreFill || 'Khám tổng quát');
+  const [service, setService] = useState<string>(selectedServicePreFill || '');
   const [prevPreFill, setPrevPreFill] = useState<string>(selectedServicePreFill);
   if (selectedServicePreFill !== prevPreFill) {
     setPrevPreFill(selectedServicePreFill);
@@ -60,7 +64,6 @@ export const QuickBooking = ({
   }
   // Ngày mặc định (ngày mai) được tính sau khi mount để Static Shell không phụ thuộc thời gian thực
   const [date, setDate] = useState<string>('');
-  const [submitted, setSubmitted] = useState(false);
 
   const petTypeItems: Record<string, string> = {
     'Chó': t.dog,
@@ -69,17 +72,47 @@ export const QuickBooking = ({
     'Thỏ': t.rabbit,
   };
 
-  const baseServiceItems: Record<string, string> = {
-    'Khám tổng quát': t.generalCheckup,
-    'Spa & tắm': t.spa,
-    'Tiêm phòng': t.vaccine,
-    'Nha khoa': lang === 'vi' ? 'Nha khoa' : 'Dental Care',
-  };
+  const serviceOptions = useMemo(
+    () =>
+      activeServices.map((svc) => ({
+        slug: svc.slug,
+        label: svc.name[lang] || svc.name.vi,
+      })),
+    [activeServices, lang]
+  );
 
-  const serviceItems: Record<string, string> =
-    service && !(service in baseServiceItems)
-      ? { [service]: service, ...baseServiceItems }
-      : baseServiceItems;
+  const selectedServiceValue = useMemo(() => {
+    if (serviceOptions.length === 0) return '';
+    if (!service) return serviceOptions[0].slug;
+    const direct = serviceOptions.find((opt) => opt.slug === service);
+    if (direct) return direct.slug;
+    const byName = activeServices.find(
+      (s) =>
+        s.name.vi.trim().toLowerCase() === service.trim().toLowerCase() ||
+        s.name.en.trim().toLowerCase() === service.trim().toLowerCase()
+    );
+    if (byName) return byName.slug;
+    const resolved = resolveServiceBySlugOrName(service);
+    if (serviceOptions.some((opt) => opt.slug === resolved.slug)) {
+      return resolved.slug;
+    }
+    return serviceOptions[0].slug;
+  }, [activeServices, service, serviceOptions]);
+
+  const serviceItems = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const opt of serviceOptions) {
+      map[opt.slug] = opt.label;
+    }
+    return map;
+  }, [serviceOptions]);
+
+  const formattedDateDisplay = useMemo(() => {
+    if (!date) return lang === 'vi' ? 'dd/mm/yyyy' : 'mm/dd/yyyy';
+    const [year, month, day] = date.split('-');
+    if (!year || !month || !day) return date;
+    return lang === 'vi' ? `${day}/${month}/${year}` : `${month}/${day}/${year}`;
+  }, [date, lang]);
 
   useEffect(() => {
     let cancelled = false;
@@ -100,62 +133,35 @@ export const QuickBooking = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const resolvedService = resolveServiceBySlugOrName(service);
+    const resolvedSlug =
+      selectedServiceValue || resolveServiceBySlugOrName(service).slug;
     const mappedPetType = mapPetSpeciesToBookingPetType(petType);
     const cleanedPhone = cleanBookingPhoneDigits(phone);
 
     try {
-      const rawDraft = localStorage.getItem('animora_service_booking_draft_v1');
-      const existingDraft = rawDraft ? JSON.parse(rawDraft) : {};
-      const nextDraft = {
-        ...existingDraft,
-        serviceSlug: resolvedService.slug,
-        petType: mappedPetType,
-        date: date || existingDraft.date || '',
-        fullName: fullName.trim() || existingDraft.fullName || '',
-        phoneDigits: cleanedPhone || existingDraft.phoneDigits || '',
-        step: 1,
-      };
-      localStorage.setItem(
-        'animora_service_booking_draft_v1',
-        JSON.stringify(nextDraft)
+      sessionStorage.setItem(
+        QUICK_BOOKING_PREFILL_KEY,
+        JSON.stringify({
+          serviceSlug: resolvedSlug,
+          petType: mappedPetType,
+          date: date || '',
+          fullName: fullName.trim(),
+          phoneDigits: cleanedPhone,
+        })
       );
     } catch {
       // ignore storage errors
     }
 
     if (onOpenBookingPage) {
-      onOpenBookingPage(resolvedService.slug);
+      onOpenBookingPage(resolvedSlug);
       return;
     }
 
-    if (!fullName.trim() || !phone.trim()) return;
-
-    const durationMinutes = resolvedService.durationMinutes || 45;
-    const startTime = '09:00';
-    const endTime = calculateServiceEndTime(startTime, durationMinutes);
-
-    const newBooking: Booking = {
-      id: 'booking-' + Date.now(),
-      fullName: fullName.trim(),
-      phone: phone.trim(),
-      petType,
-      service,
-      date,
-      timeSlot: `${startTime} - ${endTime}`,
-      startTime,
-      endTime,
-      durationMinutes,
-      createdAt: new Date().toISOString(),
-    };
-
-    onAddBooking(newBooking);
-    setSubmitted(true);
-    setTimeout(() => {
-      setSubmitted(false);
-      setFullName('');
-      setPhone('');
-    }, 3000);
+    const qs = new URLSearchParams();
+    if (resolvedSlug) qs.set('service', resolvedSlug);
+    if (date) qs.set('date', date);
+    router.push(`/dat-lich${qs.toString() ? `?${qs.toString()}` : ''}`);
   };
 
   return (
@@ -269,18 +275,6 @@ export const QuickBooking = ({
                   </div>
                 </div>
 
-                {submitted && (
-                  <div
-                    className="flex items-center gap-2 text-xs font-semibold px-3.5 py-1.5 rounded-full shadow-sm"
-                    style={{
-                      backgroundColor: '#FFF4E8',
-                      color: '#6B1F2E',
-                    }}
-                  >
-                    <CheckCircle2 className="w-4 h-4 shrink-0" style={{ color: '#E97777' }} />
-                    <span>{t.successToast}</span>
-                  </div>
-                )}
               </div>
 
               {/* Booking Form Inputs (3 columns x 2 rows on Desktop) */}
@@ -380,7 +374,7 @@ export const QuickBooking = ({
                     </label>
                     <Select
                       items={serviceItems}
-                      value={service}
+                      value={selectedServiceValue}
                       onValueChange={(val) => {
                         if (val !== null) setService(val);
                       }}
@@ -394,16 +388,18 @@ export const QuickBooking = ({
                           borderColor: 'rgba(255, 244, 232, 0.3)',
                         }}
                       >
-                        <SelectValue />
+                        <SelectValue
+                          placeholder={
+                            lang === 'vi' ? 'Đang tải dịch vụ...' : 'Loading services...'
+                          }
+                        />
                       </SelectTrigger>
                       <SelectContent>
-                        {service && !(service in baseServiceItems) && (
-                          <SelectItem value={service}>{service}</SelectItem>
-                        )}
-                        <SelectItem value="Khám tổng quát">{t.generalCheckup}</SelectItem>
-                        <SelectItem value="Spa & tắm">{t.spa}</SelectItem>
-                        <SelectItem value="Tiêm phòng">{t.vaccine}</SelectItem>
-                        <SelectItem value="Huấn luyện">{t.training}</SelectItem>
+                        {serviceOptions.map((opt) => (
+                          <SelectItem key={opt.slug} value={opt.slug}>
+                            {opt.label}
+                          </SelectItem>
+                        ))}
                       </SelectContent>
                     </Select>
                   </div>
@@ -411,25 +407,43 @@ export const QuickBooking = ({
                   {/* 5. Date */}
                   <div className="space-y-1">
                     <label
+                      htmlFor="quick-booking-date"
                       className="text-[12px] font-semibold flex items-center gap-1.5"
                       style={{ color: 'rgba(255, 244, 232, 0.9)' }}
                     >
                       <Calendar className="w-3.5 h-3.5 shrink-0" style={{ color: '#F4B6C2' }} />
                       <span>{t.date}</span>
                     </label>
-                    <input
-                      type="date"
-                      required
-                      lang={lang === 'vi' ? 'vi-VN' : 'en-US'}
-                      value={date}
-                      onChange={(e) => setDate(e.target.value)}
-                      className="w-full h-[44px] px-3.5 rounded-[12px] text-sm font-medium outline-none transition-all border focus:ring-2 focus:ring-[#F4B6C2]"
+                    <div
+                      className="relative w-full h-[44px] px-3.5 rounded-[12px] text-sm font-medium border flex items-center justify-between transition-all focus-within:ring-2 focus-within:ring-[#F4B6C2]"
                       style={{
                         backgroundColor: '#FFF8F2',
                         color: '#3D1A22',
                         borderColor: 'rgba(255, 244, 232, 0.3)',
                       }}
-                    />
+                    >
+                      <span className="tabular-nums select-none pointer-events-none">
+                        {formattedDateDisplay}
+                      </span>
+                      <Calendar className="w-4 h-4 shrink-0 pointer-events-none opacity-70" />
+                      <input
+                        id="quick-booking-date"
+                        type="date"
+                        required
+                        lang={lang === 'vi' ? 'vi-VN' : 'en-US'}
+                        value={date}
+                        onChange={(e) => setDate(e.target.value)}
+                        onClick={(e) => {
+                          try {
+                            (e.currentTarget as HTMLInputElement).showPicker?.();
+                          } catch {
+                            // Ignore if browser restricts programmatic showPicker
+                          }
+                        }}
+                        aria-label={t.date}
+                        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                      />
+                    </div>
                   </div>
 
                   {/* 6. Submit Button */}

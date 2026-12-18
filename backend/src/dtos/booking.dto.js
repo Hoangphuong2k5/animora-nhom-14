@@ -1,5 +1,7 @@
 // Author: ToanNgoDev & Animora Team (Group 14)
 
+import { computeServicePaymentBalance } from '../utils/appointment_payment_guard.js';
+
 /**
  * 📌 CHỖ NÀY LÀM GÌ: Format dữ liệu lịch hẹn từ CSDL Animora v1.5 sang DTO chuẩn
  */
@@ -18,7 +20,22 @@ const toBookingDTO = (appointment) => {
   const subtotal = Number(appointment.subtotal_amount ?? appointment.subtotalAmount ?? 0);
   const surcharge = Number(appointment.preferred_surcharge_total ?? appointment.preferredSurchargeTotal ?? 0);
   const voucherDiscount = Number(appointment.voucher_discount_amount ?? appointment.voucherDiscountAmount ?? 0);
-  const paidAmount = Number(appointment.paid_amount ?? appointment.paidAmount ?? 0);
+  const balanceInfo = computeServicePaymentBalance({
+    final_total_amount: totalAmount,
+    paid_amount: appointment.paid_amount ?? appointment.paidAmount ?? 0,
+    refunded_amount: appointment.refunded_amount ?? appointment.refundedAmount ?? 0,
+    payment_timing: paymentTiming,
+    payment_status: paymentStatus,
+    appointment_status: status,
+    weight_adjustment_delta: appointment.weight_adjustment_delta ?? appointment.weightAdjustmentDelta ?? 0,
+  });
+  const resolvedPaidAmount = balanceInfo.paidAmount;
+  const serviceBalanceDue = balanceInfo.balanceDue;
+  const serviceRefundDue = balanceInfo.overpaidRefundDue;
+
+  const scheduledDateStr = appointment.scheduled_date_str ?? appointment.scheduled_date ?? null;
+  const startTimeStr = appointment.start_time_str ?? appointment.start_time ?? null;
+  const endTimeStr = appointment.end_time_str ?? appointment.end_time ?? null;
 
   return Object.freeze({
     id,
@@ -37,12 +54,12 @@ const toBookingDTO = (appointment) => {
     counterMode: appointment.counter_mode ?? 'NONE',
 
     // Thời gian
-    scheduled_date: appointment.scheduled_date ?? null,
-    scheduledDate: appointment.scheduled_date ?? null,
-    start_time: appointment.start_time ?? null,
-    startTime: appointment.start_time ?? null,
-    end_time: appointment.end_time ?? null,
-    endTime: appointment.end_time ?? null,
+    scheduled_date: scheduledDateStr,
+    scheduledDate: scheduledDateStr,
+    start_time: startTimeStr,
+    startTime: startTimeStr,
+    end_time: endTimeStr,
+    endTime: endTimeStr,
     scheduled_at: appointment.scheduled_at ?? appointment.AppointmentAt ?? null,
     scheduledAt: appointment.scheduled_at ?? appointment.AppointmentAt ?? null,
     end_at: appointment.end_at ?? appointment.AppointmentEndAt ?? null,
@@ -68,6 +85,18 @@ const toBookingDTO = (appointment) => {
     preferredSurchargeTotal: surcharge,
     voucher_discount_amount: voucherDiscount,
     voucherDiscountAmount: voucherDiscount,
+    emergency_discount_amount: Number(appointment.emergency_discount_amount ?? 0),
+    emergencyDiscountAmount: Number(appointment.emergency_discount_amount ?? 0),
+    weight_adjustment_delta: Number(appointment.weight_adjustment_delta ?? 0),
+    weightAdjustmentDelta: Number(appointment.weight_adjustment_delta ?? 0),
+    booked_weight_kg:
+      appointment.booked_weight_kg !== null && appointment.booked_weight_kg !== undefined
+        ? Number(appointment.booked_weight_kg)
+        : null,
+    counter_actual_weight_kg:
+      appointment.counter_actual_weight_kg !== null && appointment.counter_actual_weight_kg !== undefined
+        ? Number(appointment.counter_actual_weight_kg)
+        : null,
     voucher_id: appointment.voucher_id ? Number(appointment.voucher_id) : null,
     voucher_code: appointment.voucher_code ?? null,
     voucherCode: appointment.voucher_code ?? null,
@@ -75,8 +104,12 @@ const toBookingDTO = (appointment) => {
     finalTotalAmount: totalAmount,
     total_amount: totalAmount,
     totalAmount,
-    paid_amount: paidAmount,
-    paidAmount,
+    paid_amount: resolvedPaidAmount,
+    paidAmount: resolvedPaidAmount,
+    service_balance_due: serviceBalanceDue,
+    serviceBalanceDue,
+    service_refund_due: serviceRefundDue,
+    serviceRefundDue,
     cancellation_fee: Number(appointment.cancellation_fee ?? 0),
     cancellationFee: Number(appointment.cancellation_fee ?? 0),
     refunded_amount: Number(appointment.refunded_amount ?? 0),
@@ -134,13 +167,115 @@ const toBookingDTO = (appointment) => {
           preferred_staff_surcharge: Number(item.preferred_staff_surcharge ?? 0),
           base_price_snapshot: Number(item.base_price_snapshot ?? item.unit_price ?? item.UnitPrice ?? 0),
           line_final_amount: Number(item.line_final_amount ?? item.total_price ?? item.base_price_snapshot ?? 0),
-          item_start_time: item.item_start_time ?? null,
-          item_end_time: item.item_end_time ?? null,
+          item_start_time: item.item_start_time_str ?? item.item_start_time ?? null,
+          item_end_time: item.item_end_time_str ?? item.item_end_time ?? null,
           duration_minutes: Number(item.duration_minutes ?? 30),
           item_status: item.item_status ?? 'WAITING',
           care_step_stage: item.care_step_stage ? Number(item.care_step_stage) : null,
         }))
       : [],
+    medical_record: appointment.medical_record
+      ? {
+          medical_record_id: Number(appointment.medical_record.medical_record_id),
+          record_code: appointment.medical_record.record_code,
+          doctor_user_id: Number(appointment.medical_record.doctor_user_id),
+          doctor_name: appointment.medical_record.doctor_name ?? null,
+          visit_date: appointment.medical_record.visit_date ?? null,
+          subjective_symptoms: appointment.medical_record.subjective_symptoms ?? null,
+          objective_findings: appointment.medical_record.objective_findings ?? null,
+          actual_weight_kg:
+            appointment.medical_record.actual_weight_kg !== null &&
+            appointment.medical_record.actual_weight_kg !== undefined
+              ? Number(appointment.medical_record.actual_weight_kg)
+              : null,
+          temperature_c:
+            appointment.medical_record.temperature_c !== null &&
+            appointment.medical_record.temperature_c !== undefined
+              ? Number(appointment.medical_record.temperature_c)
+              : null,
+          assessment_diagnosis: appointment.medical_record.assessment_diagnosis,
+          severity_level: appointment.medical_record.severity_level,
+          plan_treatment: appointment.medical_record.plan_treatment ?? null,
+          doctor_advice: appointment.medical_record.doctor_advice ?? null,
+          care_notes_for_staff: appointment.medical_record.care_notes_for_staff ?? null,
+          follow_up_date: appointment.medical_record.follow_up_date ?? null,
+          created_at: appointment.medical_record.created_at ?? null,
+        }
+      : null,
+    prescriptions: Array.isArray(appointment.prescriptions)
+      ? appointment.prescriptions.map((rx) => ({
+          prescription_id: Number(rx.prescription_id),
+          prescription_code: rx.prescription_code,
+          medical_record_id: rx.medical_record_id ? Number(rx.medical_record_id) : null,
+          appointment_id: rx.appointment_id ? Number(rx.appointment_id) : null,
+          doctor_user_id: Number(rx.doctor_user_id),
+          doctor_name: rx.doctor_name ?? null,
+          prescribed_date: rx.prescribed_date ?? null,
+          diagnosis: rx.diagnosis ?? null,
+          severity_level: rx.severity_level,
+          max_refills: Number(rx.max_refills ?? 0),
+          used_refills: Number(rx.used_refills ?? 0),
+          prescription_status: rx.prescription_status,
+          counter_payment_status: rx.counter_payment_status ?? 'NONE',
+          counter_paid_at: rx.counter_paid_at ?? null,
+          notes: rx.notes ?? null,
+          total_amount: Number(
+            rx.total_amount ??
+              (Array.isArray(rx.items)
+                ? rx.items.reduce((sum, it) => sum + Number(it.line_total ?? 0), 0)
+                : 0)
+          ),
+          items: Array.isArray(rx.items)
+            ? rx.items.map((it) => ({
+                prescription_item_id: Number(it.prescription_item_id),
+                product_id: Number(it.product_id),
+                product_code: it.product_code ?? null,
+                product_name: it.product_name,
+                unit: it.unit ?? null,
+                quantity: Number(it.quantity ?? 1),
+                dosage: it.dosage,
+                duration_days:
+                  it.duration_days !== null && it.duration_days !== undefined
+                    ? Number(it.duration_days)
+                    : null,
+                unit_price_snapshot: Number(it.unit_price_snapshot ?? 0),
+                instructions: it.instructions ?? null,
+                line_total: Number(it.line_total ?? 0),
+              }))
+            : [],
+        }))
+      : [],
+    invoice: appointment.invoice
+      ? {
+          invoice_id: Number(appointment.invoice.invoice_id),
+          invoice_code: appointment.invoice.invoice_code,
+          service_total: Number(appointment.invoice.service_total ?? 0),
+          prescription_total: Number(appointment.invoice.prescription_total ?? 0),
+          discount_total: Number(appointment.invoice.discount_total ?? 0),
+          grand_total: Number(appointment.invoice.grand_total ?? 0),
+          issued_at: appointment.invoice.issued_at ?? null,
+          notes: appointment.invoice.notes ?? null,
+        }
+      : null,
+    review: appointment.review
+      ? {
+          review_id: Number(appointment.review.review_id ?? appointment.review.id),
+          rating: Number(appointment.review.rating ?? 5),
+          comment: appointment.review.comment ?? null,
+          review_status: appointment.review.review_status ?? 'PUBLISHED',
+          is_reported: Boolean(appointment.review.is_reported),
+          created_at: appointment.review.created_at ?? null,
+        }
+      : appointment.service_review_id
+        ? {
+            review_id: Number(appointment.service_review_id),
+            rating: Number(appointment.service_review_rating ?? 5),
+            comment: appointment.service_review_comment ?? null,
+            review_status: appointment.service_review_status ?? 'PUBLISHED',
+            is_reported: Boolean(appointment.service_review_is_reported),
+            created_at: appointment.service_review_created_at ?? null,
+          }
+        : null,
   });
 };
 

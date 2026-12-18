@@ -7,7 +7,10 @@ import {
   Star,
 } from 'lucide-react';
 import type { Booking, Language, ReviewStaffRole } from '@/types';
-import { resolveBookingStaffInfo } from '@/data/doctorsDirectory';
+import {
+  resolveLiveBookingStaffInfo,
+  useLiveDoctorsDirectory,
+} from '@/sync/liveBookingStaff';
 import {
   formatIsoDateForDisplay,
   resolveServiceBySlugOrName,
@@ -43,17 +46,18 @@ export const BookingReviewsSection = ({
     pendingBookings.length > 0 ? 'pending' : 'reviewed'
   );
   const [roleFilter, setRoleFilter] = useState<RoleFilter>('all');
+  const liveDoctors = useLiveDoctorsDirectory();
 
   const filteredPending = useMemo(
     () =>
       roleFilter === 'all'
         ? pendingBookings
         : pendingBookings.filter((bk) =>
-            resolveBookingStaffInfo(bk).targets.some(
+            resolveLiveBookingStaffInfo(bk, liveDoctors).targets.some(
               (t) => t.staffRole === roleFilter
             )
           ),
-    [pendingBookings, roleFilter]
+    [pendingBookings, roleFilter, liveDoctors]
   );
 
   const filteredReviewed = useMemo(
@@ -61,11 +65,11 @@ export const BookingReviewsSection = ({
       roleFilter === 'all'
         ? reviewedBookings
         : reviewedBookings.filter((bk) =>
-            resolveBookingStaffInfo(bk).targets.some(
+            resolveLiveBookingStaffInfo(bk, liveDoctors).targets.some(
               (t) => t.staffRole === roleFilter
             )
           ),
-    [reviewedBookings, roleFilter]
+    [reviewedBookings, roleFilter, liveDoctors]
   );
 
   return (
@@ -191,7 +195,7 @@ export const BookingReviewsSection = ({
           <div className="space-y-3.5">
             {filteredPending.map((bk) => {
               const codeStr = bk.code || bk.id;
-              const staffInfo = resolveBookingStaffInfo(bk);
+              const staffInfo = resolveLiveBookingStaffInfo(bk, liveDoctors);
               const srv = resolveServiceBySlugOrName(
                 bk.serviceSlug || bk.service
               );
@@ -333,7 +337,7 @@ export const BookingReviewsSection = ({
             {filteredReviewed.map((bk) => {
               const rev = bk.review!;
               const codeStr = bk.code || bk.id;
-              const staffInfo = resolveBookingStaffInfo(bk);
+              const staffInfo = resolveLiveBookingStaffInfo(bk, liveDoctors);
               const srv = resolveServiceBySlugOrName(
                 bk.serviceSlug || bk.service
               );

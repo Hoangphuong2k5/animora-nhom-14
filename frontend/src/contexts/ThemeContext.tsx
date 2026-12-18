@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useEffect, useCallback, useSyncExternalStore } from 'react';
 
 interface ThemeContextType {
   darkMode: boolean;
@@ -10,11 +10,47 @@ interface ThemeContextType {
 
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
 
+const themeListeners = new Set<() => void>();
+let inMemoryDark: boolean | null = null;
+
+function subscribeTheme(listener: () => void) {
+  themeListeners.add(listener);
+  if (typeof window !== 'undefined') {
+    window.addEventListener('storage', listener);
+  }
+  return () => {
+    themeListeners.delete(listener);
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('storage', listener);
+    }
+  };
+}
+
+function getClientDarkMode(): boolean {
+  if (inMemoryDark !== null) return inMemoryDark;
+  try {
+    const saved = localStorage.getItem('animora_theme');
+    if (saved !== null) {
+      return saved === 'dark';
+    }
+    if (typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+      return true;
+    }
+  } catch {
+    // ignore
+  }
+  return false;
+}
+
+function getServerDarkMode(): boolean {
+  return false;
+}
+
 export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
-  const [darkMode, setDarkModeState] = useState<boolean>(false);
+  const darkMode = useSyncExternalStore(subscribeTheme, getClientDarkMode, getServerDarkMode);
 
   // Sync DOM with dark mode state
-  const applyTheme = useCallback((isDark: boolean) => {
+  const applyThemeDom = useCallback((isDark: boolean) => {
     if (typeof document === 'undefined') return;
     const root = document.documentElement;
     const theme = isDark ? 'dark' : 'light';
@@ -24,42 +60,26 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
     } else {
       root.classList.remove('dark');
     }
-    try {
-      localStorage.setItem('animora_theme', theme);
-    } catch {
-      // ignore
-    }
   }, []);
 
-  // Initialize theme from localStorage / media query on mount
   useEffect(() => {
+    applyThemeDom(darkMode);
+  }, [darkMode, applyThemeDom]);
+
+  const setDarkMode = useCallback((val: boolean) => {
+    inMemoryDark = val;
+    applyThemeDom(val);
     try {
-      const saved = localStorage.getItem('animora_theme');
-      let initialDark = false;
-      if (saved !== null) {
-        initialDark = saved === 'dark';
-      } else if (typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
-        initialDark = true;
-      }
-      setDarkModeState(initialDark);
-      applyTheme(initialDark);
+      localStorage.setItem('animora_theme', val ? 'dark' : 'light');
     } catch {
       // ignore
     }
-  }, [applyTheme]);
+    themeListeners.forEach((listener) => listener());
+  }, [applyThemeDom]);
 
   const toggleDarkMode = useCallback(() => {
-    setDarkModeState((prev) => {
-      const next = !prev;
-      applyTheme(next);
-      return next;
-    });
-  }, [applyTheme]);
-
-  const setDarkMode = useCallback((val: boolean) => {
-    setDarkModeState(val);
-    applyTheme(val);
-  }, [applyTheme]);
+    setDarkMode(!getClientDarkMode());
+  }, [setDarkMode]);
 
   return (
     <ThemeContext.Provider value={{ darkMode, toggleDarkMode, setDarkMode }}>

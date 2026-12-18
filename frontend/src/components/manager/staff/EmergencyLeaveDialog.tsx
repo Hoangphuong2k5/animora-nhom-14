@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Calendar,
@@ -11,17 +11,18 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { formatDateDdMmYyyy, getTodayLocalIso } from "@/utils/dateFormat";
-import { isSundayDateIso } from "@/utils/expertPolicy";
+import { isSundayDateIso } from "@/policies/expertPolicy";
 import {
-  createEmergencyLeaveByManager,
-  previewEmergencyLeaveImpact,
-} from "@/utils/clinicalSync";
-import {
-  DEFAULT_RECEPTIONIST_PROFILE,
-  createUrgentReceptionistLeaveByManager,
-  evaluateReceptionistMonthlyLeaveQuota,
-  readReceptionistLeaveRequests,
-} from "@/data/receptionistOpsData";
+  createManagerEmergencyLeaveApi,
+  fetchManagerBookingsApi,
+  fetchManagerExtraShiftsApi,
+  fetchManagerLeavesApi,
+  fetchManagerStaffApi,
+  type ExtraShiftRow,
+  type ManagerBookingRow,
+  type ManagerLeaveRow,
+  type SubordinateStaffRow,
+} from "@/services/animora/managerApi";
 import {
   Dialog,
   DialogContent,
@@ -62,135 +63,287 @@ export function EmergencyLeaveDialog({
   onCreated,
 }: EmergencyLeaveDialogProps) {
   const dateInputRef = useRef<HTMLInputElement>(null);
-  const todayIso = useMemo(
-    () => (typeof window !== "undefined" ? getTodayLocalIso() : "2026-11-24"),
-    []
-  );
-
-  const [staffId, setStaffId] = useState<string>("exp-vet-01");
-  const [date, setDate] = useState<string>(todayIso);
+  const [todayIso, setTodayIso] = useState<string>("");
+  const [allStaff, setAllStaff] = useState<SubordinateStaffRow[]>([]);
+  const [allLeaves, setAllLeaves] = useState<ManagerLeaveRow[]>([]);
+  const [allBookings, setAllBookings] = useState<ManagerBookingRow[]>([]);
+  const [allExtraShifts, setAllExtraShifts] = useState<ExtraShiftRow[]>([]);
+  const [staffId, setStaffId] = useState<string>("");
+  const [date, setDate] = useState<string>("");
   const [reason, setReason] = useState<string>("");
   const [coverStaffName, setCoverStaffName] = useState<string>("");
+  const [submitting, setSubmitting] = useState(false);
 
-  const isReceptionist = staffId === DEFAULT_RECEPTIONIST_PROFILE.id;
-  const isPastDate = Boolean(date && date < todayIso);
-  const isSunday = Boolean(date && isSundayDateIso(date));
+  void managerDisplayName;
+
+  useEffect(() => {
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      const t = getTodayLocalIso();
+      setTodayIso(t);
+      setDate((prev) => prev || t);
+    });
+    if (open) {
+      void Promise.all([
+        fetchManagerStaffApi(),
+        fetchManagerLeavesApi().catch(() => [] as ManagerLeaveRow[]),
+        fetchManagerBookingsApi().catch(() => [] as ManagerBookingRow[]),
+        fetchManagerExtraShiftsApi().catch(() => [] as ExtraShiftRow[]),
+      ])
+        .then(([rows, leaves, bookings, extraShifts]) => {
+          if (cancelled) return;
+          setAllStaff(rows);
+          setAllLeaves(leaves);
+          setAllBookings(bookings);
+          setAllExtraShifts(extraShifts);
+          if (rows.length > 0) {
+            setStaffId((prev) => prev || String(rows[0].user_id));
+          }
+        })
+        .catch(() => {});
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
 
   const staffOptions = useMemo(() => {
-    const experts = expertProfiles.map((p) => ({
+    if (allStaff.length > 0) {
+      return allStaff.map((s) => ({
+        id: String(s.user_id),
+        fullName: s.full_name,
+        role: (s.staff_role === "BS"
+          ? "vet"
+          : s.staff_role === "LT"
+            ? "receptionist"
+            : "care") as "vet" | "care" | "receptionist",
+        roleLabel:
+          s.staff_role === "BS"
+            ? "Bác sĩ thú y"
+            : s.staff_role === "LT"
+              ? "Lễ tân"
+              : "NV Chăm sóc",
+      }));
+    }
+    return expertProfiles.map((p) => ({
       id: p.id,
       fullName: p.fullName,
-      role: (p.expertType === "vet" ? "vet" : "care") as "vet" | "care" | "receptionist",
+      role: (p.expertType === "vet" ? "vet" : "care") as
+        | "vet"
+        | "care"
+        | "receptionist",
       roleLabel: p.expertType === "vet" ? "Bác sĩ thú y" : "NV Chăm sóc",
     }));
-    return [
-      ...experts,
-      {
-        id: DEFAULT_RECEPTIONIST_PROFILE.id,
-        fullName: DEFAULT_RECEPTIONIST_PROFILE.fullName,
-        role: "receptionist" as const,
-        roleLabel: "Lễ tân",
-      },
-    ];
-  }, [expertProfiles]);
+  }, [allStaff, expertProfiles]);
 
-  const selectedStaff = staffOptions.find((s) => s.id === staffId) ?? staffOptions[0];
+  const selectedStaff =
+    staffOptions.find((s) => s.id === staffId) ?? staffOptions[0];
+  const isReceptionist = selectedStaff?.role === "receptionist";
+  const isPastDate = Boolean(todayIso && date && date < todayIso);
+  const isSunday = Boolean(date && isSundayDateIso(date));
 
   const expertPreview = useMemo(() => {
-    if (!open || isReceptionist || !date || isPastDate || isSunday) return null;
-    return previewEmergencyLeaveImpact(staffId, date);
-  }, [open, isReceptionist, staffId, date, isPastDate, isSunday]);
+    if (!open || !selectedStaff || isReceptionist || !date || isPastDate || isSunday) {
+      return null;
+    }
+    const ym = date.slice(0, 7);
+    const usedDaysBefore = allLeaves.filter(
+      (l) =>
+        String(l.staff_user_id) === selectedStaff.id &&
+        String(l.leave_status || "").toUpperCase() === "APPROVED" &&
+        String(l.leave_date || "").slice(0, 7) === ym
+    ).length;
+    const hasPendingSameDate = allLeaves.some(
+      (l) =>
+        String(l.staff_user_id) === selectedStaff.id &&
+        String(l.leave_status || "").toUpperCase() === "PENDING" &&
+        String(l.leave_date || "").slice(0, 10) === date
+    );
+    const roleCode = selectedStaff.role === "vet" ? "BS" : "NVCS";
+    const approvedLeaveOnDate = new Set(
+      allLeaves
+        .filter(
+          (l) =>
+            String(l.leave_date || "").slice(0, 10) === date &&
+            String(l.leave_status || "").toUpperCase() === "APPROVED"
+        )
+        .map((l) => String(l.staff_user_id))
+    );
+    const freePeers = allStaff.filter(
+      (s) =>
+        s.staff_role === roleCode &&
+        Boolean(s.is_active) &&
+        String(s.user_id) !== selectedStaff.id &&
+        !approvedLeaveOnDate.has(String(s.user_id))
+    );
+    const dayBookings = allBookings.filter(
+      (b) =>
+        String(b.scheduled_date || "").slice(0, 10) === date &&
+        !["CANCELLED", "NO_SHOW", "HOLD_EXPIRED", "COMPLETED"].includes(
+          String(b.appointment_status || "").toUpperCase()
+        )
+    );
+    const staffDayBookings = dayBookings.filter(
+      (b) => String(b.staff_user_id ?? "") === selectedStaff.id
+    );
+    const plannedAutoReassign: ManagerBookingRow[] = [];
+    const plannedNeedsCoordination: ManagerBookingRow[] = [];
+    for (const b of staffDayBookings) {
+      const isPref =
+        Boolean(b.is_preferred_staff) || Number(b.preferred_surcharge_total ?? 0) > 0;
+      if (isPref || freePeers.length === 0) {
+        plannedNeedsCoordination.push(b);
+      } else {
+        plannedAutoReassign.push(b);
+      }
+    }
+    const invalidatedSupplementalCount = allExtraShifts.filter(
+      (es) =>
+        String(es.staff_user_id) === selectedStaff.id &&
+        String(es.work_date || "").slice(0, 10) === date
+    ).length;
+
+    return {
+      usedDaysBefore,
+      maxDays: 4,
+      willExceedQuota: usedDaysBefore >= 4,
+      hasPendingSameDate,
+      willLeaveZeroVets: roleCode === "BS" && freePeers.length === 0,
+      plannedAutoReassign,
+      plannedNeedsCoordination,
+      invalidatedSupplementalCount,
+    };
+  }, [
+    open,
+    selectedStaff,
+    isReceptionist,
+    date,
+    isPastDate,
+    isSunday,
+    allLeaves,
+    allStaff,
+    allBookings,
+    allExtraShifts,
+  ]);
 
   const recPreview = useMemo(() => {
-    if (!open || !isReceptionist || !date || isPastDate || isSunday) return null;
-    const allRec = readReceptionistLeaveRequests();
-    const hasPendingSameDate = allRec.some(
-      (r) => r.staffId === staffId && r.date === date && r.status === "pending"
-    );
-    const withoutPending = hasPendingSameDate
-      ? allRec.filter(
-          (r) => !(r.staffId === staffId && r.date === date && r.status === "pending")
-        )
-      : allRec;
-    const quota = evaluateReceptionistMonthlyLeaveQuota(
-      withoutPending,
-      staffId,
-      date
+    if (!open || !selectedStaff || !isReceptionist || !date || isPastDate || isSunday) {
+      return null;
+    }
+    const ym = date.slice(0, 7);
+    const usedDaysBefore = allLeaves.filter(
+      (l) =>
+        String(l.staff_user_id) === selectedStaff.id &&
+        String(l.leave_status || "").toUpperCase() === "APPROVED" &&
+        String(l.leave_date || "").slice(0, 7) === ym
+    ).length;
+    const hasPendingSameDate = allLeaves.some(
+      (l) =>
+        String(l.staff_user_id) === selectedStaff.id &&
+        String(l.leave_status || "").toUpperCase() === "PENDING" &&
+        String(l.leave_date || "").slice(0, 10) === date
     );
     return {
-      usedDaysBefore: quota.usedDays,
-      maxDays: quota.maxDays,
-      willExceedQuota: quota.exceedsOnNewRequest,
+      usedDaysBefore,
+      maxDays: 4,
+      willExceedQuota: usedDaysBefore >= 4,
       hasPendingSameDate,
     };
-  }, [open, isReceptionist, staffId, date, isPastDate, isSunday]);
+  }, [open, selectedStaff, isReceptionist, date, isPastDate, isSunday, allLeaves]);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isPastDate || isSunday) return;
+    if (isPastDate || isSunday || !selectedStaff || submitting) return;
 
-    if (isReceptionist) {
-      const res = createUrgentReceptionistLeaveByManager({
-        staffId: DEFAULT_RECEPTIONIST_PROFILE.id,
-        staffName: DEFAULT_RECEPTIONIST_PROFILE.fullName,
-        staffEmail: DEFAULT_RECEPTIONIST_PROFILE.email,
-        date,
-        reason,
-        coverStaffName,
-        managerName: managerDisplayName,
+    const numericStaffId = Number(selectedStaff.id);
+    if (!Number.isFinite(numericStaffId) || numericStaffId <= 0) {
+      toast.error("Mã nhân sự không hợp lệ.");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const cleanCoverName = coverStaffName.trim();
+      const created = await createManagerEmergencyLeaveApi({
+        staffUserId: numericStaffId,
+        leaveDate: date,
+        leaveReasonGroup: "EMERGENCY",
+        reasonDetail: reason.trim(),
+        ...(isReceptionist ? { replacementStaffNote: cleanCoverName } : {}),
       });
-      if (!res.ok) {
-        toast.error(res.error || "Không thể tạo hộ nghỉ gấp cho Lễ tân.");
-        return;
-      }
       onCreated({
-        staffName: DEFAULT_RECEPTIONIST_PROFILE.fullName,
-        role: "receptionist",
+        staffName: selectedStaff.fullName,
+        role: selectedStaff.role,
         date,
-        autoReassigned: [],
-        needsCoordination: [],
-        exceedsMonthlyLeaveLimit: res.exceedsMonthlyLeaveLimit,
-        mergedPendingLeave: res.mergedPendingLeave,
-        coverStaffName: coverStaffName.trim(),
+        autoReassigned: (created?.autoReassigned || []).map((a) => {
+          const [startTime = "09:00", endTime = "10:00"] = String(
+            a.timeSlot || ""
+          )
+            .split("-")
+            .map((s) => s.trim());
+          return {
+            bookingId: a.bookingId,
+            bookingCode: a.bookingCode,
+            customerName: a.customerName,
+            petName: a.petName,
+            serviceName: a.serviceName,
+            timeSlot: a.timeSlot,
+            startTime,
+            endTime,
+            isPreferredStaff: false,
+            fromStaffId: selectedStaff.id,
+            fromStaffName: selectedStaff.fullName,
+            toStaffId: "",
+            toStaffName: a.newStaffName || "Đồng nghiệp",
+          };
+        }),
+        needsCoordination: (created?.needsCoordination || []).map((n) => {
+          const [startTime = "09:00", endTime = "10:00"] = String(
+            n.timeSlot || ""
+          )
+            .split("-")
+            .map((s) => s.trim());
+          return {
+            bookingId: n.bookingId,
+            bookingCode: n.bookingCode,
+            customerName: n.customerName,
+            petName: n.petName,
+            serviceName: n.serviceName,
+            timeSlot: n.timeSlot,
+            startTime,
+            endTime,
+            isPreferredStaff: true,
+            fromStaffId: selectedStaff.id,
+            fromStaffName: selectedStaff.fullName,
+            reason: n.reason,
+          };
+        }),
+        exceedsMonthlyLeaveLimit: Boolean(created?.isOverQuotaUnpaid),
+        mergedPendingLeave: Boolean(created?.mergedPendingLeave),
+        invalidatedSupplementalCount: Number(created?.invalidatedExtraShifts ?? 0),
+        ...(isReceptionist ? { coverStaffName: coverStaffName.trim() } : {}),
       });
       setReason("");
       setCoverStaffName("");
       onOpenChange(false);
       toast.success(
-        `Đã tạo hộ Nghỉ gấp cho ${DEFAULT_RECEPTIONIST_PROFILE.fullName} (Trực thay: ${coverStaffName.trim()}).`
+        `Đã tạo Nghỉ đột xuất cho ${selectedStaff.fullName}!`
       );
-      return;
+    } catch (err) {
+      toast.error(
+        err instanceof Error
+          ? err.message
+          : "Không thể tạo bản ghi nghỉ đột xuất."
+      );
+    } finally {
+      setSubmitting(false);
     }
-
-    const res = createEmergencyLeaveByManager(
-      staffId,
-      date,
-      reason,
-      managerDisplayName
-    );
-    if (!res.ok) {
-      toast.error(res.error || "Không thể tạo bản ghi nghỉ đột xuất.");
-      return;
-    }
-    const staffName = selectedStaff?.fullName || staffId;
-    onCreated({
-      staffName,
-      role: selectedStaff?.role === "vet" ? "vet" : "care",
-      date,
-      autoReassigned: res.autoReassigned,
-      needsCoordination: res.needsCoordination,
-      exceedsMonthlyLeaveLimit: res.exceedsMonthlyLeaveLimit,
-      mergedPendingLeave: res.mergedPendingLeave,
-      invalidatedSupplementalCount: res.invalidatedSupplementalCount,
-    });
-    setReason("");
-    onOpenChange(false);
-    toast.success(
-      `Đã tạo Nghỉ đột xuất cho ${staffName}: tự chuyển ${res.autoReassigned.length} ca · cần điều phối ${res.needsCoordination.length} ca.`
-    );
   };
 
   const canSubmit =
+    !submitting &&
+    Boolean(selectedStaff) &&
     !isPastDate &&
     !isSunday &&
     reason.trim().length >= 4 &&

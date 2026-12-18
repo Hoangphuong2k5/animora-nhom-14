@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import { ROUTES } from "@/constants/config.constant";
 import { useLiveDashboardSnapshot } from "@/hooks/portal/useLiveDashboardSnapshot";
-import type { DashboardPeriodKey } from "@/utils/dashboardPolicy";
+import type { DashboardPeriodKey } from "@/policies/dashboardPolicy";
 import {
   AdminGovernanceSection,
   AdminSystemAuditDrawer,
@@ -31,7 +31,7 @@ const PERIOD_TABS: ReadonlyArray<{ id: DashboardPeriodKey; label: string }> = [
 export default function AdminDashboardPage() {
   const [period, setPeriod] = useState<DashboardPeriodKey>("30d");
   const [isAuditDrawerOpen, setIsAuditDrawerOpen] = useState(false);
-  const { snapshot } = useLiveDashboardSnapshot(period);
+  const { snapshot, error, reload } = useLiveDashboardSnapshot(period, { portal: "admin" });
 
   const summary = snapshot?.adminSummary;
 
@@ -102,6 +102,24 @@ export default function AdminDashboardPage() {
 
   return (
     <div className="space-y-8 animate-fade-in pb-12">
+      {error && (
+        <div
+          role="alert"
+          className="rounded-2xl border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-950/30 px-4 py-3 text-xs text-amber-800 dark:text-amber-300 flex items-center justify-between gap-3"
+        >
+          <span className="flex items-center gap-2 font-medium">
+            <ShieldAlert className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+            <span>{error}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => void reload()}
+            className="px-3 py-1 rounded-lg bg-amber-600 text-white font-bold hover:bg-amber-700 transition-colors shrink-0 cursor-pointer"
+          >
+            Thử lại
+          </button>
+        </div>
+      )}
       <PortalWelcomeHero
         badgeText="Admin · Giám Sát Hệ Sinh Thái & Phân Quyền"
         title="Xin chào, Animora Administrator!"

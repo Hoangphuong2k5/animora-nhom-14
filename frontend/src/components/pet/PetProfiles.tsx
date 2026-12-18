@@ -1,6 +1,6 @@
 'use client';
 
-import { EyeOff, Lock, PawPrint, Plus, Sparkles } from 'lucide-react';
+import { AlertCircle, EyeOff, Loader2, Lock, PawPrint, Plus, RotateCcw, Sparkles } from 'lucide-react';
 import { Pet, Vaccination, Language, Booking, UserAccount } from '@/types';
 import type { Prescription } from '@/types/expert.type';
 import { usePetProfilesState } from '@/hooks/pet/usePetProfilesState';
@@ -208,7 +208,34 @@ export const PetProfiles = ({
           </div>
         </div>
 
-        {!state.activePet ? (
+        {state.loading ? (
+          <div data-testid="pet-profiles-loading" className="animora-card p-10 text-center space-y-3">
+            <Loader2 className="w-8 h-8 mx-auto animate-spin" style={{ color: 'var(--primary)' }} />
+            <p className="text-sm font-semibold" style={{ color: 'var(--text-muted)' }}>
+              {lang === 'vi' ? 'Đang tải hồ sơ thú cưng từ máy chủ...' : 'Loading pet profiles...'}
+            </p>
+          </div>
+        ) : state.error ? (
+          <div data-testid="pet-profiles-error" className="animora-card p-10 text-center space-y-4">
+            <AlertCircle className="w-10 h-10 mx-auto text-rose-500" />
+            <div className="space-y-1">
+              <h3 className="font-heading text-xl font-bold" style={{ color: 'var(--text)' }}>
+                {lang === 'vi' ? 'Không thể tải hồ sơ thú cưng' : 'Could not load pet profiles'}
+              </h3>
+              <p className="text-sm" style={{ color: 'var(--text-muted)' }}>
+                {state.error}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void state.refetch()}
+              className="btn-primary px-6 py-2.5 text-sm font-bold inline-flex items-center gap-2 cursor-pointer"
+            >
+              <RotateCcw className="w-4 h-4" />
+              <span>{lang === 'vi' ? 'Thử lại' : 'Retry'}</span>
+            </button>
+          </div>
+        ) : !state.activePet ? (
           <div className="animora-card p-10 text-center space-y-4">
             <div
               className="w-14 h-14 mx-auto rounded-full flex items-center justify-center border"
@@ -287,9 +314,11 @@ export const PetProfiles = ({
                   hasVaccinationHistory={state.petRecords.some(
                     (r) => r.type === 'vaccine'
                   )}
+                  isUploadingPhoto={state.isUploadingPhoto}
                   onOpenWeightModal={() => state.setIsWeightModalOpen(true)}
                   onEditPet={() => state.setIsEditPetModalOpen(true)}
                   onDeletePet={() => state.setIsDeletePetModalOpen(true)}
+                  onUpdatePetPhoto={state.updatePetPhoto}
                   onAppendCustomerNote={state.appendCustomerNote}
                 />
 
@@ -334,8 +363,8 @@ export const PetProfiles = ({
               className="btn-secondary px-7 py-3 text-[15px] font-bold cursor-pointer focus-visible:outline-2 focus-visible:outline-[#FF7F6B]"
             >
               {lang === 'vi'
-                ? 'Mở trang Sổ sức khỏe & Chuyên gia dinh dưỡng hàng ngày →'
-                : 'Open Full Health Record & Daily Nutrition Planner →'}
+                ? 'Mở đầy đủ Sổ sức khỏe & Đơn thuốc của bé →'
+                : 'Open Full Pet Health Record & Prescriptions →'}
             </button>
           </div>
         )}

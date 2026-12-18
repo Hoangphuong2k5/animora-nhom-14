@@ -99,9 +99,6 @@ export interface ExpertPet {
   medicalLocked?: boolean;
   /** Lịch sử Audit Log các lần Bác sĩ cập nhật cân nặng, dị ứng, hành vi, triệt sản */
   medicalUpdateLogs?: PetMedicalAuditLogEntry[];
-  /** Trạng thái thú cưng đã bị Khách hàng ẩn trên cổng cá nhân (chỉ đọc lịch sử, không đặt lịch mới) */
-  isHidden?: boolean;
-  hiddenAt?: string;
   createdByExpertId?: string;
 }
 
@@ -138,22 +135,63 @@ export interface ServiceProgressEntry {
   updatedBy: string;
 }
 
+export interface ExpertBookingServiceItem {
+  appointmentItemId: number;
+  sequenceOrder: number;
+  serviceId: string;
+  serviceName: string;
+  serviceKind?: string;
+  staffName?: string;
+  startTime?: string;
+  endTime?: string;
+  durationMinutes?: number;
+  isPreferredStaff?: boolean;
+  basePrice: number;
+  preferredStaffSurcharge: number;
+  lineFinalAmount: number;
+  itemStatus?: string;
+}
+
 export interface ExpertAppointment {
   id: string;
+  appointmentId?: number;
+  appointmentItemId?: number;
+  mergedAppointmentItemIds?: number[];
   code: string;
   expertId: string;
   petId: string;
   ownerId: string;
   serviceId: string;
+  serviceName?: string;
+  bookingServiceNames?: string;
+  bookingItems?: ExpertBookingServiceItem[];
   /** ISO "YYYY-MM-DDTHH:mm" theo giờ địa phương */
   startAt: string;
+  /** Giờ kết thúc "HH:mm" theo SQL Server */
+  endTime?: string;
   status: ExpertAppointmentStatus;
   paymentTiming: PaymentTiming;
   paymentState: PaymentState;
   /** Cờ đánh dấu lịch hẹn do khách chọn đích danh nhân sự này (true) hay hệ thống tự gán (false/undefined) */
   isPreferredStaff?: boolean;
-  /** Phụ phí +10% khi khách chọn đích danh nhân sự này */
+  /** Giá dịch vụ gốc đã chốt lúc đặt (từ SQL Server) */
+  basePrice?: number;
+  /** Phụ phí chọn đích danh (+10%) từ SQL Server */
   preferredStaffSurcharge?: number;
+  /** Giảm giá voucher từ SQL Server */
+  voucherDiscountAmount?: number;
+  /** Chênh lệch giá do cân lại thực tế tại quầy */
+  weightAdjustmentDelta?: number;
+  /** Thành tiền dòng dịch vụ từ SQL Server (`appointment_items.line_final_amount`) */
+  lineFinalAmount?: number;
+  /** Tổng giá trị đơn từ SQL Server (`appointments.final_total_amount`) */
+  finalTotalAmount?: number;
+  /** Số tiền khách đã thanh toán (`appointments.paid_amount`) */
+  paidAmount?: number;
+  /** Số dư dịch vụ còn thiếu cần thu thêm (`final_total_amount - paid_amount`) */
+  serviceBalanceDue?: number;
+  /** Cân nặng lúc khách đặt lịch (`appointments.booked_weight_kg`) */
+  bookedWeightKg?: number;
   customerNote?: string;
   createdAt: string;
   /** Thời điểm Lễ tân xác nhận khách đã đến (check-in tại quầy) */
@@ -237,9 +275,12 @@ export interface HealthEntry {
   petId: string;
   kind: HealthEntryKind;
   date: string;
+  performedDate?: string;
   title: string;
   detail?: string;
   nextDueDate?: string;
+  reminderStatus?: string;
+  medicalRecordId?: string;
   authorId?: string;
   authorName?: string;
 }
@@ -254,9 +295,12 @@ export type DiseaseSeverity = "mild" | "severe";
 
 export interface MedicalRecord {
   id: string;
+  recordCode?: string;
   petId: string;
   appointmentId?: string;
+  appointmentCode?: string;
   expertId: string;
+  doctorName?: string;
   date: string;
   symptoms: string;
   diagnosis: string;
@@ -264,6 +308,8 @@ export interface MedicalRecord {
   weightKg: number;
   temperatureC: number;
   note?: string;
+  planTreatment?: string;
+  doctorAdvice?: string;
   nextVaccineDate?: string;
   nextDewormDate?: string;
   revisitDate?: string;
@@ -285,7 +331,14 @@ export interface MedicineItem {
 }
 
 export interface PrescriptionLine {
+  prescriptionItemId?: string;
   medicineId: string;
+  medicineName?: string;
+  unit?: string;
+  unitPrice?: number;
+  lineTotal?: number;
+  stockQuantity?: number;
+  quantity?: number;
   dosage: string;
   days: number;
   instruction: string;
@@ -303,9 +356,11 @@ export interface Prescription {
   id: string;
   code: string;
   expertId: string;
+  doctorName?: string;
   petId: string;
   ownerId: string;
   appointmentId?: string;
+  appointmentCode?: string;
   medicalRecordId?: string;
   issuedAt: string;
   diagnosis: string;
@@ -315,6 +370,10 @@ export interface Prescription {
   refillInstruction?: string;
   refillsUsed: number;
   refillLog: RefillLogEntry[];
+  counterPaymentStatus?: "NONE" | "PAID_AT_COUNTER" | string;
+  counterPaidAt?: string | null;
+  prescriptionStatus?: string;
+  totalAmount?: number;
   note?: string;
 }
 
@@ -360,8 +419,6 @@ export interface MedicineBoxItem {
   minShelfThreshold: number;
   /** Mặt hàng mới được nhập vào kho nhưng chưa từng lên kệ (shelfStock = 0) */
   isNewInWarehouse?: boolean;
-  /** True nếu sản phẩm thuộc nhóm Thuốc kê đơn (Cần đơn BS - v1.5 Module 6.3) */
-  requiresPrescription?: boolean;
   /** True nếu sản phẩm đã bị Quản lý ngừng kinh doanh khỏi danh mục Shop */
   isHidden?: boolean;
   lastUpdatedAt: string;
@@ -396,15 +453,14 @@ export interface MedicineBoxRequest {
   createdAt: string;
   reviewedAt?: string;
   adminNote?: string;
+  /** Mã đơn đặt hàng NCC đã gộp đề xuất này (nếu đã lên PO) */
+  linkedPoCode?: string;
 }
 
 export type MedicineBoxLogAction =
   | "po_allocation"
   | "request_add"
   | "usage"
-  | "sale"
-  | "sale_return"
-  | "adjustment"
   | "remove_return"
   | "remove_dispose"
   | "discontinue";
@@ -430,6 +486,8 @@ export interface ExpertNotification {
   id: string;
   expertId: string;
   type: ExpertNotificationType;
+  severity?: "info" | "warning" | "urgent";
+  notificationCode?: string;
   title: { vi: string; en: string };
   body: { vi: string; en: string };
   at: string;

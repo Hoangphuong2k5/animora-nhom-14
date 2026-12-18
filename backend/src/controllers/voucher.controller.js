@@ -7,7 +7,11 @@ class VoucherController {
     this.voucherService = voucherService;
 
     this.listVouchers = asyncHandler(this.listVouchers.bind(this));
+    this.listAvailableVouchers = asyncHandler(this.listAvailableVouchers.bind(this));
+    this.listUsageHistory = asyncHandler(this.listUsageHistory.bind(this));
+    this.listAuditLogs = asyncHandler(this.listAuditLogs.bind(this));
     this.createVoucher = asyncHandler(this.createVoucher.bind(this));
+    this.updateVoucher = asyncHandler(this.updateVoucher.bind(this));
     this.toggleVoucherStatus = asyncHandler(this.toggleVoucherStatus.bind(this));
     this.deleteVoucher = asyncHandler(this.deleteVoucher.bind(this));
     this.validateVoucher = asyncHandler(this.validateVoucher.bind(this));
@@ -34,6 +38,11 @@ class VoucherController {
     );
   }
 
+  async listAvailableVouchers(req, res) {
+    const items = await this.voucherService.listAvailableVouchers(req.user, req.query);
+    return successResponse(res, items, 'Lấy danh sách voucher khả dụng thành công');
+  }
+
   async createVoucher(req, res) {
     const created = await this.voucherService.createVoucher(
       req.user,
@@ -41,6 +50,26 @@ class VoucherController {
       this.getRequestMeta(req)
     );
     return successResponse(res, created, 'Tạo voucher thành công', 201);
+  }
+
+  async updateVoucher(req, res) {
+    const updated = await this.voucherService.updateVoucher(
+      req.user,
+      req.params.id,
+      req.body,
+      this.getRequestMeta(req)
+    );
+    return successResponse(res, updated, 'Cập nhật voucher thành công');
+  }
+
+  async listUsageHistory(req, res) {
+    const items = await this.voucherService.listUsageHistory(req.query);
+    return successResponse(res, items, 'Lấy lịch sử sử dụng voucher thành công');
+  }
+
+  async listAuditLogs(req, res) {
+    const items = await this.voucherService.listAuditLogs(req.query);
+    return successResponse(res, items, 'Lấy nhật ký audit voucher thành công');
   }
 
   async toggleVoucherStatus(req, res) {

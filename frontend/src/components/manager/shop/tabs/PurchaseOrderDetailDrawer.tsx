@@ -41,7 +41,7 @@ import {
 import {
   formatPoLogTimestamp,
   getEffectivePoLogs,
-} from "@/utils/poLifecycleLog";
+} from "@/sync/poLifecycleLog";
 import type { SupplierItem } from "@/components/manager/shop/shopTypesAndData";
 
 interface PurchaseOrderDetailDrawerProps {
@@ -53,6 +53,7 @@ interface PurchaseOrderDetailDrawerProps {
   onEditDraft?: (po: PurchaseOrder) => void;
   onSendDraft?: (po: PurchaseOrder) => void;
   onDeleteDraft?: (po: PurchaseOrder) => void;
+  onAcceptSupplierAdjustment?: (po: PurchaseOrder) => void;
   onRequestCancelPO?: (po: PurchaseOrder) => void;
   onMarkReceivedAtDock?: (po: PurchaseOrder) => void;
   onOpenReceiveModal?: (po: PurchaseOrder) => void;
@@ -98,6 +99,7 @@ function getStatusBadgeClass(status: PurchaseOrder["status"]): string {
     case "received_at_dock":
       return "bg-teal-500/15 text-teal-600 dark:text-teal-400 border-teal-500/30";
     case "received_partial":
+    case "supplier_adjusted":
       return "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30";
     case "delivering":
     case "supplier_confirmed":
@@ -122,6 +124,7 @@ function buildMilestoneStepper(po: PurchaseOrder): MilestoneSummary[] {
   const isRejected = s === "supplier_rejected";
   const isDraft = s === "draft";
   const isSent = s === "sent";
+  const isAdjusted = s === "supplier_adjusted";
   const isConfirmed = s === "supplier_confirmed";
   const isDelivering = s === "delivering";
   const isDock = s === "received_at_dock";
@@ -145,6 +148,8 @@ function buildMilestoneStepper(po: PurchaseOrder): MilestoneSummary[] {
       label: "Xác nhận",
       state: isRejected
         ? "error"
+        : isAdjusted
+        ? "warn"
         : pastConfirm
         ? "done"
         : isSent
@@ -267,6 +272,11 @@ function getNextStepHint(po: PurchaseOrder): { title: string; subtitle: string }
         title: "Bước tiếp theo: Chờ NCC xác nhận đơn hàng",
         subtitle: `Đang chờ ${po.supplierName} xác nhận lịch giao`,
       };
+    case "supplier_adjusted":
+      return {
+        title: "Bước tiếp theo: Quản lý duyệt hoặc hủy đề xuất điều chỉnh của NCC",
+        subtitle: "Kiểm tra số lượng NCC chốt và ngày giao dự kiến mới trước khi chấp nhận để NCC xuất kho",
+      };
     case "supplier_confirmed":
       return {
         title: "Bước tiếp theo: Chờ NCC xuất kho giao hàng",
@@ -301,6 +311,7 @@ export function PurchaseOrderDetailDrawer({
   onEditDraft,
   onSendDraft,
   onDeleteDraft,
+  onAcceptSupplierAdjustment,
   onRequestCancelPO,
   onMarkReceivedAtDock,
   onOpenReceiveModal,
@@ -841,6 +852,37 @@ export function PurchaseOrderDetailDrawer({
                       Đóng
                     </button>
                   </div>
+                </div>
+              ) : po.status === "supplier_adjusted" ? (
+                <div className="w-full flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-1 flex-wrap items-center gap-2">
+                    {onAcceptSupplierAdjustment && (
+                      <button
+                        type="button"
+                        onClick={() => onAcceptSupplierAdjustment(po)}
+                        className="flex-1 py-2.5 px-3.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs cursor-pointer inline-flex items-center justify-center gap-1.5"
+                      >
+                        <CheckCircle2 className="w-4 h-4" />
+                        Chấp nhận điều chỉnh NCC
+                      </button>
+                    )}
+                    {onRequestCancelPO && (
+                      <button
+                        type="button"
+                        onClick={() => onRequestCancelPO(po)}
+                        className="py-2.5 px-3.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 dark:bg-rose-950/40 dark:hover:bg-rose-950/70 dark:text-rose-400 font-bold text-xs cursor-pointer"
+                      >
+                        Hủy đơn
+                      </button>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="py-2.5 px-4 rounded-xl bg-muted hover:bg-muted/80 text-foreground font-bold text-xs cursor-pointer"
+                  >
+                    Đóng
+                  </button>
                 </div>
               ) : po.status === "delivering" ? (
                 <>

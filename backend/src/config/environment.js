@@ -43,7 +43,8 @@ export const env = {
 
   // Google Gemini AI (Hoàng phụ trách)
   GEMINI_API_KEY: process.env.GEMINI_API_KEY || '',
-  GEMINI_MODEL: process.env.GEMINI_MODEL || 'gemini-1.5-flash',
+  GEMINI_MODEL: process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite',
+  GEMINI_PROVIDER: process.env.GEMINI_PROVIDER || 'aistudio',
   GEMINI_TIMEOUT_MS: Number(process.env.GEMINI_TIMEOUT_MS) || 8000,
   GEMINI_MAX_RETRIES: Number(process.env.GEMINI_MAX_RETRIES) || 2,
 

@@ -38,6 +38,13 @@ export const FooterLinksAndContactSection = ({
 }: FooterLinksAndContactSectionProps) => {
   const { clinic, phoneHref, mailtoHref, openingHoursShortVi, openingHoursShortEn } =
     useLiveClinicSettings();
+  const rawContactPerson = (clinic.contactPersonName || '').trim();
+  const displayContactPerson =
+    !rawContactPerson || rawContactPerson.toLowerCase() === 'phan thị đình thùy'
+      ? lang === 'vi'
+        ? 'Bộ phận CSKH Animora'
+        : 'Animora Customer Care'
+      : rawContactPerson;
   return (
     <>
       <div className="relative z-10 max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 space-y-12">
@@ -96,7 +103,7 @@ export const FooterLinksAndContactSection = ({
                     type="button"
                     data-testid={`footer-link-${item.id}`}
                     onClick={() => onNavigate?.(item.id)}
-                    className="min-h-[44px] lg:min-h-0 inline-flex items-center hover:text-[#FF7F6B] hover:underline decoration-[#FF7F6B] underline-offset-4 transition-colors focus:outline-none focus:underline cursor-pointer"
+                    className="min-h-[44px] lg:min-h-0 inline-flex items-center hover:text-[#FF7F6B] hover:underline decoration-[#FF7F6B] underline-offset-4 transition-colors focus-visible:outline-2 focus-visible:outline-[#FF7F6B] focus-visible:outline-offset-2 rounded-sm cursor-pointer"
                   >
                     {item.label}
                   </button>
@@ -124,7 +131,7 @@ export const FooterLinksAndContactSection = ({
             </div>
 
             <div className="w-full space-y-2">
-              {/* 1. Contact Person Row */}
+              {/* 1. Contact Department Row */}
               <div className="group w-full min-h-[44px] flex items-center gap-3 py-1 text-[#FFF4E8] text-[18px] font-semibold leading-[1.6]">
                 <User className="w-5 h-5 shrink-0 text-[#FFF4E8] transition-colors group-hover:text-[#FF7F6B]" />
                 <div className="flex flex-wrap items-baseline gap-x-1.5">
@@ -132,7 +139,7 @@ export const FooterLinksAndContactSection = ({
                     {footerT.contactPersonLabel}:
                   </span>
                   <span className="text-[18px] font-semibold leading-[1.6] text-[#FFF4E8]">
-                    {clinic.contactPersonName}
+                    {displayContactPerson}
                   </span>
                 </div>
               </div>
@@ -141,7 +148,7 @@ export const FooterLinksAndContactSection = ({
               <div className="group w-full min-h-[44px] flex items-center justify-between gap-2 py-1 text-[#FFF4E8] text-[18px] font-semibold leading-[1.6]">
                 <a
                   href={phoneHref}
-                  className="flex-1 min-h-[44px] inline-flex items-center gap-3 text-[#FFF4E8] text-[18px] font-semibold leading-[1.6] hover:underline decoration-[#FF7F6B] underline-offset-4 focus:outline-none focus:underline"
+                  className="flex-1 min-h-[44px] inline-flex items-center gap-3 text-[#FFF4E8] text-[18px] font-semibold leading-[1.6] hover:underline decoration-[#FF7F6B] underline-offset-4 focus-visible:outline-2 focus-visible:outline-[#FF7F6B] focus-visible:outline-offset-2 rounded-sm"
                 >
                   <Phone className="w-5 h-5 shrink-0 text-[#FFF4E8] transition-colors group-hover:text-[#FF7F6B]" />
                   <span>{clinic.hotline}</span>
@@ -149,9 +156,9 @@ export const FooterLinksAndContactSection = ({
                 <button
                   type="button"
                   onClick={() => onCopy(clinic.hotline, 'phone')}
-                  aria-label="Sao chép số điện thoại"
+                  aria-label={footerT.copyPhoneAria}
                   title={footerT.copyPhoneAria}
-                  className="w-9 h-9 min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] rounded-lg inline-flex items-center justify-center text-[#FFF4E8]/85 hover:text-[#FF7F6B] hover:bg-white/10 transition-colors focus:outline-none focus:ring-2 focus:ring-[#FF7F6B] shrink-0 cursor-pointer"
+                  className="w-9 h-9 min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] rounded-lg inline-flex items-center justify-center text-[#FFF4E8]/85 hover:text-[#FF7F6B] hover:bg-white/10 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF7F6B] shrink-0 cursor-pointer"
                 >
                   {copiedField === 'phone' ? (
                     <Check className="w-4 h-4 text-[#FF7F6B]" />
@@ -165,7 +172,7 @@ export const FooterLinksAndContactSection = ({
               <div className="group w-full min-h-[44px] flex items-center justify-between gap-2 py-1 text-[#FFF4E8] text-[18px] font-semibold leading-[1.6]">
                 <a
                   href={mailtoHref}
-                  className="flex-1 min-w-0 min-h-[44px] inline-flex items-center gap-3 text-[#FFF4E8] text-[18px] font-semibold leading-[1.6] hover:underline decoration-[#FF7F6B] underline-offset-4 [overflow-wrap:anywhere] focus:outline-none focus:underline"
+                  className="flex-1 min-w-0 min-h-[44px] inline-flex items-center gap-3 text-[#FFF4E8] text-[18px] font-semibold leading-[1.6] hover:underline decoration-[#FF7F6B] underline-offset-4 [overflow-wrap:anywhere] focus-visible:outline-2 focus-visible:outline-[#FF7F6B] focus-visible:outline-offset-2 rounded-sm"
                 >
                   <Mail className="w-5 h-5 shrink-0 text-[#FFF4E8] transition-colors group-hover:text-[#FF7F6B]" />
                   <span className="[overflow-wrap:anywhere]">{clinic.supportEmail}</span>
@@ -173,9 +180,9 @@ export const FooterLinksAndContactSection = ({
                 <button
                   type="button"
                   onClick={() => onCopy(clinic.supportEmail, 'email')}
-                  aria-label="Sao chép email"
+                  aria-label={footerT.copyEmailAria}
                   title={footerT.copyEmailAria}
-                  className="w-9 h-9 min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] rounded-lg inline-flex items-center justify-center text-[#FFF4E8]/85 hover:text-[#FF7F6B] hover:bg-white/10 transition-colors focus:outline-none focus:ring-2 focus:ring-[#FF7F6B] shrink-0 cursor-pointer"
+                  className="w-9 h-9 min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] rounded-lg inline-flex items-center justify-center text-[#FFF4E8]/85 hover:text-[#FF7F6B] hover:bg-white/10 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF7F6B] shrink-0 cursor-pointer"
                 >
                   {copiedField === 'email' ? (
                     <Check className="w-4 h-4 text-[#FF7F6B]" />
@@ -229,7 +236,7 @@ export const FooterLinksAndContactSection = ({
           `}</style>
 
           {/* Cloud Layer 1 (Drifting Layer) */}
-          <div className="absolute bottom-0 left-0 w-[200%] h-full flex animate-cloud-drift-1 filter blur-[2px] opacity-90">
+          <div className="footer-cloud-layer absolute bottom-0 left-0 w-[200%] h-full flex animate-cloud-drift-1 filter blur-[2px] opacity-90">
             <svg viewBox="0 0 1440 180" preserveAspectRatio="none" className="w-1/2 h-full fill-[var(--cloud-1)]">
               <path d="M0,100 Q180,30 360,90 Q540,20 720,80 Q900,10 1080,75 Q1260,30 1440,95 L1440,180 L0,180 Z" />
             </svg>
@@ -239,7 +246,7 @@ export const FooterLinksAndContactSection = ({
           </div>
 
           {/* Cloud Layer 2 (Drifting Overlay Layer) */}
-          <div className="absolute bottom-0 left-0 w-[200%] h-full flex animate-cloud-drift-2 filter blur-[1px]">
+          <div className="footer-cloud-layer absolute bottom-0 left-0 w-[200%] h-full flex animate-cloud-drift-2 filter blur-[1px]">
             <svg viewBox="0 0 1440 160" preserveAspectRatio="none" className="w-1/2 h-full fill-[var(--cloud-2)]">
               <path d="M0,110 Q240,40 480,100 Q720,35 960,105 Q1200,45 1440,115 L1440,160 L0,160 Z" />
             </svg>
@@ -258,19 +265,11 @@ export const FooterLinksAndContactSection = ({
               : '© 2026 Animora. All rights reserved.'}
           </p>
 
-          {/* Effects Toggle (When ON, visual effects and bubbles run; when OFF, eco mode) */}
-          <div
-            role="button"
-            tabIndex={0}
+          {/* Effects Toggle (Single interactive Switch inside accessible label — WCAG compliant) */}
+          <label
+            htmlFor="animora-perf-mode-switch"
             data-testid="performance-mode-toggle"
-            onClick={() => onToggleEffects(!effectsEnabled)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                onToggleEffects(!effectsEnabled);
-              }
-            }}
-            className="relative z-[60] inline-flex items-center gap-2.5 px-3.5 py-1.5 rounded-full text-xs font-bold transition-all duration-200 border shadow-md hover:scale-[1.02] cursor-pointer select-none"
+            className="relative z-[60] inline-flex items-center gap-2.5 px-3.5 py-1.5 rounded-full text-xs font-bold transition-all duration-200 border shadow-md hover:scale-[1.02] cursor-pointer"
             style={{
               backgroundColor: darkMode
                 ? (effectsEnabled ? '#3F1822' : '#2A1016')
@@ -298,9 +297,10 @@ export const FooterLinksAndContactSection = ({
               id="animora-perf-mode-switch"
               size="sm"
               checked={effectsEnabled}
-              className="data-checked:bg-[#FF7F6B] pointer-events-none"
+              onCheckedChange={(checked) => onToggleEffects(Boolean(checked))}
+              className="data-checked:bg-[#FF7F6B] cursor-pointer"
             />
-          </div>
+          </label>
         </div>
       </div>
     </>

@@ -26,11 +26,8 @@ import { formatDateDdMmYyyy, getTodayLocalIso } from "@/utils/dateFormat";
 import {
   evaluateMonthlyLeaveQuota,
   getLeaveTypeLabel,
-} from "@/utils/expertPolicy";
-import {
-  countStaffMonthlyBookings,
-  type StaffSalaryRecord,
-} from "@/utils/clinicalSync";
+} from "@/policies/expertPolicy";
+import type { StaffSalaryRecord } from "@/sync/clinicalSync";
 import {
   evaluateReceptionistMonthlyLeaveQuota,
   type ReceptionistLeaveRequest,
@@ -119,9 +116,7 @@ export function StaffDetailSheet({
           }));
 
     const salaryRec = salaries.find((s) => s.userId === selectedStaff.id);
-    const monthlyCases = isRec
-      ? null
-      : countStaffMonthlyBookings(selectedStaff.id, currentMonthYm);
+    const monthlyCases = isRec ? null : Number(selectedStaff.monthlyCases ?? 0);
 
     return {
       quota,
@@ -129,11 +124,13 @@ export function StaffDetailSheet({
       salaryRec,
       monthlyCases,
       verifiedCerts:
-        eStore?.profile?.certificates?.map(
-          (c) => `${c.name} — ${c.issuer} (${c.year})`
-        ) || selectedStaff.certificates,
+        eStore?.profile?.certificates && eStore.profile.certificates.length > 0
+          ? eStore.profile.certificates.map(
+              (c) => `${c.name} — ${c.issuer} (${c.year})`
+            )
+          : selectedStaff.certificates,
     };
-  }, [selectedStaff, expertStores, recLeaveReqs, salaries, todayIso, currentMonthYm]);
+  }, [selectedStaff, expertStores, recLeaveReqs, salaries, todayIso]);
 
   return (
     <Sheet
@@ -151,11 +148,23 @@ export function StaffDetailSheet({
           <>
             <SheetHeader className="px-6 py-4 border-b border-border shrink-0 pr-12">
               <div className="flex items-center gap-3">
-                <img
-                  src={selectedStaff.avatar}
-                  alt={selectedStaff.name}
-                  className="w-12 h-12 rounded-2xl object-cover border-2 border-[#FF7F6B] shrink-0"
-                />
+                {selectedStaff.avatar ? (
+                  <img
+                    src={selectedStaff.avatar}
+                    alt={selectedStaff.name}
+                    className="w-12 h-12 rounded-2xl object-cover border-2 border-[#FF7F6B] shrink-0"
+                  />
+                ) : (
+                  <div className="w-12 h-12 rounded-2xl bg-[#6B1F2E]/10 dark:bg-[#FF7F6B]/15 text-[#6B1F2E] dark:text-[#FF7F6B] border-2 border-[#FF7F6B] flex items-center justify-center font-extrabold text-sm shrink-0">
+                    {selectedStaff.name
+                      .split(" ")
+                      .filter(Boolean)
+                      .slice(-2)
+                      .map((p) => p[0])
+                      .join("")
+                      .toUpperCase()}
+                  </div>
+                )}
                 <div className="min-w-0">
                   <SheetTitle className="text-base font-bold text-zinc-900 dark:text-foreground">
                     {selectedStaff.name}
@@ -185,8 +194,19 @@ export function StaffDetailSheet({
                       Đánh giá TB
                     </span>
                     <div className="flex items-center gap-1 text-base font-extrabold text-amber-500 mt-0.5">
-                      <Star className="w-3.5 h-3.5 fill-amber-500" />
-                      <span>{selectedStaff.rating}</span>
+                      {selectedStaff.reviewCount > 0 ? (
+                        <>
+                          <Star className="w-3.5 h-3.5 fill-amber-500" />
+                          <span>{selectedStaff.rating.toFixed(1)}</span>
+                          <span className="text-[11px] font-medium text-zinc-400">
+                            ({selectedStaff.reviewCount})
+                          </span>
+                        </>
+                      ) : (
+                        <span className="text-xs font-semibold text-zinc-400">
+                          Chưa có
+                        </span>
+                      )}
                     </div>
                   </div>
                   <div className="p-3 rounded-2xl bg-zinc-50 dark:bg-muted/60 border border-zinc-100 dark:border-border">
@@ -195,7 +215,7 @@ export function StaffDetailSheet({
                     </span>
                     <div className="text-base font-extrabold text-zinc-900 dark:text-foreground mt-0.5">
                       {staff360.monthlyCases === null
-                        ? "Quầy POS"
+                        ? "Quầy tiếp nhận"
                         : `${staff360.monthlyCases} ca`}
                     </div>
                   </div>
@@ -383,28 +403,34 @@ export function StaffDetailSheet({
                     Đánh Giá Từ Khách Hàng Gần Nhất
                   </h4>
                   <div className="space-y-2">
-                    {selectedStaff.recentReviews.map((rev, idx) => (
-                      <div
-                        key={idx}
-                        className="p-3 rounded-2xl bg-zinc-50 dark:bg-muted/50 border border-zinc-100 dark:border-border space-y-1"
-                      >
-                        <div className="flex items-center justify-between">
-                          <span className="font-bold text-zinc-900 dark:text-foreground">
-                            {rev.customerName}
-                          </span>
-                          <div className="flex items-center gap-0.5 text-amber-500 font-bold">
-                            <Star className="w-3 h-3 fill-amber-500" />
-                            <span>{rev.rating}</span>
+                    {selectedStaff.recentReviews.length === 0 ? (
+                      <div className="p-3 rounded-xl bg-zinc-50 dark:bg-muted/40 text-[11px] text-zinc-400 italic">
+                        Chưa có đánh giá dịch vụ nào từ khách hàng.
+                      </div>
+                    ) : (
+                      selectedStaff.recentReviews.map((rev, idx) => (
+                        <div
+                          key={idx}
+                          className="p-3 rounded-2xl bg-zinc-50 dark:bg-muted/50 border border-zinc-100 dark:border-border space-y-1"
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="font-bold text-zinc-900 dark:text-foreground">
+                              {rev.customerName}
+                            </span>
+                            <div className="flex items-center gap-0.5 text-amber-500 font-bold">
+                              <Star className="w-3 h-3 fill-amber-500" />
+                              <span>{rev.rating}</span>
+                            </div>
+                          </div>
+                          <p className="text-zinc-600 dark:text-foreground/80 italic">
+                            &ldquo;{rev.comment}&rdquo;
+                          </p>
+                          <div className="text-[10px] text-zinc-400">
+                            {formatDateDdMmYyyy(rev.date)}
                           </div>
                         </div>
-                        <p className="text-zinc-600 dark:text-foreground/80 italic">
-                          &ldquo;{rev.comment}&rdquo;
-                        </p>
-                        <div className="text-[10px] text-zinc-400">
-                          {formatDateDdMmYyyy(rev.date)}
-                        </div>
-                      </div>
-                    ))}
+                      ))
+                    )}
                   </div>
                 </div>
               </div>
